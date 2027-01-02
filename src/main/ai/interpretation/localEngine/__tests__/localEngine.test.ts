@@ -131,6 +131,42 @@ describe('local interpretation engine', () => {
     })
   })
 
+  it('keeps the last recognized words when a translation retry fails during stop', async () => {
+    const id = await running()
+    const recognition = streams[0]
+    const retry = Promise.withResolvers<string>()
+    const translationFailure = new Error('The process is gone')
+    translate.mockRejectedValueOnce(translationFailure).mockReturnValueOnce(retry.promise)
+    service.writeAudio(id, { startFrame: 0, samples: new Float32Array(1_600) })
+    await settleTasks()
+    recognition.hear('It is late.')
+    await settleTasks()
+    expect(translate).toHaveBeenCalledTimes(2)
+
+    const pending = Promise.withResolvers<void>()
+    const settle = recognition.settle.bind(recognition)
+    vi.spyOn(recognition, 'settle').mockImplementation(async () => {
+      await pending.promise
+      await settle()
+    })
+    const stopped = service.stop(id)
+    await settleTasks()
+    retry.reject(translationFailure)
+    await settleTasks()
+    recognition.hear('We go home')
+    pending.resolve()
+    await stopped
+
+    expect(service.getSnapshot()).toMatchObject({
+      state: { phase: 'stopped' },
+      segments: [
+        { final: true, source: { settled: 'It is late.' } },
+        { final: true, source: { settled: 'We go home' } }
+      ],
+      gaps: Array(2).fill({ fromMs: 100, toMs: 100, reason: 'not-translated' })
+    })
+  })
+
   it.each<[Install, Install, status: string, reason: string]>([
     ['not_downloaded', 'ready', 'needs-download', 'model_required'],
     ['ready', 'not_downloaded', 'needs-download', 'model_required'],

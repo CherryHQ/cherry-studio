@@ -196,6 +196,38 @@ describe('InterpretationSpeakerService', () => {
     expect(flush).not.toHaveBeenCalled()
   })
 
+  it('stops speaker work on an engine failure during stop and waits for exit after the last caption', async () => {
+    const id = await running()
+    const drain = Promise.withResolvers<void>()
+    const exit = Promise.withResolvers<void>()
+    stream.exit = exit.promise
+    const flush = vi.spyOn(stream, 'flush')
+    engine.run.stop.mockImplementation(() => drain.promise)
+    const exits: boolean[] = []
+    sessions.onSessionEvent((event) => {
+      if (event.type === 'state' && event.state.phase === 'stopped') exits.push(stream.exited)
+    })
+
+    const stopped = sessions.stop(id)
+    try {
+      await vi.waitFor(() => expect(engine.run.stop).toHaveBeenCalledOnce())
+      engine.emit({ type: 'failed', reason: 'engine_failed' })
+      expect(stream.ended).toBe(true)
+
+      caption('last', 0, 800)
+      expect(sessions.getSnapshot().segments).toMatchObject([{ id: 'last' }])
+      drain.resolve()
+      await vi.waitFor(() => expect(engine.requests[0].signal.aborted).toBe(true))
+      expect(exits).toEqual([])
+    } finally {
+      drain.resolve()
+      exit.resolve()
+    }
+    await stopped
+    expect(exits).toEqual([true])
+    expect(flush).not.toHaveBeenCalled()
+  })
+
   it('does not listen when the engine names speakers itself, without the model, or when it is switched off', async () => {
     engine.info = { ...engine.info, speakers: true }
     await sessions.stop(await running())

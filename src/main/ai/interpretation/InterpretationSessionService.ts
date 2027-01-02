@@ -540,8 +540,9 @@ export class InterpretationSessionService extends BaseService {
     if (this.session !== session || session.ending) return
     const reason = interpretationErrorReason(error)
     logger.warn('Interpretation engine failed', { sessionId: session.id, engineId: session.engine.id, reason })
-    const outcome: SessionOutcome = session.stopping ? { phase: 'stopped' } : { phase: 'failed', reason }
-    void this.end(session, outcome).catch((error: unknown) => {
+    // During stop, the other interpretation model can still finish within the existing drain window.
+    const cleanup = session.stopping ? session.speakers?.end() : this.end(session, { phase: 'failed', reason })
+    void cleanup?.catch((error: unknown) => {
       logger.error('Interpretation session cleanup failed', { sessionId: session.id, error })
     })
   }
