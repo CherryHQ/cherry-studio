@@ -1108,6 +1108,7 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   // Step 2: Merge container scroll translations and sticky counter-offsets into one inline style pass.
   const offsets = new Map<StyledElement, { dx: number; dy: number; neutralizeSticky: boolean }>()
   const textWrappers: Array<{ container: Element; wrapper: HTMLDivElement }> = []
+  const styleRestores: Array<() => void> = []
   const addOffset = (el: StyledElement, dx: number, dy: number, neutralizeSticky = false) => {
     const entry = offsets.get(el)
     if (entry) {
@@ -1124,6 +1125,24 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
       let inlineNodes: Node[] = []
       const wrapInlineText = () => {
         if (inlineNodes.some((node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0)) {
+          const styles = inlineNodes.flatMap((node) => {
+            if (!isStyledElement(node, iframeWin)) return []
+            return [node, ...node.querySelectorAll('*')]
+              .filter((el) => isStyledElement(el, iframeWin))
+              .map((el) => {
+                const original = el.getAttribute('style')
+                const computed = win.getComputedStyle(el)
+                const properties = Array.from(computed).map((name) => [name, computed.getPropertyValue(name)])
+                return { el, original, properties }
+              })
+          })
+          for (const { el, original, properties } of styles) {
+            for (const [name, value] of properties) el.style.setProperty(name, value)
+            styleRestores.push(() => {
+              if (original === null) el.removeAttribute('style')
+              else el.setAttribute('style', original)
+            })
+          }
           const wrapper = doc.createElement('div')
           container.insertBefore(wrapper, inlineNodes[0])
           for (const node of inlineNodes) wrapper.appendChild(node)
@@ -1167,7 +1186,6 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
     addOffset(el, dx, dy, true)
   }
 
-  const styleRestores: Array<() => void> = []
   for (const [el, { dx, dy, neutralizeSticky }] of offsets) {
     const prevStyle = el.getAttribute('style')
     const existingTransform = win.getComputedStyle(el).transform

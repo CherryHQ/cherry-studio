@@ -446,6 +446,22 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
     }
   )
 
+  it('retains selector-based inline formatting when preparing mixed text for capture', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<style>#log > strong { background:green; font-size:32px }</style><pre id="log" style="height:60px;overflow:auto">Pending\n<strong>Ready to ship</strong>\nDispatched</pre>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#log')!.scrollTop = 50
+      }
+    )
+
+    const style = document.createElement('span').style
+    style.cssText = svgDoc.querySelector('#log strong')!.getAttribute('style') ?? ''
+    expect(style.backgroundColor).toBe('green')
+    expect(style.fontSize).toBe('32px')
+    expect(doc.querySelector('#log strong')!.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#log')!.scrollTop).toBe(50)
+  })
+
   it('preserves both horizontal and vertical scroll offsets and restores inline styles', async () => {
     const { svgDoc, doc } = await captureSerializedSvg(
       '<div id="wrap" style="width:200px;height:120px;overflow:auto"><div id="inner">wide</div></div>',
