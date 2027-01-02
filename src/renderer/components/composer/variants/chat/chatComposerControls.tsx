@@ -2,6 +2,7 @@ import React, { useCallback } from 'react'
 
 import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type ComposerSurface from '@renderer/components/composer/ComposerSurface'
+import { cn } from '@renderer/utils/style'
 
 import {
   COMPOSER_TOOLBAR_CLASS,
@@ -9,6 +10,7 @@ import {
   ComposerToolbarControls,
   ComposerToolMenuControls
 } from '../shared/ComposerControlScaffolding'
+import { ComposerDictationStatus } from '../shared/ComposerDictationStatus'
 import { ChatConversationControls, type ChatConversationControlsProps } from './ChatConversationControls'
 
 type ChatComposerControlProps = Omit<ChatConversationControlsProps, 'side'> & {
@@ -115,10 +117,11 @@ export const renderChatHomeControls: ChatComposerControlsRenderer = (props) => (
         {props.topBarPortalAvailable
           ? renderChatComposerContextControls(props, inputAdapter, { side: 'bottom', iconOnly: false })
           : null}
-        <div className={COMPOSER_TOOLBAR_CLASS}>
+        <div className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
           {props.leadingControl}
           {persistentToolShortcuts}
           <ComposerToolMenuControls inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+          <ComposerDictationStatus />
         </div>
       </>
     )
@@ -136,10 +139,11 @@ export const renderChatHomeControls: ChatComposerControlsRenderer = (props) => (
 
 export const renderChatHomeInputControls: ChatComposerControlsRenderer = (props) => ({
   renderLeftControls: (inputAdapter, unifiedPanelControl) => (
-    <div className={COMPOSER_TOOLBAR_CLASS}>
+    <div className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
       {props.leadingControl}
       {props.renderPersistentToolShortcuts?.({ inputAdapter, unifiedPanelControl })}
       <ComposerToolMenuControls inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+      <ComposerDictationStatus />
     </div>
   ),
   renderCompactControls: (inputAdapter, unifiedPanelControl) =>

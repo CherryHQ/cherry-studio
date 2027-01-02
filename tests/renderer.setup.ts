@@ -168,6 +168,7 @@ vi.mock('@cherrystudio/ui', async () => {
   const { KeyboardLayerProvider } = await import('@cherrystudio/ui/components/primitives/keyboard-layer')
   const { InputNumber } = await import('@cherrystudio/ui/components/primitives/input-number')
   const { BarVisualizer } = await import('@cherrystudio/ui/components/primitives/bar-visualizer')
+  const { VoiceInputIcon } = await import('@cherrystudio/ui/components/primitives/voice-input-icon')
   const { Progress } = await import('@cherrystudio/ui/components/primitives/progress')
   const { InputGroupInputNumber } = await import('@cherrystudio/ui/components/primitives/input-group')
   const { createCodeHighlightPlugin } =
@@ -216,6 +217,7 @@ vi.mock('@cherrystudio/ui', async () => {
     ErrorFallback,
     formatErrorDetails,
     BarVisualizer,
+    VoiceInputIcon,
     createCodeHighlightPlugin,
     // Markdown — `@cherrystudio/ui` barrel re-exports composites/markdown (#16228).
     // Lightweight stand-ins so tests mounting real ChatMarkdown still surface text.

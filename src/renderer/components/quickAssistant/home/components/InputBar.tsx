@@ -1,15 +1,17 @@
-import { Copy, CornerDownLeft, LoaderCircle, Mic, RotateCcw, Square, Trash2, X } from 'lucide-react'
+import { Copy, CornerDownLeft, RotateCcw, Trash2, X } from 'lucide-react'
 import React, { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Input } from '@cherrystudio/ui'
+import { Button, Input, VoiceInputIcon } from '@cherrystudio/ui'
 import ModelAvatar from '@renderer/components/Avatar/ModelAvatar'
+import { useDictationBusy } from '@renderer/hooks/useDictationBusy'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { useTimer } from '@renderer/hooks/useTimer'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { toast } from '@renderer/services/toast'
 import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { DictationErrorCategory, DictationPhase } from '@renderer/services/voice'
+import { cn } from '@renderer/utils/style'
 import type { Model } from '@shared/data/types/model'
 
 const errorTranslationKeys: Partial<Record<DictationErrorCategory, string>> = {
@@ -77,6 +79,7 @@ const InputBar = ({
   const { t } = useTranslation()
   const { setTimeoutTimer } = useTimer()
   const dictation = useSyncExternalStore(dictationService.subscribe, dictationService.getSnapshot)
+  const isBusy = useDictationBusy(dictation)
   useEffect(() => {
     if (loading) return undefined
     return setTimeoutTimer('focus', () => resolvedInputRef.current?.focus(), 0)
@@ -112,6 +115,8 @@ const InputBar = ({
   const dictationError = dictation.error
     ? t(errorTranslationKeys[dictation.error] ?? 'settings.voice.status.failed')
     : ''
+  const capturing = ['starting', 'recording', 'stopping', 'transcribing'].includes(dictation.phase)
+  const showVoiceButton = enabled && ((dictation.phase === 'idle' && Boolean(dictationTargetId)) || capturing)
 
   return (
     <div ref={ref} className="mt-2.5 flex items-center gap-2 [-webkit-app-region:no-drag]">
@@ -134,49 +139,39 @@ const InputBar = ({
           {dictationError && `: ${dictationError}`}
         </span>
       )}
-      {enabled && dictation.phase === 'idle' && dictationTargetId && (
+      {showVoiceButton && (
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={t('chat.input.dictation.title')}
-          disabled={loading}
-          onClick={startDictation}>
-          <Mic className="size-4" />
+          className={cn(
+            capturing
+              ? 'rounded-full bg-accent text-primary hover:text-primary focus-visible:text-primary disabled:opacity-100'
+              : 'text-muted-foreground'
+          )}
+          aria-label={t(
+            dictation.phase === 'recording' ? 'settings.voice.action.stop_recording' : 'chat.input.dictation.title'
+          )}
+          data-active={capturing || undefined}
+          disabled={dictation.phase === 'idle' ? loading : dictation.phase !== 'recording'}
+          onClick={dictation.phase === 'recording' ? () => void dictationService.stop() : startDictation}>
+          <VoiceInputIcon
+            busy={isBusy}
+            listening={dictation.phase === 'recording'}
+            analyser={dictation.analyser}
+            className="size-4"
+          />
         </Button>
       )}
-      {enabled && dictation.phase === 'recording' && (
-        <>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('settings.voice.action.stop_recording')}
-            onClick={() => void dictationService.stop()}>
-            <Square className="size-4" />
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('chat.input.dictation.action.cancel')}
-            onClick={() => void dictationService.cancel()}>
-            <X className="size-4" />
-          </Button>
-        </>
-      )}
-      {enabled && ['starting', 'stopping', 'transcribing'].includes(dictation.phase) && (
-        <>
-          <LoaderCircle aria-hidden className="size-4 animate-spin text-muted-foreground" />
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t('chat.input.dictation.action.cancel')}
-            onClick={() => void dictationService.cancel()}>
-            <X className="size-4" />
-          </Button>
-        </>
+      {enabled && capturing && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t('chat.input.dictation.action.cancel')}
+          onClick={() => void dictationService.cancel()}>
+          <X className="size-4" />
+        </Button>
       )}
       {enabled && (dictation.phase === 'failed' || dictation.phase === 'recorded') && (
         <>

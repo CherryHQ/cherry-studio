@@ -45,6 +45,13 @@ vi.mock('@renderer/services/voice', async (importOriginal) => {
         mocks.calls.push('retry')
         publish({ phase: 'transcribing' })
       },
+      transcribeRecording: async () => {
+        mocks.calls.push('transcribe')
+      },
+      insertRecovery: () => {
+        mocks.calls.push('insert')
+        return 'inserted'
+      },
       discard: async () => {
         mocks.calls.push('discard')
         publish({ phase: 'idle' })
@@ -115,6 +122,34 @@ describe('DictationFailureNotice', () => {
     await userEvent.setup().click(screen.getByRole('button', { name: 'Retry transcription' }))
 
     expect(mocks.calls).toEqual(['retry'])
+  })
+
+  it.each([
+    [{ phase: 'recorded' }, 'Ready to transcribe', 'Transcribe', ['target composer:chat:topic-1', 'transcribe']],
+    [
+      { phase: 'recovery', recoveryAvailable: true },
+      'Transcript ready to recover',
+      'Insert transcript',
+      ['target composer:chat:topic-1', 'insert']
+    ]
+  ] as const)('goes on with or discards what $phase kept, by keyboard', async (state, reason, name, calls) => {
+    const user = userEvent.setup()
+    renderNotice()
+    act(() => publish(state))
+
+    expect(screen.getByRole('status')).toHaveTextContent(reason)
+    await user.tab()
+    expect(screen.getByRole('button', { name })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(mocks.calls).toEqual(calls)
+
+    mocks.calls.length = 0
+    act(() => screen.getByRole('button', { name }).focus())
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Discard' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(mocks.calls).toEqual(['discard'])
+    expect(screen.queryByRole('status')).toBeNull()
   })
 
   it('can be dismissed', async () => {

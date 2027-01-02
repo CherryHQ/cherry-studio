@@ -6,6 +6,8 @@ import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
 import { useOverflowIconOnly } from '@renderer/hooks/useOverflowIconOnly'
 import { cn } from '@renderer/utils/style'
 
+import { ComposerDictationStatus } from './ComposerDictationStatus'
+
 // The cancelled 3px padding keeps focus halos inside the clip; overflow stays hidden (not clip) so focusing a
 // clipped control scrolls it into view.
 export const COMPOSER_TOOLBAR_CLASS =
@@ -82,6 +84,7 @@ export const ComposerToolbarControls = ({
         unifiedPanelControl={unifiedPanelControl}
         showToolMenu={showToolMenu}
       />
+      <ComposerDictationStatus />
     </div>
   )
 }

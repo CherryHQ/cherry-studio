@@ -183,11 +183,7 @@ import {
   getAgentComposerTokenIds
 } from './agentComposerTokens'
 import { createEditableMessageDraft } from './chat/messageEditingDraft'
-import {
-  ComposerDictationAccessory,
-  ComposerDictationButton,
-  ComposerDictationPreview
-} from './shared/ComposerDictationButton'
+import { ComposerDictationButton, ComposerDictationPreview } from './shared/ComposerDictationButton'
 import { emptyActions, type ProviderActionHandlers } from './shared/composerProviderActions'
 import { buildComposerQueuedPayload, getComposerHistoryText } from './shared/composerQueuedPayload'
 import { useComposerQuoteInsertion } from './shared/composerQuote'
@@ -2733,7 +2729,7 @@ const AgentComposerInner = ({
   const isEditingLaunch = Boolean(launchOptions?.editing)
   const sendAccessory: ComposerSurfaceProps['sendAccessory'] = useCallback(
     (inputAdapter) => {
-      const modelAccessory = (
+      return (
         <>
           <AgentComposerModelAccessory
             agent={agent}
@@ -2749,16 +2745,7 @@ const AgentComposerInner = ({
             isStreaming={isStreaming}
           />
           <AgentComposerContextUsage model={model} sessionId={sessionId} />
-        </>
-      )
-      return minimalMode ? (
-        <ComposerDictationAccessory inputAdapter={inputAdapter} showRecoveryActions={!showMinimalIdleAction}>
-          {modelAccessory}
-        </ComposerDictationAccessory>
-      ) : (
-        <>
-          {modelAccessory}
-          <ComposerDictationButton inputAdapter={inputAdapter} />
+          {!minimalMode && <ComposerDictationButton inputAdapter={inputAdapter} />}
         </>
       )
     },
@@ -2773,7 +2760,6 @@ const AgentComposerInner = ({
       model,
       modelSpeedControl,
       sessionId,
-      showMinimalIdleAction,
       t
     ]
   )

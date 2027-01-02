@@ -2,6 +2,7 @@ import React, { useCallback } from 'react'
 
 import { ConversationTopBarPortal } from '@renderer/components/chat/shell/ConversationTopBarPortal'
 import type ComposerSurface from '@renderer/components/composer/ComposerSurface'
+import { cn } from '@renderer/utils/style'
 
 import {
   COMPOSER_TOOLBAR_CLASS,
@@ -9,6 +10,7 @@ import {
   ComposerToolbarControls,
   ComposerToolMenuControls
 } from '../shared/ComposerControlScaffolding'
+import { ComposerDictationStatus } from '../shared/ComposerDictationStatus'
 import { AgentConversationControls, type AgentConversationControlsProps } from './AgentConversationControls'
 
 type AgentComposerControlProps = Omit<
@@ -139,10 +141,11 @@ export const renderAgentHomeControls: AgentComposerControlsRenderer = (props) =>
                 iconOnly: false
               })
             : null}
-          <div className={COMPOSER_TOOLBAR_CLASS}>
+          <div className={cn(COMPOSER_TOOLBAR_CLASS, 'w-full')}>
             {props.leadingControl}
             {quickPanelShortcuts}
             <ComposerToolMenuControls inputAdapter={inputAdapter} unifiedPanelControl={unifiedPanelControl} />
+            <ComposerDictationStatus />
           </div>
         </>
       )

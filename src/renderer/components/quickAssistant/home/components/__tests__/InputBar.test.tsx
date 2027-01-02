@@ -24,6 +24,8 @@ const voice = vi.hoisted(() => ({
     phase: string
     elapsedMs: number
     recoveryAvailable: boolean
+    preparing?: true
+    analyser?: AnalyserNode
     retryAvailable?: true
     error?: string
   },
@@ -309,6 +311,7 @@ describe('InputBar', () => {
 
     act(() => emitSnapshot({ phase: 'recording', elapsedMs: 2_000, recoveryAvailable: false }))
     expect(screen.getByRole('status')).toHaveTextContent('Recording')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
     await user.click(screen.getByRole('button', { name: 'Stop recording' }))
     await user.click(screen.getByRole('button', { name: 'Cancel dictation' }))
     expect(voice.stop).toHaveBeenCalledOnce()
@@ -322,6 +325,78 @@ describe('InputBar', () => {
     expect(voice.insertRecovery).toHaveBeenCalledOnce()
     expect(voice.copyRecovery).toHaveBeenCalledOnce()
     expect(voice.discard).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the same VoiceInputIcon mounted from idle through recording and processing back to idle', () => {
+    render(
+      <InputBar
+        text=""
+        placeholder="Ask a model"
+        loading={false}
+        dictationTargetId="quick-assistant-input:temp-topic"
+        handleKeyDown={vi.fn()}
+        handleChange={vi.fn()}
+      />
+    )
+    const idleIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+    expect(screen.getByRole('button', { name: 'Dictate' })).toHaveAttribute('data-active', 'true')
+
+    act(() => emitSnapshot({ phase: 'recording', elapsedMs: 1_000, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    for (const phase of ['stopping', 'transcribing'] as const) {
+      act(() => emitSnapshot({ phase, elapsedMs: 1_000, recoveryAvailable: false }))
+      expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+      expect(idleIcon).toHaveAttribute('data-state', 'busy')
+      expect(document.querySelectorAll('[class*="animate-spin"]')).toHaveLength(1)
+      expect(screen.getByRole('button', { name: 'Dictate' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
+    }
+
+    act(() => emitSnapshot({ phase: 'idle', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+  })
+
+  it('goes from the microphone to a spinner to the wave in the same button when speech files have to be prepared', async () => {
+    const analyser = { fftSize: 32, getFloatTimeDomainData: vi.fn() } as unknown as AnalyserNode
+    render(
+      <InputBar
+        text=""
+        placeholder="Ask a model"
+        loading={false}
+        dictationTargetId="quick-assistant-input:temp-topic"
+        handleKeyDown={vi.fn()}
+        handleChange={vi.fn()}
+      />
+    )
+
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
+    const icon = document.querySelector('[data-slot="voice-input-icon"]')
+    const button = screen.getByRole('button', { name: 'Dictate' })
+
+    act(() => emitSnapshot({ phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }))
+    expect(screen.getByRole('status')).toHaveTextContent('settings.voice.dictation.phase.preparing')
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
+    expect(screen.getByRole('button', { name: 'Cancel dictation' })).toBeEnabled()
+
+    act(() => emitSnapshot({ phase: 'starting', elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
+
+    act(() => emitSnapshot({ phase: 'recording', analyser, elapsedMs: 0, recoveryAvailable: false }))
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'listening')
+    expect(icon?.closest('button')).toBe(button)
+    await vi.waitFor(() => expect(analyser.getFloatTimeDomainData).toHaveBeenCalled())
   })
 
   it('shows stable configuration recovery without choosing a fallback', async () => {

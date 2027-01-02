@@ -1,7 +1,8 @@
 import type { TFunction } from 'i18next'
-import { Copy, LoaderCircle, Mic, RotateCcw, Settings, Square, Trash2, Undo2, X } from 'lucide-react'
+import { Copy, Mic, RotateCcw, Settings, Square, Trash2, Undo2, X } from 'lucide-react'
 import { useEffect, useMemo, useSyncExternalStore } from 'react'
 
+import { VoiceInputIcon } from '@cherrystudio/ui'
 import { getQuickPanelSearchAliases } from '@renderer/components/composer/quickPanel'
 import type {
   ComposerToolLauncher,
@@ -10,6 +11,7 @@ import type {
 import { DICTATION_TOOLBAR_MANIFEST } from '@renderer/components/composer/tools/toolbarManifests'
 import { defineTool, type ToolRenderContext, TopicType } from '@renderer/components/composer/tools/types'
 import type { QuickPanelInputAdapter } from '@renderer/components/QuickPanel'
+import { useDictationBusy } from '@renderer/hooks/useDictationBusy'
 import { useDictationEnabled } from '@renderer/hooks/useDictationEnabled'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import { dictationService, type DictationErrorCategory, type DictationPhase } from '@renderer/services/voice'
@@ -82,7 +84,8 @@ export function useDictationLauncher(t: TFunction) {
     dictationService.getSnapshot,
     dictationService.getSnapshot
   )
-  const { elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable } = snapshot
+  const { analyser, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable } = snapshot
+  const busy = useDictationBusy(snapshot)
 
   const launcher = useMemo<ComposerToolLauncher>(() => {
     const status =
@@ -93,12 +96,11 @@ export function useDictationLauncher(t: TFunction) {
           : phase !== 'idle'
             ? t(PHASE_TRANSLATION_KEYS[phase])
             : undefined
-    const processing = phase === 'stopping' || phase === 'transcribing'
     const active = phase !== 'idle' && (phase !== 'failed' || Boolean(retryAvailable) || recoveryAvailable)
     const actionLabel =
       phase === 'recording'
         ? t('settings.voice.action.stop_recording')
-        : phase === 'starting' || processing
+        : phase === 'starting' || busy
           ? t('chat.input.dictation.action.cancel')
           : phase === 'recorded'
             ? t('settings.voice.action.transcribe')
@@ -108,16 +110,12 @@ export function useDictationLauncher(t: TFunction) {
                 ? t('settings.voice.action.retry')
                 : t('chat.input.dictation.action.start')
     const icon =
-      phase === 'recording' ? (
-        <Square />
-      ) : processing || phase === 'starting' ? (
-        <LoaderCircle className="animate-spin" />
-      ) : phase === 'failed' && retryAvailable ? (
+      phase === 'failed' && retryAvailable ? (
         <RotateCcw />
       ) : phase === 'recovery' ? (
         <Undo2 />
       ) : (
-        <Mic />
+        <VoiceInputIcon busy={busy} listening={phase === 'recording'} analyser={analyser} />
       )
     const submenu: ComposerToolLauncher[] = []
 
@@ -228,7 +226,7 @@ export function useDictationLauncher(t: TFunction) {
       action: ({ inputAdapter }: ComposerToolLauncherActionOptions) => {
         if (phase === 'recording') {
           runAction(() => dictationService.stop(), inputAdapter)
-        } else if (phase === 'starting' || processing) {
+        } else if (phase === 'starting' || busy) {
           runAction(() => dictationService.cancel(), inputAdapter)
         } else if (phase === 'recorded') {
           runAction(() => dictationService.transcribeRecording(), inputAdapter)
@@ -243,7 +241,7 @@ export function useDictationLauncher(t: TFunction) {
         }
       }
     }
-  }, [enabled, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable, t])
+  }, [analyser, enabled, busy, elapsedMs, error, phase, preparing, recoveryAvailable, retryAvailable, t])
 
   return { launcher, snapshot }
 }

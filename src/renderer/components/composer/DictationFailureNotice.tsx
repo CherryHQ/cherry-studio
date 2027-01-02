@@ -7,13 +7,15 @@ import { useDictationLauncher } from '@renderer/components/composer/tools/defini
 import { useOptionalQuickPanelSession } from '@renderer/components/QuickPanel'
 import { DICTATION_RESTART_ERRORS, voiceTargetManager } from '@renderer/services/voice'
 
-/** Sits above the composer after dictation failed, with the reason and the ways to recover. */
+/** Sits above the composer after dictation failed or kept a result, with the reason and the ways to go on. */
 export function DictationFailureNotice({ targetId, focusInput }: { targetId: string; focusInput: () => void }) {
   const { t } = useTranslation()
   const quickPanel = useOptionalQuickPanelSession()
   const { launcher, snapshot } = useDictationLauncher(t)
 
-  if (launcher.hidden || snapshot.phase !== 'failed') return null
+  const { phase, error, retryAvailable } = snapshot
+  const kept = phase === 'recorded' || phase === 'recovery' || Boolean(retryAvailable)
+  if (launcher.hidden || (phase !== 'failed' && !kept)) return null
 
   const submenuItem = (id: string) => launcher.submenu?.find((item) => item.id === id)
   const settings = submenuItem('dictation:open-settings')
@@ -21,9 +23,9 @@ export function DictationFailureNotice({ targetId, focusInput }: { targetId: str
   const run = (item?: ComposerToolLauncher) => {
     if (quickPanel) item?.action?.({ quickPanel: quickPanel.getSnapshot(), source: 'root-panel' })
   }
-  const retry = () => {
+  const proceed = () => {
     // The notice sits outside the input, so pressing it does not make this composer the target.
-    if (!snapshot.retryAvailable && !voiceTargetManager.markCurrent(targetId)) return
+    if (!retryAvailable && !voiceTargetManager.markCurrent(targetId)) return
     run(launcher)
     focusInput()
   }
@@ -42,9 +44,9 @@ export function DictationFailureNotice({ targetId, focusInput }: { targetId: str
             {settings.label}
           </Button>
         )}
-        {(snapshot.retryAvailable || (snapshot.error && DICTATION_RESTART_ERRORS.has(snapshot.error))) && (
-          <Button type="button" size="sm" variant="outline" onClick={retry}>
-            {t(snapshot.retryAvailable ? 'settings.voice.action.retry' : 'common.retry')}
+        {(kept || (error && DICTATION_RESTART_ERRORS.has(error))) && (
+          <Button type="button" size="sm" variant="outline" onClick={proceed}>
+            {kept ? launcher.label : t('common.retry')}
           </Button>
         )}
         <Tooltip content={discard?.label}>

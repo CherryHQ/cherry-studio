@@ -6,10 +6,12 @@ import { useMemo } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ComposerToolRuntimeProvider, useComposerToolDispatch } from '@renderer/components/composer/ComposerToolRuntime'
+import { DictationFailureNotice } from '@renderer/components/composer/DictationFailureNotice'
 import type { ComposerToolLauncher } from '@renderer/components/composer/toolLauncher'
 import { getComposerToolbarManifestsForScope } from '@renderer/components/composer/tools/toolbarManifests'
 import { type ComposerToolScope, TopicType } from '@renderer/components/composer/tools/types'
 import { ComposerDictationButton } from '@renderer/components/composer/variants/shared/ComposerDictationButton'
+import { ComposerDictationStatus } from '@renderer/components/composer/variants/shared/ComposerDictationStatus'
 import { QuickPanelProvider } from '@renderer/components/QuickPanel'
 import { TabIdContext } from '@renderer/hooks/tab'
 import { MinimalModeContext } from '@renderer/hooks/useMinimalMode'
@@ -96,6 +98,7 @@ function renderRuntime(scope: ComposerToolScope = TopicType.Chat) {
             } as any
           }
         />
+        <ComposerDictationStatus />
         <ComposerDictationButton />
       </>
     )
@@ -249,8 +252,8 @@ describe('dictationTool', () => {
     mocks.snapshot = { phase: 'recording', elapsedMs: 3200, recoveryAvailable: false }
     const rendered = renderRuntime()
     expect(await screen.findByRole('button', { name: 'Stop recording' })).toBeEnabled()
-    // data-slot is the shared visualizer's semantic hook; a completed capture must remove the spectrum.
-    expect(document.querySelector('[data-slot="bar-visualizer"]')).not.toBeNull()
+    expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'listening')
 
     act(() => {
       mocks.snapshot = { phase: 'failed', error: 'no_speech', elapsedMs: 0, recoveryAvailable: false }
@@ -262,8 +265,72 @@ describe('dictationTool', () => {
     expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.status.no_speech'])
     expect(latestLauncher(rendered)?.submenu?.some((item) => item.id === 'dictation:open-settings')).toBe(false)
     expect(document.querySelector('[data-slot="bar-visualizer"]')).toBeNull()
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toHaveAttribute('data-state', 'idle')
     expect(screen.queryByRole('button', { name: 'Retry transcription' })).not.toBeInTheDocument()
     expect(screen.queryByText('3 s')).not.toBeInTheDocument()
+  })
+
+  it('keeps the same VoiceInputIcon mounted across idle, starting, recording, and idle', async () => {
+    renderRuntime()
+    const idleIcon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+    expect(idleIcon?.closest('button')).toHaveAttribute('data-active', 'true')
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', elapsedMs: 1200, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'listening')
+
+    act(() => {
+      mocks.snapshot = { phase: 'idle', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(idleIcon)
+    expect(idleIcon).toHaveAttribute('data-state', 'idle')
+  })
+
+  it('goes from the microphone to a spinner to the wave when speech files have to be prepared', async () => {
+    const analyser = { fftSize: 32, getFloatTimeDomainData: vi.fn() } as unknown as AnalyserNode
+    const rendered = renderRuntime()
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    const icon = document.querySelector('[data-slot="voice-input-icon"]')
+    expect(icon).toHaveAttribute('data-state', 'idle')
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', preparing: true, elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(latestLauncher(rendered)?.description).toBe(enUS['settings.voice.dictation.phase.preparing'])
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
+
+    act(() => {
+      mocks.snapshot = { phase: 'starting', elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'busy')
+
+    act(() => {
+      mocks.snapshot = { phase: 'recording', analyser, elapsedMs: 0, recoveryAvailable: false }
+      mocks.listener?.()
+    })
+    expect(document.querySelector('[data-slot="voice-input-icon"]')).toBe(icon)
+    expect(icon).toHaveAttribute('data-state', 'listening')
+    await vi.waitFor(() => expect(analyser.getFloatTimeDomainData).toHaveBeenCalled())
   })
 
   it.each([
@@ -277,6 +344,11 @@ describe('dictationTool', () => {
       mocks.listener?.()
     })
     renderRuntime()
+    render(
+      <QuickPanelProvider>
+        <DictationFailureNotice targetId="composer:test" focusInput={vi.fn()} />
+      </QuickPanelProvider>
+    )
 
     const discard = await screen.findByRole('button', { name: 'Discard' })
     expect(screen.queryByRole('button', { name: 'Start dictation' })).not.toBeInTheDocument()
