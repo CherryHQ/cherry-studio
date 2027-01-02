@@ -211,7 +211,7 @@ describe('writeCliConfigDraft', () => {
     await writeCliConfigDraft({ cliTool: CodeCli.PI, modelId: saved.id })
     const config = JSON.parse(writes.find((entry) => entry.path.endsWith('models.json'))!.content)
     const provider = config.providers['cherry-Ace']
-    expect(provider).toMatchObject({ api: 'anthropic-messages', baseUrl, apiKey: enabledKey.key })
+    expect(provider).toMatchObject({ api: 'anthropic-messages', baseUrl, apiKey: 'sk-secret' })
     expect(provider.authHeader ?? false).toBe(authHeader)
   })
 
