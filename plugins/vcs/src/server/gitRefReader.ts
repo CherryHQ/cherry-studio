@@ -11,6 +11,7 @@ import {
   probeWorkspaceHead
 } from './refs'
 import { normalizeWorkspaceKeyPath } from './repo'
+import type { RepoEngineRegistry } from './repoEngine'
 import type {
   CachedRefsInput,
   CachedRefsResult,
@@ -44,7 +45,7 @@ const headKey = (cwd: string) => [PICKER_INDEX, cwd, 'head'] as const
 const listKey = (cwd: string, limit: number) => [PICKER_INDEX, cwd, 'list', limit] as const
 
 /** Only the picker can use a previous observation. Mutations and the VCS provider always read Git. */
-export function createGitRefReader(git: Git, client: QueryClient, lifetime: AbortSignal) {
+export function createGitRefReader(git: Git, client: QueryClient, lifetime: AbortSignal, engines?: RepoEngineRegistry) {
   const recent = new Set<string>()
 
   function invalidate() {
@@ -98,7 +99,8 @@ export function createGitRefReader(git: Git, client: QueryClient, lifetime: Abor
           cwd,
           { limit: Number.MAX_SAFE_INTEGER, forPicker: true },
           Promise.resolve(branch),
-          signal
+          signal,
+          engines
         )
         signal.throwIfAborted()
         const latest = client.getQueryState<Head>(headKey(cwd))
@@ -153,7 +155,7 @@ export function createGitRefReader(git: Git, client: QueryClient, lifetime: Abor
                   queryKey: [PICKER_INDEX, cwd, 'page', { limit, offset, query, activeRef }],
                   staleTime: FRESH_LIST_MS,
                   gcTime: FRESH_LIST_MS,
-                  queryFn: ({ signal }) => listBranchPage(git, input, signal)
+                  queryFn: ({ signal }) => listBranchPage(git, input, signal, engines)
                 })
               : await readList(cwd, limit)
           callerSignal?.throwIfAborted()
@@ -170,7 +172,7 @@ export function createGitRefReader(git: Git, client: QueryClient, lifetime: Abor
             )
           )
             throw error
-          if (!recent.has(cwd)) return listBranchPage(git, input, callerSignal)
+          if (!recent.has(cwd)) return listBranchPage(git, input, callerSignal, engines)
         }
       }
     },

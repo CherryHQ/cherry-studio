@@ -1,10 +1,11 @@
 import { PluginErrorCode } from '@cherrystudio/plugin-sdk'
 import type { VcsScope, VersionControlOperations } from '@cherrystudio/plugin-sdk'
 
-import type { VcsDiffScope, VcsProvider, VcsStatus } from '../contract'
+import type { VcsChangedFile, VcsDiffScope, VcsProvider, VcsStatus } from '../contract'
 import type { createGitRefReader } from './gitRefReader'
 import { formatRefDisplayName } from './refs'
 import type { createTurnSnapshotManager } from './turnSnapshots'
+import type { GitVcsProvider } from './vcsProvider'
 
 export const VCS_WORKING_SCOPE_ID = 'vcs:working'
 const VCS_STAGED_SCOPE_ID = 'vcs:staged'
@@ -102,10 +103,18 @@ function hasErrorCode(error: unknown, code: string): boolean {
   return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === code
 }
 
+export interface DiffFilesHints {
+  readonly untrackedPaths?: readonly string[]
+  readonly knownHeadOid?: string | null
+  readonly workingSummary?: readonly VcsChangedFile[]
+}
+
 export function createDiffScopes(
-  provider: Pick<VcsProvider, 'getStatus' | 'resolveTargetBranch' | 'listCommits' | 'getDiffSummary'>,
+  provider: Pick<VcsProvider, 'getStatus' | 'resolveTargetBranch' | 'listCommits' | 'getDiffSummary'> &
+    Partial<Pick<GitVcsProvider, 'getDiffSummaryWithHints'>>,
   refs: Pick<ReturnType<typeof createGitRefReader>, 'getCurrentBranch'>,
-  turns: Pick<ReturnType<typeof createTurnSnapshotManager>, 'listTurns'>
+  turns: Pick<ReturnType<typeof createTurnSnapshotManager>, 'listTurns'>,
+  opts?: { readonly readStatus?: (workspacePath: string, signal: AbortSignal) => Promise<VcsStatus> }
 ) {
   function targetRef(workspacePath: string, sessionId: string | undefined, signal: AbortSignal) {
     return provider
@@ -120,9 +129,10 @@ export function createDiffScopes(
     const target = targetRef(workspacePath, sessionId, signal)
     const result: VcsScope[] = []
     if (!history) {
-      const status = await provider
-        .getStatus(workspacePath, { signal })
-        .catch((error) => availableStatus(error, signal))
+      const loadStatus = opts?.readStatus
+        ? opts.readStatus(workspacePath, signal)
+        : provider.getStatus(workspacePath, { signal })
+      const status = await loadStatus.catch((error) => availableStatus(error, signal))
       if (!status) return []
       const comparison = comparisonScope(status, await target)
       if (comparison) result.push(comparison)
@@ -183,11 +193,15 @@ export function createDiffScopes(
   async function files(
     workspacePath: string,
     scopeId: string,
-    signal: AbortSignal
+    signal: AbortSignal,
+    hints?: DiffFilesHints
   ): Promise<VersionControlOperations['changes']['summary']['output']> {
     const scope = toVcsDiffScope(scopeId)
     if (!scope) return []
-    const files = await provider.getDiffSummary(workspacePath, scope, { signal })
+    const files =
+      hints && provider.getDiffSummaryWithHints
+        ? await provider.getDiffSummaryWithHints(workspacePath, scope, { signal, ...hints })
+        : await provider.getDiffSummary(workspacePath, scope, { signal })
     return files.map((file) => ({
       ...file,
       fingerprint: `${file.kind}:${file.previousPath ?? ''}:${file.additions}:${file.deletions}:${file.binary ? '1' : '0'}`
