@@ -4,12 +4,15 @@ Data comes from the model catalog bundled with Cherry Studio ([provider-registry
 
 Context length and max output are abbreviated with K / M and rounded (1K is roughly 1,000–1,024 tokens, 1M roughly one million), e.g. 131,072 and 128,000 both read 128K. Hover a value to see the exact number; confirm limits with the model provider.
 
-> **Data updated**: 2026-12-16 18:47:19 UTC / 2026-12-17 02:47:19 CST (Beijing time)
+> **Data updated**: 2026-12-24 15:34:04 UTC / 2026-12-24 23:34:04 CST (Beijing time)
 
 <div data-models-table="num:2,3;sort:1;search:0,1;cap:4:Function calling,Reasoning,Image recognition,Speech recognition,Speech generation,Video understanding,Structured output,File input;in:5:Text input=Text,Image input=Image,Audio input=Audio,Video input=Video;out:6:Text output=Text,Audio output=Audio">
 
 | Model | Provider | Context | Max output | Capabilities | Input modalities | Output modalities |
 | --- | --- | --- | --- | --- | --- | --- |
+| Qwen Audio 3.0 ASR Flash<br><code>qwen-audio-3-0-asr-flash</code> | alibaba | - | - | Speech recognition, audio-transcript | Audio | Text |
+| Qwen Audio 3.0 Realtime Plus<br><code>qwen-audio-3-0-realtime-plus</code> | alibaba | - | - | Speech recognition, Speech generation | Audio | Audio |
+| Qwen Audio 3.0 TTS Plus<br><code>qwen-audio-3-0-tts-plus</code> | alibaba | - | - | Speech generation | Text | Audio |
 | Qwen-Omni Turbo<br><code>qwen-omni-turbo</code> | alibaba | <span title="32,768">32K</span> | <span title="2,048">2K</span> | Function calling, Image recognition, Speech recognition, Speech generation, Video understanding | Text, Image, Audio, Video | Text, Audio |
 | Qwen3-ASR Flash<br><code>qwen3-asr-flash</code> | alibaba | <span title="53,248">52K</span> | <span title="4,096">4K</span> | Speech recognition, File input | Audio | Text |
 | Qwen3-Omni Flash<br><code>qwen3-omni-flash</code> | alibaba | <span title="65,536">64K</span> | <span title="16,384">16K</span> | Function calling, Reasoning, Image recognition, Speech recognition, Speech generation, Video understanding, File input | Text, Image, Audio, Video | Text, Audio |
