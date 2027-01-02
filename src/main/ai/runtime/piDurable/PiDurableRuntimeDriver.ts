@@ -344,7 +344,14 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
               await session.close(BACKGROUND_CONTEXT)
             }
           }
-          if (!blockedWithdrawal && canWrite() && !(await readFollowupProjections(storage)).length)
+          // Unhosted roots stay pending: their product host may come back (a restored session), and clearing the flag
+          // would leave their unfinished work outside automatic startup recovery.
+          if (
+            !blockedWithdrawal &&
+            canWrite() &&
+            !work.unhostedRoots.size &&
+            !(await readFollowupProjections(storage)).length
+          )
             contexts.markDurableStoreRecoveryCheck(store.id, false)
           return
         }
@@ -498,11 +505,17 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
           ? [...children]
               .filter(([child, parent]) => child !== parent && parent === host.context.nativeThreadId)
               .map(([child]) => child)
-          : []
+          : // A restored root admitted into a runtime a sibling kept open: its owned children come from the store,
+            // so their archive writers exist before admission releases work.
+            owner.admissionChildren(host.context.id)
       )
       if ('status' in opened) await connection.close()
-      else if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
-        await opened.interrupt()
+      else {
+        if (recovery && resolveAgentCapabilities(host.desktop.snapshot.agent).resumeInterruptedTurns === false) {
+          await opened.interrupt()
+        }
+        // The consumer (sink and observation) is attached now; a restored root may release its hidden work.
+        await owner.admitPrepared(host.context.id)
       }
       return opened
     }
@@ -766,10 +779,10 @@ export class PiDurableRuntimeDriver implements AgentSessionRuntimeDriver {
     ])
     const storage = await openDurableStorage(store, 'ro')
     try {
-      if (
-        !(await readFollowupProjections(storage)).length &&
-        !(await DurableBackend.readWork(durableStoreId, storage)).roots.size
-      )
+      const work = await DurableBackend.readWork(durableStoreId, storage)
+      // A store with excluded (unhosted) work is not settled: keep its recovery check so a restored host still
+      // gets its unfinished work recovered at the next startup.
+      if (!(await readFollowupProjections(storage)).length && !work.roots.size && !work.unhostedRoots.size)
         contexts.markDurableStoreRecoveryCheck(durableStoreId, false)
     } finally {
       await storage.close(BACKGROUND_CONTEXT)

@@ -74,11 +74,17 @@ export class DurableBackend {
   private readonly nativeRoots = new Map<ThreadId, string>()
   private readonly transportFailures = new WeakMap<AssistantMessage, RecoverableModelTransportFailure>()
 
+  /**
+   * Restored roots whose host was rebuilt while the shared runtime still hides them; admitted after their attach.
+   * `children` is the root's owned conversation tree, what a cold recovery hands `connection.start`.
+   */
+  private readonly pendingAdmissions = new Map<string, { thread: ThreadId; children: ThreadId[] }>()
   private readonly retired = new Set<DurableRoot>()
   private readonly deferredReclaims = new Map<string, TaskId>()
   private readonly desktopSyncStops = new WeakMap<DurableRoot, () => void>()
   private readonly hostOperations = new Sequencer()
   private models?: Binding['modelRuntime']
+  private storage?: Storage
   private shutdownPromise?: Promise<void>
   private stopping = false
   private nativeStopped = false
@@ -108,9 +114,21 @@ export class DurableBackend {
     }
   }
 
+  private static readonly warnedUnhosted = new Set<string>()
+
   static async readWork(backendId: string, storage: Storage) {
     const { readDurableWork } = await import('@cherrystudio/agent-runtime-pi-durable')
-    return readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
+    const work = await readDurableWork(storage, (root) => !!contexts.rootForThread(backendId, root), 'resume')
+    for (const root of work.unhostedRoots) {
+      const key = `${backendId}:${root}`
+      if (DurableBackend.warnedUnhosted.has(key)) continue
+      DurableBackend.warnedUnhosted.add(key)
+      logger.warn('Unfinished Durable work has no product host; leaving it untouched and not resuming it', {
+        durableStoreId: backendId,
+        nativeThreadId: root
+      })
+    }
+    return work
   }
 
   static async open(
@@ -134,6 +152,7 @@ export class DurableBackend {
       throw error
     })
     if ('status' in root) return root
+    owner.storage = root.storage
     const closeFailedOpen = async () => {
       try {
         await owner.shutdown()
@@ -148,9 +167,19 @@ export class DurableBackend {
       const recovery = discovered ?? (await DurableBackend.readWork(durableStoreId, root.storage))
       const pending: DurableRoot[] = []
       const rootContexts = new Map<ThreadId, string>()
+      const skipped = new Set<ThreadId>()
       for (const nativeId of new Set(recovery.roots.values())) {
         const binding = contexts.rootForThread(durableStoreId, nativeId)
-        if (!binding) throw new Error('Unfinished Durable conversation has no product host')
+        if (!binding) {
+          // Its product host is gone (deleted session, retired context). Leave the native work untouched and keep
+          // the remaining roots of this store open instead of failing the whole durable store.
+          logger.warn('Skipping unfinished Durable conversation without a product host', {
+            durableStoreId,
+            nativeThreadId: nativeId
+          })
+          skipped.add(nativeId)
+          continue
+        }
         const request =
           binding.id === context.id && !recovery.executingRoots.has(nativeId)
             ? input
@@ -172,7 +201,17 @@ export class DurableBackend {
         pending.push(prepared)
       }
       if (!pending.some((host) => host.context.id === context.id)) await owner.prepare(input, context)
-      for (const [thread, nativeId] of recovery.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
+      // A skipped root must not reach the native runtime through `behavior.recovery` or the child list.
+      const work: DurableRecoveryWork = skipped.size
+        ? {
+            ...recovery,
+            roots: new Map([...recovery.roots].filter(([, nativeId]) => !skipped.has(nativeId))),
+            executingRoots: new Set([...recovery.executingRoots].filter((nativeId) => !skipped.has(nativeId))),
+            modelRefs: new Map([...recovery.modelRefs].filter(([nativeId]) => !skipped.has(nativeId))),
+            unhostedRoots: new Set([...recovery.unhostedRoots, ...skipped])
+          }
+        : recovery
+      for (const [thread, nativeId] of work.roots) owner.nativeRoots.set(thread, rootContexts.get(nativeId)!)
       storageOwned = false
       const created = await createPiDurableRuntime({
         backendId: runtimeId(durableStoreId),
@@ -223,7 +262,7 @@ export class DurableBackend {
               }
             }
           },
-          recovery,
+          recovery: work,
           owns: (thread) => owner.nativeRoots.has(thread),
           configureRoot: (thread) => owner.forThread(thread).agent,
           configureChild: async ({ thread, parent, modelKey, fork }) => {
@@ -281,7 +320,7 @@ export class DurableBackend {
           owner.deferredReclaims.clear()
         }
       })
-      for (const refs of recovery.modelRefs.values())
+      for (const refs of work.modelRefs.values())
         for (const ref of refs)
           if (!owner.models!.getModel(ref.provider, ref.modelId))
             throw new Error('Durable checkpoint model binding is unavailable')
@@ -301,7 +340,7 @@ export class DurableBackend {
       if (opened.status !== 'confirmed') throw new Error(opened.error.message)
       owner.bind(host, Number(opened.value.thread.id) as ConversationId)
       await opened.value.release()
-      return { owner, pending, root: host, recovery }
+      return { owner, pending, root: host, recovery: work }
     } catch (error) {
       try {
         if (storageOwned) await root.storage.close(BACKGROUND_CONTEXT)
@@ -313,9 +352,77 @@ export class DurableBackend {
     }
   }
 
+  /**
+   * Model bindings pinned by the unfinished tasks of a root's conversation tree, and that tree's owned children
+   * (every conversation below the root) — what cold recovery collects for a restored root.
+   */
+  private async ownedTree(root: string, storage: Storage): Promise<{ models: ModelRef[]; children: ThreadId[] }> {
+    const { BACKGROUND_CONTEXT } = await import('@earendil-works/chord/context')
+    const ids = new Set<string>([root])
+    const owned: { id: string; owner: string }[] = []
+    let convCursor: Parameters<Storage['scanConversations']>[2]
+    do {
+      const page = await storage.scanConversations({}, 128, convCursor, BACKGROUND_CONTEXT)
+      for (const conversation of page.items)
+        if (conversation.owner)
+          owned.push({ id: String(conversation.id), owner: String(conversation.owner.conversationId) })
+      convCursor = page.next
+    } while (convCursor)
+    let grew = true
+    while (grew) {
+      grew = false
+      for (const edge of owned)
+        if (!ids.has(edge.id) && ids.has(edge.owner)) {
+          ids.add(edge.id)
+          grew = true
+        }
+    }
+    const found: ModelRef[] = []
+    for (const status of ['pending', 'running', 'sleeping', 'waiting', 'completing'] as const) {
+      let cursor: Parameters<Storage['scanTasks']>[2]
+      do {
+        const page = await storage.scanTasks({ status }, 128, cursor, BACKGROUND_CONTEXT)
+        for (const task of page.items) {
+          if (!ids.has(String(task.conversationId))) continue
+          const checkpoint = (task.state as unknown as { checkpoint?: Record<string, unknown> }).checkpoint
+          const model =
+            checkpoint && 'model' in checkpoint
+              ? (checkpoint.model as ModelRef | undefined)
+              : checkpoint && checkpoint.phase === 'retry'
+                ? (checkpoint.poll as { model?: ModelRef } | undefined)?.model
+                : undefined
+          if (model) found.push(model)
+        }
+        cursor = page.next
+      } while (cursor)
+    }
+    return {
+      models: found,
+      children: [...ids].filter((id) => id !== root).map((id) => runtimeId<'thread'>(id))
+    }
+  }
+
   private bind(root: DurableRoot, id: ConversationId) {
     root.context = contexts.bindContext(root.context.id, String(id))
     this.nativeRoots.set(runtimeId(String(id)), root.context.id)
+  }
+
+  /** Admit a restored root whose connection has just attached its consumer (sink and observation). */
+  async admitPrepared(contextId: string): Promise<void> {
+    const pending = this.pendingAdmissions.get(contextId)
+    if (!pending || !this.runtime) return
+    this.pendingAdmissions.delete(contextId)
+    const result = await this.runtime.admitRoots?.([pending.thread])
+    if (result && result.status !== 'confirmed') {
+      // Keep the pending admission: the root is still hidden and a later attach may retry it.
+      this.pendingAdmissions.set(contextId, pending)
+      throw new Error(`Durable admission failed: ${result.error.message}`)
+    }
+  }
+
+  /** Owned children a restored root's live admission must hand to `connection.start` (its archive writers). */
+  admissionChildren(contextId: string): ThreadId[] {
+    return this.pendingAdmissions.get(contextId)?.children ?? []
   }
 
   prepare(
@@ -334,6 +441,17 @@ export class DurableBackend {
     if (this.stopping) throw new Error('Durable backend is closing')
     const previous = this.roots.get(context.id)
     if (previous?.input === input) return previous
+    let restoreChildren: ThreadId[] | undefined
+    const restoring =
+      !!context.nativeThreadId && !!this.runtime?.isExcluded?.(runtimeId<'thread'>(context.nativeThreadId))
+    if (restoring && this.storage) {
+      // A restored root resumes work that survived a crash: use the request and pinned checkpoint models cold
+      // recovery restores rather than the current connection input.
+      input = await DurableBackend.restoredInput(context, this.storage)
+      const tree = await this.ownedTree(context.nativeThreadId!, this.storage)
+      checkpoints = tree.models
+      restoreChildren = tree.children
+    }
     const desktop = await prepareDurableDesktop(input, {
       contextId: context.id,
       namespace: randomUUID(),
@@ -412,7 +530,14 @@ export class DurableBackend {
       } else {
         this.roots.set(context.id, host)
       }
-      if (context.nativeThreadId) this.nativeRoots.set(runtimeId(context.nativeThreadId), context.id)
+      if (context.nativeThreadId) {
+        const thread = runtimeId<'thread'>(context.nativeThreadId)
+        this.nativeRoots.set(thread, context.id)
+        // A root whose product host returns (a session restored from trash) is admitted once its connection attached
+        // its consumer: admission publishes live work to the scheduler, so it must not run before the attach.
+        if (this.runtime?.isExcluded?.(thread))
+          this.pendingAdmissions.set(context.id, { thread, children: restoreChildren ?? [] })
+      }
       return host
     } catch (error) {
       await desktop.close()

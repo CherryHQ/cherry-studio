@@ -907,6 +907,28 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       })
     ]
   })
+  /** Configure one thread with its host binding: the configure half of the reopened lifecycle. */
+  async function configureThread(thread: ThreadId) {
+    const id = conversationId(thread)
+    const facts = await read(thread)
+    if (facts.lineage.kind === 'subagent') {
+      const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
+      await harness.commit((tx) => configure(tx, id, change), context)
+    } else if (options.configureRoot) {
+      const change = await options.configureRoot(thread)
+      await harness.commit((tx) => configure(tx, id, change), context)
+    }
+  }
+  async function openThread(thread: ThreadId) {
+    await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
+  }
+  /** The whole reopened lifecycle of one thread, as recovery applies it to a hosted root. */
+  async function reopenThread(thread: ThreadId) {
+    if (options.owns && !options.owns(thread)) return
+    await configureThread(thread)
+    await openThread(thread)
+  }
+
   return {
     extension,
     withCall,
@@ -921,25 +943,15 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
       recovering = true
       for (const task of work.abandoned) abandoned.add(task)
       const threads = [...work.roots.keys()]
-      for (const thread of threads) {
-        const id = conversationId(thread)
-        if (options.owns && !options.owns(thread)) continue
-        const facts = await read(thread)
-        if (facts.lineage.kind === 'subagent') {
-          const change = await options.configureChild(thread, facts.lineage.parent, facts.lineage.origin)
-          await harness.commit((tx) => configure(tx, id, change), context)
-        } else if (options.configureRoot) {
-          const change = await options.configureRoot(thread)
-          await harness.commit((tx) => configure(tx, id, change), context)
-        }
-        await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: true }, ports))
-      }
+      for (const thread of threads) await reopenThread(thread)
       if (work.needsInventory)
         await harness.commit(async (tx) => {
           const index = await tx.doc(recoveryIndex)
           if (!index.initialized) {
             for (const thread of work.legacyBehavior) index.behavior[thread] = true
             for (const thread of threads) if (work.roots.get(thread) !== thread) index.archives[thread] = true
+            // Archives that belong to a root still without a product host are kept for a later admission.
+            for (const thread of work.unhostedArchives) index.archives[thread] = true
             index.initialized = true
           }
         }, context)
@@ -970,6 +982,29 @@ export function createPiDurableBehavior(options: PiDurableBehaviorOptions) {
     },
     async open(thread: ThreadId) {
       await withCall(thread, (ports) => lifecycle.onOpen(thread, { reopened: false }, ports))
+    },
+    /** Reconcile threads whose product host is back (resume excluded them) before any of their native work runs. */
+    async reopen(threads: readonly ThreadId[], bestEffort: readonly ThreadId[] = []) {
+      recovering = true
+      try {
+        // Every thread is configured before any reopened lifecycle runs: `onOpen` may seed a job, and such a job must
+        // not run while a later thread's configuration can still fail.
+        for (const thread of threads) await configureThread(thread)
+        // A finished child that only an undrained product archive still lists may name a model that no longer
+        // resolves: configure it best effort so one stale binding cannot strand the rest of the admission.
+        const ready = [...threads]
+        for (const thread of bestEffort) {
+          try {
+            await configureThread(thread)
+            ready.push(thread)
+          } catch (error) {
+            options.onError?.(error)
+          }
+        }
+        for (const thread of ready) await openThread(thread)
+      } finally {
+        recovering = false
+      }
     },
     async close() {
       unsubscribe?.()
