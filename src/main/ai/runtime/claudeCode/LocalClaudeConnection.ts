@@ -212,7 +212,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       this.input.agentId,
       anchor,
       this.target,
-      this.config.browserControl,
       nativeId,
       this.target.kind === 'new' && this.context
         ? { id: this.context.id, nativeConfirmed: this.provisionalNativeConfirmed }
@@ -227,7 +226,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       return localBindingMatches(
         this.target,
         agentProviderService.getBinding(this.input.agentId),
-        this.config.browserControl,
         this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
       )
     }
@@ -304,8 +302,8 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       turnSignal: () => this.getTurnSignal(),
       permissionMode: () => this.effectivePermissionMode,
       selectedKnowledgeBaseIds: this.input.knowledgeBaseIds,
-      isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(this.config),
-      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.config, this.effectivePermissionMode),
+      isBrowserAllowed: () => !headless && isHostBrowserControlAllowed(agentId),
+      isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.effectivePermissionMode),
       attachedSkills: this.input.attachedSkills,
       includeSkillBridge: Boolean(this.input.useSkillBridge),
       capabilityTier: claudeCapabilityTier
@@ -688,7 +686,10 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
     if (wantPromptSuggestions !== this.promptSuggestionsEnabled) return 'rebuild'
     if (agentTaskRunService.isRunSession(this.input.sessionId) !== this.taskRunResult) return 'rebuild'
     if (this.profileSignatures) {
-      const latest = await computeLocalAgentSignaturesForAgentId(this.input.agentId)
+      const latest = await computeLocalAgentSignaturesForAgentId(this.input.agentId, {
+        sessionId: this.input.sessionId,
+        headless
+      })
       if (latest.launchProfileSignature !== this.profileSignatures.launchProfileSignature) return 'rebuild'
       // Claude mounts skills via static `--plugin-dir`, so skill changes require a rebuild (F2).
       if (latest.skillSignature !== this.profileSignatures.skillSignature) return 'rebuild'
@@ -705,7 +706,6 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
       !localBindingMatches(
         this.target,
         current,
-        this.config.browserControl,
         this.input.headless ? undefined : agentSessionService.getLocalModel(this.input.sessionId)
       )
     ) {

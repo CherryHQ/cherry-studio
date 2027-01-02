@@ -4,6 +4,8 @@
 
 [English](2026-12-30-local-agent-custom-runtime.md) | 中文
 
+> **部分替代**：[将本地运行时提升为一等实体并统一本地智能体配置](../architecture/2026-12-31-first-class-local-runtime.md) 已替代下述 Base 本地单例与自定义本地配置拆分（`configuration.local_profile`）、D1 Base 内置域限制以及 D3 Base 删除级联。本记录继续作为单一内置 `SessionMcpGateway`、D2 拆分签名、Claude `--plugin-dir` 技能挂载以及 `AgentGlobalSkillService` 本地技能默认关闭策略的权威归属。
+
 ## 问题
 
 本地 CLI 运行时（Claude Code、Codex、ACP 适配器与 Cursor）此前只按预设建模为单个自动创建的单例。创建自定义智能体时用户只能选择内置运行时（`pi-durable`、`claude-code`），无法在本地 CLI 运行时之上叠加 Cherry 的系统提示词、记忆文件、回复语言、环境变量、知识库、技能、MCP 服务器、渠道和定时任务。

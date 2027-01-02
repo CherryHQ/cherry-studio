@@ -25,9 +25,9 @@ type CapabilityStepProps = {
  */
 export function CapabilityStep({ form, portalContainer }: CapabilityStepProps) {
   const { t } = useTranslation()
-  const [skillIds, agentType, disabledTools, localPresetId, localBrowserControl] = useWatch({
+  const [skillIds, agentType, disabledTools, localPresetId] = useWatch({
     control: form.control,
-    name: ['skillIds', 'agentType', 'disabledTools', 'localPresetId', 'localBrowserControl']
+    name: ['skillIds', 'agentType', 'disabledTools', 'localPresetId']
   })
   useReconcileSkillsOnOpen(true)
   const { skills, loading } = useInstalledSkills()
@@ -35,7 +35,7 @@ export function CapabilityStep({ form, portalContainer }: CapabilityStepProps) {
     skills,
     agentType,
     disabledTools ?? [],
-    agentType === 'local' ? { presetId: localPresetId, browserControl: localBrowserControl } : null
+    agentType === 'local' ? { presetId: localPresetId } : null
   )
 
   return (

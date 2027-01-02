@@ -16,7 +16,6 @@ import { cn } from '@renderer/utils/style'
 import {
   getLocalRuntimeCapabilities,
   isAcpLocalAgentProtocol,
-  isCustomLocalAgent,
   type LocalAgentSessionInfo,
   type LocalAgentSessionView
 } from '@shared/ai/localAgent'
@@ -99,7 +98,7 @@ export function LocalAgentModelControl({
     config,
     nativeModels,
     sessionPicker ? effectiveInfo.activeModel?.id : undefined,
-    { bindingScoped: isCustomLocalAgent(agent), profileEnv: agent.configuration?.env_vars }
+    { bindingScoped: true, profileEnv: agent.configuration?.env_vars }
   )
   const sourceModel =
     config?.sourceModelViaGateway && config.sourceModelId ? parseUniqueModelId(config.sourceModelId) : undefined

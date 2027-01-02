@@ -171,7 +171,8 @@ import {
   isAgentPreviewPart,
   isAgentStatusPart,
   isAgentPreviewUrlSourceAfterFrontier,
-  resolveAgentTaskFlowKind
+  resolveAgentTaskFlowKind,
+  resolveAgentToolFlowAnchor
 } from './agentRightPaneProjection'
 import { AgentSessionChangesSummary } from './AgentSessionChangesSummary'
 import { AgentSessionDetailsProvider } from './AgentSessionDetails'
@@ -281,6 +282,7 @@ function isSameFileSelection(
 
 interface AgentFlowTab {
   toolCallId: string
+  taskId?: string
   toolName?: string
   title: string
   agentId?: string
@@ -571,7 +573,7 @@ interface AgentRightPaneActionsProviderProps {
   sessionId?: string
   workspacePath?: string
   acceptedWorkspacePath?: string
-  replaceFlowTab: (input: AgentToolFlowOpenInput, nested?: boolean) => void
+  replaceFlowTab: (input: AgentToolFlowOpenInput, nested?: boolean) => string
   openBrowserUrl: (url: string) => void
   previewFileSelection: ArtifactPaneFileSelection | null
   requestFileSelection: RequestFileSelection
@@ -689,8 +691,8 @@ function AgentRightPaneActionsProvider({
   const openAgentToolFlow = useCallback(
     (input: AgentToolFlowOpenInput, nested = false) => {
       if (!canOpenAgentToolFlow) return
-      replaceFlowTab(input, nested)
-      panelActions.requestOpen(getFlowTabValue(input.toolCallId), { userInitiated: true })
+      const toolCallId = replaceFlowTab(input, nested)
+      panelActions.requestOpen(getFlowTabValue(toolCallId), { userInitiated: true })
     },
     [canOpenAgentToolFlow, panelActions, replaceFlowTab]
   )
@@ -1317,11 +1319,17 @@ function AgentRightPaneStateProvider({
   const flowTask = useMemo(() => {
     if (!flowTab) return undefined
     return buildAgentRightPaneStatus(messages, flowStatusParts, flowTaskEvents, flowLiveness).runTasks.find(
-      (task) => task.toolUseId === flowTab.toolCallId
+      (task) => task.toolUseId === flowTab.toolCallId || (flowTab.taskId !== undefined && task.id === flowTab.taskId)
     )
   }, [flowLiveness, flowStatusParts, flowTab, flowTaskEvents, messages])
   const liveFlowBackgroundTask = useMemo(
-    () => (flowTab ? flowBackgroundTasks.find((task) => task.toolCallId === flowTab.toolCallId) : undefined),
+    () =>
+      flowTab
+        ? flowBackgroundTasks.find(
+            (task) =>
+              task.toolCallId === flowTab.toolCallId || (flowTab.taskId !== undefined && task.id === flowTab.taskId)
+          )
+        : undefined,
     [flowBackgroundTasks, flowTab]
   )
   const flowTabMeta = useMemo<WorkbenchFlowTabMeta | null>(() => {
@@ -1594,28 +1602,33 @@ function AgentRightPaneStateProvider({
   }, [fileTabs, previewFileSelection, sessionId, showFileTabs])
 
   const replaceFlowTab = useCallback(
-    (input: AgentToolFlowOpenInput, nested = false) => {
+    (input: AgentToolFlowOpenInput, nested = false): string => {
       // Snapshot identity once on open so streaming renders never rescan conversation parts.
+      const source = flowLookupSourceRef.current
+      const isSpecialFlow = input.flowKind === 'shell' || input.flowKind === 'workflow'
+      const target = isSpecialFlow
+        ? undefined
+        : resolveAgentToolFlowAnchor(source.messages, source.partsByMessageId, input)
+      const toolCallId = target?.toolCallId ?? input.toolCallId
       const resolved =
-        input.flowKind === 'shell' || input.flowKind === 'workflow' || input.agentId
+        isSpecialFlow || input.agentId
           ? undefined
-          : findAgentToolFlowMeta(
-              flowLookupSourceRef.current.messages,
-              flowLookupSourceRef.current.partsByMessageId,
-              input.toolCallId
-            )
+          : findAgentToolFlowMeta(source.messages, source.partsByMessageId, toolCallId)
+      const resolvedTitle = toolCallId !== input.toolCallId || !input.title?.trim() ? target?.title : undefined
       const nextTab: AgentFlowTab = {
-        toolCallId: input.toolCallId,
+        toolCallId,
+        ...(target?.taskId && { taskId: target.taskId }),
         toolName: input.toolName,
-        title: getFlowTabTitle(input),
-        agentId: input.agentId ?? resolved?.agentId,
-        role: input.role ?? resolved?.role,
+        title: resolvedTitle?.trim() || getFlowTabTitle(input),
+        agentId: input.agentId ?? resolved?.agentId ?? target?.agentId,
+        role: input.role ?? resolved?.role ?? target?.role,
         flowKind: input.flowKind ?? (resolved?.isShell ? 'shell' : undefined)
       }
       setFlowTabState((state) => ({
         sessionId,
         tabs: nested && state.sessionId === sessionId ? [...state.tabs, nextTab] : [nextTab]
       }))
+      return toolCallId
     },
     [sessionId]
   )
@@ -2431,8 +2444,25 @@ const AgentToolFlowMessageList = memo(function AgentToolFlowMessageList({
   )
   const { openAgentToolFlow } = actions
   const openNestedFlow = useCallback(
-    (input: AgentToolFlowOpenInput) => openAgentToolFlow(input, true),
-    [openAgentToolFlow]
+    (input: AgentToolFlowOpenInput) => {
+      const target = resolveAgentToolFlowAnchor(messages, partsByMessageId, input)
+      const toolCallId = target.toolCallId
+      const resolvedTitle = toolCallId !== input.toolCallId || !input.title?.trim() ? target.title : undefined
+      openAgentToolFlow(
+        {
+          ...input,
+          toolCallId,
+          ...(target.taskId && {
+            taskId: target.taskId
+          }),
+          ...(resolvedTitle?.trim() && { title: resolvedTitle.trim() }),
+          ...(target.agentId && !input.agentId && { agentId: target.agentId }),
+          ...(target.role && !input.role && { role: target.role })
+        },
+        true
+      )
+    },
+    [messages, partsByMessageId, openAgentToolFlow]
   )
   const streamTopicId = useAgentSessionStreamTopic(meta.sessionId)
   const target = useMemo(
@@ -2864,7 +2894,12 @@ function useAgentRightPaneStatus(active = true): AgentRightPaneStatus {
 interface AgentComposerStatusCapsuleProps {
   sessionId?: string
   streaming?: boolean
-  onOpenToolFlow?: (input: { toolCallId: string; title?: string; flowKind?: AgentTaskFlowKind }) => void
+  onOpenToolFlow?: (input: {
+    toolCallId: string
+    taskId?: string
+    title?: string
+    flowKind?: AgentTaskFlowKind
+  }) => void
 }
 
 export function AgentComposerStatusCapsule({

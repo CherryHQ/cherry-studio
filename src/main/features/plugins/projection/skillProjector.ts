@@ -5,6 +5,7 @@ import type { ParsedPluginSkill } from '../package/parser'
 export interface PluginSkillProjectionOverride {
   readonly sourceUrl?: string | null
   readonly namespace?: string | null
+  readonly fallbackName?: string
   readonly existingSkillId?: string | null
   readonly matchByProvenance?: boolean
 }
@@ -26,6 +27,7 @@ export async function preparePluginSkillsProjection(
         folderName: skill.id,
         relativeDir: skill.relativeDir,
         sourceDir: skill.absoluteDir,
+        fallbackName: override?.fallbackName,
         sourceUrl: override && override.sourceUrl !== undefined ? override.sourceUrl : sourceUrl,
         ...(override && override.namespace !== undefined ? { namespace: override.namespace } : {}),
         ...(override && override.existingSkillId !== undefined ? { existingSkillId: override.existingSkillId } : {}),

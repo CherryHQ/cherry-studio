@@ -50,7 +50,8 @@ function buildDefaultProviders(input: IssueSessionMcpGatewayInput): SessionMcpCa
       agentId: input.agentId,
       permissionMode,
       isBrowserAllowed: input.isBrowserAllowed,
-      isBrowserReadOnly: input.isBrowserReadOnly
+      isBrowserReadOnly: input.isBrowserReadOnly,
+      isComputerAllowed: input.isComputerAllowed
     })
   ]
 

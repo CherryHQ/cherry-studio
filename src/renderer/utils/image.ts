@@ -48,7 +48,7 @@ async function prepareCaptureContents(root: HTMLElement): Promise<() => Promise<
   return restore
 }
 
-/** Marks interactive HTML artifact subtrees; both export paths omit them (shared policy selector). */
+/** Marks live interactive (webview) HTML artifact subtrees, which cannot be rasterized; both export paths omit them. */
 const HTML_ARTIFACT_ATTRIBUTE = 'data-html-artifact'
 
 let htmlToImagePromise: Promise<typeof HtmlToImage> | undefined
@@ -321,7 +321,11 @@ export async function captureElement(elRef: React.RefObject<HTMLElement>) {
     try {
       const htmlToImage = await loadHtmlToImage()
       restoreContents = await prepareCaptureContents(elRef.current)
-      const canvas = await htmlToImage.toCanvas(elRef.current)
+      const canvas = await htmlToImage.toCanvas(elRef.current, {
+        filter: (node: Node) =>
+          !(node instanceof HTMLElement) ||
+          (!node.hasAttribute(HTML_ARTIFACT_ATTRIBUTE) && window.getComputedStyle(node).display !== 'none')
+      })
       const imageData = canvas.toDataURL('image/png')
       return imageData
     } catch (error) {
@@ -381,7 +385,7 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
 
       const filterHiddenElements = (node: Node) => {
         if (node instanceof HTMLElement) {
-          // Interactive HTML artifacts are intentionally omitted from image exports.
+          // Live interactive HTML artifacts can't be rasterized and are omitted from image exports.
           if (node.hasAttribute(HTML_ARTIFACT_ATTRIBUTE)) {
             return false
           }
@@ -517,19 +521,23 @@ async function buildFontEmbedCSS(): Promise<string> {
   // against that block's own stylesheet href.
   const inlined = await Promise.all(
     blocks.map(async ({ cssText, base }) => {
-      const urls = [...cssText.matchAll(/url\((['"]?)([^)'"]+)\1\)/g)]
-        .map((m) => m[2])
-        .filter((u) => !u.startsWith('data:'))
+      const tokens = parseCssUrlTokens(cssText).filter((token) => !token.url.startsWith('data:'))
       const dataUrlByUrl = new Map<string, string | undefined>()
-      await Promise.all(urls.map(async (u) => dataUrlByUrl.set(u, await readAsDataUrl(u, base))))
-      let out = cssText
-      for (const [u, dataUrl] of dataUrlByUrl) {
-        if (!dataUrl) continue
-        out = out.split(`url("${u}")`).join(dataUrl)
-        out = out.split(`url('${u}')`).join(dataUrl)
-        out = out.split(`url(${u})`).join(dataUrl)
+      await Promise.all(
+        [...new Set(tokens.map((token) => token.url))].map(async (u) =>
+          dataUrlByUrl.set(u, await readAsDataUrl(u, base))
+        )
+      )
+      let out = ''
+      let last = 0
+      for (const token of tokens) {
+        out += cssText.slice(last, token.start)
+        // readAsDataUrl returns a complete `url(data:...)` token, so it replaces the whole source token.
+        const dataUrl = dataUrlByUrl.get(token.url)
+        out += dataUrl ? dataUrl : cssText.slice(token.start, token.end)
+        last = token.end
       }
-      return out
+      return out + cssText.slice(last)
     })
   )
 
@@ -669,9 +677,644 @@ export async function waitForCaptureAssets(root: HTMLElement | null, timeoutMs =
 /**
  * 捕获 iframe 内部文档的完整内容快照
  */
+export interface CaptureScrollableIframeOptions {
+  /**
+   * Keep the capture inside a restricted preview's resource policy (`data:`, `blob:`, `file:` only): never fetch
+   * stylesheets, fonts or images from the parent renderer that the sandboxed document itself could not load.
+   */
+  restrictToLocalResources?: boolean
+  /** Preserve viewport-fixed content when the full raster will be cropped to the current scroll position. */
+  preserveViewportFixedElements?: boolean
+}
+
+const LOCAL_RESOURCE_PROTOCOLS = new Set(['data:', 'blob:', 'file:'])
+
+function isLocalResourceUrl(url: string, baseUrl: string): boolean {
+  try {
+    return LOCAL_RESOURCE_PROTOCOLS.has(new URL(url, baseUrl).protocol)
+  } catch {
+    return false
+  }
+}
+
+const RESOURCE_ATTRIBUTES = ['src', 'poster', 'data', 'xlink:href'] as const
+
+/**
+ * Lists the candidate URLs of a `srcset`. As in the HTML parser, a URL runs to the next whitespace, so commas inside
+ * data URLs belong to it. Commas that end a URL are left in place: callers only look at its protocol.
+ */
+function parseSrcsetUrls(srcset: string): string[] {
+  const urls: string[] = []
+  let rest = srcset
+  while ((rest = rest.replace(/^[\t\n\f\r ,]+/, ''))) {
+    const [url] = rest.match(/^[^\t\n\f\r ]+/)!
+    urls.push(url)
+    rest = rest.slice(url.length)
+    // Descriptors run to the next comma outside parentheses, unless a comma already closed the candidate.
+    if (!url.endsWith(',')) rest = rest.replace(/^(?:\([^)]*\)?|[^,(]+)*/, '')
+  }
+  return urls
+}
+
+/** True when the element references a resource outside the local-only policy. */
+function hasNonLocalResource(el: Element, baseUrl: string): boolean {
+  const tag = el.tagName.toLowerCase()
+  const attrs: string[] = [...RESOURCE_ATTRIBUTES]
+  if (tag === 'link' || tag === 'image' || tag === 'use') attrs.push('href')
+  for (const attr of attrs) {
+    const value = el.getAttribute(attr)
+    if (value && !value.startsWith('#') && !isLocalResourceUrl(value.trim(), baseUrl)) return true
+  }
+  const srcset = el.getAttribute('srcset')
+  return srcset !== null && parseSrcsetUrls(srcset).some((url) => !isLocalResourceUrl(url, baseUrl))
+}
+
+/**
+ * html-to-image only embeds an image's `src`, so an image with just a `srcset` fails the whole export. Pins the candidate
+ * the browser rendered as `src`, at its laid-out size (a 2x pick loses its density); returns a restore function.
+ */
+async function pinLocalSrcsetImages(doc: Document, win: Window): Promise<() => void> {
+  const restores: Array<() => void> = []
+  const images = Array.from(doc.querySelectorAll<HTMLImageElement>('img[srcset]')).filter(
+    (image) => !hasNonLocalResource(image, doc.baseURI)
+  )
+  await Promise.all(
+    images.map(async (image) => {
+      for (const name of ['src', 'srcset', 'style', 'loading']) {
+        const value = image.getAttribute(name)
+        restores.push(() => (value === null ? image.removeAttribute(name) : image.setAttribute(name, value)))
+      }
+      image.loading = 'eager'
+      if (!image.complete) await waitForSwapSettle(image)
+      const { width, height } = win.getComputedStyle(image)
+      const source = image.currentSrc || image.getAttribute('src') || TRANSPARENT_IMAGE_PLACEHOLDER
+      image.style.width = width
+      image.style.height = height
+      image.removeAttribute('srcset')
+      image.src = source
+      await waitForSwapSettle(image)
+    })
+  )
+  return () => restores.forEach((restore) => restore())
+}
+
+const CSS_URL_PROPERTIES = [
+  'background-image',
+  'border-image-source',
+  'list-style-image',
+  'mask-image',
+  '-webkit-mask-image',
+  'mask-border-source'
+] as const
+/** Exported for tests. */
+export interface CssUrlToken {
+  /** Start index of the whole `url(...)` token in the source text. */
+  start: number
+  /** End index (exclusive) of the whole token. */
+  end: number
+  /** Parsed URL value with CSS escapes resolved. */
+  url: string
+}
+
+const CSS_WHITESPACE = new Set([' ', '\t', '\n', '\r', '\f'])
+
+/** Resolves one CSS escape sequence; `pos` points just after the backslash. Returns the char(s) and next index. */
+function readCssEscape(text: string, pos: number): { value: string; next: number } {
+  if (pos >= text.length) return { value: '', next: pos }
+  if (/[0-9a-fA-F]/.test(text[pos])) {
+    let hex = ''
+    let i = pos
+    while (i < text.length && hex.length < 6 && /[0-9a-fA-F]/.test(text[i])) hex += text[i++]
+    if (i < text.length && CSS_WHITESPACE.has(text[i])) i++ // one whitespace after a hex escape is part of it
+    const codePoint = parseInt(hex, 16)
+    return { value: codePoint === 0 || codePoint > 0x10ffff ? '\uFFFD' : String.fromCodePoint(codePoint), next: i }
+  }
+  return { value: text[pos], next: pos + 1 }
+}
+
+/**
+ * Finds every CSS `url()` token in `text`. Unlike a regex this follows the CSS Syntax url-token rules, so it handles
+ * quoted values containing `)`, CSS escapes (including escaped `)` in unquoted values), a case-insensitive `url` name
+ * and surrounding whitespace, and it never mistakes url-like text inside strings or comments for a real token.
+ * Malformed (bad-url) tokens are skipped: the CSS parser drops those declarations, so they never cause a fetch.
+ */
+export function parseCssUrlTokens(text: string): CssUrlToken[] {
+  const tokens: CssUrlToken[] = []
+  const n = text.length
+  let i = 0
+  while (i < n) {
+    const c = text[i]
+    if (c === '/' && text[i + 1] === '*') {
+      const close = text.indexOf('*/', i + 2)
+      i = close === -1 ? n : close + 2
+      continue
+    }
+    if (c === '"' || c === "'") {
+      i++
+      while (i < n && text[i] !== c) i += text[i] === '\\' ? 2 : 1
+      i++ // closing quote (or past the end of an unterminated string)
+      continue
+    }
+    if (/[A-Za-z_-]/.test(c)) {
+      const start = i
+      let ident = ''
+      while (i < n && /[\w-]/.test(text[i])) ident += text[i++]
+      if (ident.toLowerCase() === 'url') {
+        let j = i
+        while (j < n && CSS_WHITESPACE.has(text[j])) j++
+        if (text[j] === '(') {
+          j++
+          while (j < n && CSS_WHITESPACE.has(text[j])) j++
+          let url = ''
+          let valid = true
+          const quote = text[j]
+          if (quote === '"' || quote === "'") {
+            j++
+            while (j < n && text[j] !== quote) {
+              if (text[j] === '\\') {
+                const escape = readCssEscape(text, j + 1)
+                url += escape.value
+                j = escape.next
+              } else {
+                url += text[j++]
+              }
+            }
+            if (j >= n) valid = false
+            else j++ // closing quote
+            while (j < n && CSS_WHITESPACE.has(text[j])) j++
+            if (text[j] !== ')') valid = false
+          } else {
+            while (j < n && text[j] !== ')') {
+              const ch = text[j]
+              if (ch === '\\') {
+                const escape = readCssEscape(text, j + 1)
+                url += escape.value
+                j = escape.next
+              } else if (CSS_WHITESPACE.has(ch)) {
+                let k = j
+                while (k < n && CSS_WHITESPACE.has(text[k])) k++
+                if (text[k] === ')') {
+                  j = k
+                  break
+                }
+                valid = false // whitespace in the middle of an unquoted url: bad-url token
+                j = k
+              } else if (ch === '"' || ch === "'" || ch === '(') {
+                valid = false // bad-url token per the CSS Syntax spec
+                j++
+              } else {
+                url += ch
+                j++
+              }
+            }
+          }
+          if (j < n && text[j] === ')') j++
+          else valid = false
+          if (valid) tokens.push({ start, end: j, url })
+          i = j
+          continue
+        }
+      }
+      continue
+    }
+    i++
+  }
+  return tokens
+}
+
+/** True when a parsed CSS url() value references a resource outside the local-only policy. */
+function isNonLocalCssUrl(url: string, baseUrl: string): boolean {
+  const trimmed = url.trim()
+  return trimmed !== '' && !trimmed.startsWith('#') && !isLocalResourceUrl(trimmed, baseUrl)
+}
+
+/** Neutralizes computed CSS `url()` values that point outside the local-only policy; returns a restore function. */
+function neutralizeNonLocalCssUrls(doc: Document, win: Window): () => void {
+  const restores: Array<() => void> = []
+  doc.querySelectorAll<HTMLElement>('*').forEach((el) => {
+    const computed = win.getComputedStyle(el)
+    for (const property of CSS_URL_PROPERTIES) {
+      const value = computed.getPropertyValue(property)
+      if (!value || !value.toLowerCase().includes('url(')) continue
+      const hasRemote = parseCssUrlTokens(value).some((token) => isNonLocalCssUrl(token.url, doc.baseURI))
+      if (!hasRemote) continue
+      const previousValue = el.style.getPropertyValue(property)
+      const previousPriority = el.style.getPropertyPriority(property)
+      el.style.setProperty(property, 'none', 'important')
+      restores.push(() => {
+        if (previousValue) el.style.setProperty(property, previousValue, previousPriority)
+        else el.style.removeProperty(property)
+      })
+    }
+  })
+  return () => restores.forEach((restore) => restore())
+}
+
+const XLINK_NS = 'http://www.w3.org/1999/xlink'
+const SVG_RESOURCE_ATTRIBUTES = ['href', 'src', 'poster', 'data'] as const
+const LOCAL_CSS_URL_PLACEHOLDER = 'url("data:,")'
+
+/** Rewrites every `url()` token that points outside the local-only policy to a blank local placeholder. Exported for tests. */
+export function neutralizeCssText(text: string, baseUrl: string): string {
+  const tokens = parseCssUrlTokens(text)
+  if (tokens.length === 0) return text
+  let out = ''
+  let last = 0
+  for (const token of tokens) {
+    out += text.slice(last, token.start)
+    out += isNonLocalCssUrl(token.url, baseUrl) ? LOCAL_CSS_URL_PLACEHOLDER : text.slice(token.start, token.end)
+    last = token.end
+  }
+  return out + text.slice(last)
+}
+
+/**
+ * html-to-image deep-clones `<svg>` subtrees without applying its `filter` and then fetches every `<image>` URL it
+ * finds there. Strip non-local resource references (`href`/`xlink:href` on image, use, feImage, pattern, etc., inline
+ * styles and `<style>` text) from every SVG subtree before cloning; returns a function that restores them.
+ */
+function neutralizeNonLocalSvgResources(doc: Document): () => void {
+  const restores: Array<() => void> = []
+  const baseUrl = doc.baseURI
+  doc.querySelectorAll('svg').forEach((svg) => {
+    const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))]
+    for (const el of nodes) {
+      for (const attr of SVG_RESOURCE_ATTRIBUTES) {
+        const value = el.getAttribute(attr)
+        if (value && !value.trim().startsWith('#') && !isLocalResourceUrl(value.trim(), baseUrl)) {
+          if (el.localName === 'image' && attr === 'href') el.setAttribute(attr, TRANSPARENT_IMAGE_PLACEHOLDER)
+          else el.removeAttribute(attr)
+          restores.push(() => el.setAttribute(attr, value))
+        }
+      }
+      const xlink = el.getAttributeNS(XLINK_NS, 'href')
+      if (xlink && !xlink.trim().startsWith('#') && !isLocalResourceUrl(xlink.trim(), baseUrl)) {
+        if (el.localName === 'image') el.setAttributeNS(XLINK_NS, 'xlink:href', TRANSPARENT_IMAGE_PLACEHOLDER)
+        else el.removeAttributeNS(XLINK_NS, 'href')
+        restores.push(() => el.setAttributeNS(XLINK_NS, 'xlink:href', xlink))
+      }
+      const srcset = el.getAttribute('srcset')
+      if (srcset) {
+        el.removeAttribute('srcset')
+        restores.push(() => el.setAttribute('srcset', srcset))
+      }
+      const style = el.getAttribute('style')
+      if (style && style.toLowerCase().includes('url(')) {
+        const next = neutralizeCssText(style, baseUrl)
+        if (next !== style) {
+          el.setAttribute('style', next)
+          restores.push(() => el.setAttribute('style', style))
+        }
+      }
+      for (const attr of [
+        'fill',
+        'stroke',
+        'filter',
+        'mask',
+        'clip-path',
+        'marker-start',
+        'marker-mid',
+        'marker-end'
+      ]) {
+        const value = el.getAttribute(attr)
+        if (value && value.toLowerCase().includes('url(')) {
+          const next = neutralizeCssText(value, baseUrl)
+          if (next !== value) {
+            el.setAttribute(attr, next)
+            restores.push(() => el.setAttribute(attr, value))
+          }
+        }
+      }
+      if (el.tagName.toLowerCase() === 'style' && el.textContent?.toLowerCase().includes('url(')) {
+        const text = el.textContent
+        const next = neutralizeCssText(text.replace(/@import[^;]*;?/gi, ''), baseUrl)
+        if (next !== text) {
+          el.textContent = next
+          restores.push(() => {
+            el.textContent = text
+          })
+        }
+      }
+    }
+  })
+  return () => restores.reverse().forEach((restore) => restore())
+}
+
+/** Overrides blocked pseudo-element URLs during cloning, preserving the remaining computed styles. */
+function neutralizeNonLocalPseudoResources(doc: Document, win: Window): () => void {
+  const changes: Array<{ el: Element; pseudo: string; properties: Array<[string, string]> }> = []
+  for (const el of doc.querySelectorAll('*')) {
+    for (const pseudo of ['::before', '::after']) {
+      const computed = win.getComputedStyle(el, pseudo)
+      const properties: Array<[string, string]> = []
+      for (const property of Array.from(computed)) {
+        const value = computed.getPropertyValue(property)
+        const next = neutralizeCssText(value, doc.baseURI)
+        if (next !== value) properties.push([property, next])
+      }
+      if (properties.length) changes.push({ el, pseudo, properties })
+    }
+  }
+  if (changes.length === 0) return () => {}
+
+  const marker = 'data-cs-capture-pseudo'
+  const attributes = new Map<Element, string | null>()
+  const style = doc.createElement('style')
+  const restore = () => {
+    style.remove()
+    for (const [el, value] of attributes) {
+      if (value === null) el.removeAttribute(marker)
+      else el.setAttribute(marker, value)
+    }
+  }
+  try {
+    // Important declarations in the first anonymous layer outrank existing author rules, regardless of specificity.
+    doc.head.prepend(style)
+    const sheet = style.sheet!
+    const layer = sheet.cssRules[sheet.insertRule('@layer {}')] as CSSGroupingRule
+    for (const { el, pseudo, properties } of changes) {
+      if (!attributes.has(el)) {
+        attributes.set(el, el.getAttribute(marker))
+        el.setAttribute(marker, String(attributes.size))
+      }
+      const index = layer.insertRule(`[${marker}="${el.getAttribute(marker)}"]${pseudo} {}`)
+      const rule = layer.cssRules[index] as CSSStyleRule
+      for (const [property, value] of properties) rule.style.setProperty(property, value, 'important')
+    }
+    return restore
+  } catch (error) {
+    restore()
+    throw error
+  }
+}
+
+/** Reject surfaces the local-only clone cannot safely traverse. Never retry these without restrictions. */
+function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
+  for (const el of doc.querySelectorAll('*')) {
+    // html-to-image enters nested documents and open shadow roots, including SVG descendants
+    // where its filter is bypassed. Until those trees have a policy-aware cloner, fail closed.
+    if (el.localName === 'iframe' || el.shadowRoot) {
+      throw new Error('Restricted image capture does not support nested frames or shadow roots')
+    }
+    // The library serializes pseudo-element computed styles separately from the element.
+    for (const pseudo of ['::before', '::after']) {
+      const style = win.getComputedStyle(el, pseudo)
+      for (const property of Array.from(style)) {
+        const value = style.getPropertyValue(property)
+        if (value.toLowerCase().includes('url(') && neutralizeCssText(value, doc.baseURI) !== value) {
+          throw new Error('Restricted image capture cannot export remote pseudo-element resources')
+        }
+      }
+    }
+  }
+}
+
+const EXCLUDED_SCROLL_CONTAINER_TAGS = new Set([
+  'textarea',
+  'input',
+  'select',
+  'iframe',
+  'canvas',
+  'video',
+  'img',
+  'svg'
+])
+const TABLE_STRUCTURAL_TAGS = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup'])
+const OVERFLOW_SCROLL_VALUES = new Set(['auto', 'scroll', 'hidden', 'overlay'])
+const STICKY_OFFSET_EPSILON = 0.01
+
+type StyledElement = HTMLElement | SVGElement
+
+function isStyledElement(node: Node, iframeWin: Window & typeof globalThis): node is StyledElement {
+  // Nodes inside the iframe belong to the iframe's realm, not the parent window's constructors.
+  return node instanceof iframeWin.HTMLElement || node instanceof iframeWin.SVGElement
+}
+
+function restoreElementScroll(el: Element, left: number, top: number): void {
+  if (typeof el.scrollTo === 'function') {
+    try {
+      el.scrollTo({ left, top, behavior: 'instant' })
+      return
+    } catch {
+      // Fallback for environments (e.g. jsdom) that lack scrollTo or reject ScrollToOptions.
+    }
+  }
+  el.scrollLeft = left
+  el.scrollTop = top
+}
+
+function findNearestScrollContainer(el: Element, doc: Document, win: Window): Element | null {
+  for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+    if (parent === doc.documentElement || parent === doc.scrollingElement) return parent
+    const style = win.getComputedStyle(parent)
+    if (OVERFLOW_SCROLL_VALUES.has(style.overflowX) || OVERFLOW_SCROLL_VALUES.has(style.overflowY)) return parent
+  }
+  return null
+}
+
+/**
+ * html-to-image serializes cloned DOM via SVG `<foreignObject>`, which drops runtime `scrollTop`/`scrollLeft`.
+ * Temporarily translates inner scrolled contents and neutralizes sticky descendants before cloning, then restores both.
+ */
+function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
+  const iframeWin = win as Window & typeof globalThis
+  const scrolledContainers: Array<{ el: Element; left: number; top: number }> = []
+
+  for (const el of doc.querySelectorAll('*')) {
+    if (el === doc.documentElement || el === doc.scrollingElement) continue
+    if (EXCLUDED_SCROLL_CONTAINER_TAGS.has(el.localName)) continue
+    if (el.scrollTop !== 0 || el.scrollLeft !== 0) {
+      scrolledContainers.push({ el, left: el.scrollLeft, top: el.scrollTop })
+    }
+  }
+  if (scrolledContainers.length === 0) return () => {}
+
+  // Step 1: Read-only collection of sticky displacement before mutating any container child transform.
+  const stickyOffsets: Array<{ el: StyledElement; dx: number; dy: number }> = []
+  for (const { el: container } of scrolledContainers) {
+    for (const node of container.querySelectorAll('*')) {
+      if (!isStyledElement(node, iframeWin)) continue
+      if (win.getComputedStyle(node).position !== 'sticky') continue
+      if (findNearestScrollContainer(node, doc, win) !== container) continue
+
+      const liveRect = node.getBoundingClientRect()
+      const prevStyle = node.getAttribute('style')
+      let staticRect: DOMRect
+      try {
+        node.style.setProperty('position', 'static', 'important')
+        staticRect = node.getBoundingClientRect()
+      } finally {
+        if (prevStyle === null) node.removeAttribute('style')
+        else node.setAttribute('style', prevStyle)
+      }
+      const dx = liveRect.left - staticRect.left
+      const dy = liveRect.top - staticRect.top
+      if (Math.abs(dx) > STICKY_OFFSET_EPSILON || Math.abs(dy) > STICKY_OFFSET_EPSILON) {
+        stickyOffsets.push({ el: node, dx, dy })
+      }
+    }
+  }
+
+  // Step 2: Merge container scroll translations and sticky counter-offsets into one inline style pass.
+  const offsets = new Map<StyledElement, { dx: number; dy: number; neutralizeSticky: boolean }>()
+  const textWrappers: Array<{ container: Element; wrapper: HTMLDivElement }> = []
+  const styleRestores: Array<() => void> = []
+  const addOffset = (el: StyledElement, dx: number, dy: number, neutralizeSticky = false) => {
+    const entry = offsets.get(el)
+    if (entry) {
+      entry.dx += dx
+      entry.dy += dy
+      entry.neutralizeSticky ||= neutralizeSticky
+    } else {
+      offsets.set(el, { dx, dy, neutralizeSticky })
+    }
+  }
+
+  for (const { el: container, left, top } of scrolledContainers) {
+    if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
+      let inlineNodes: Node[] = []
+      const wrapInlineText = () => {
+        if (inlineNodes.some((node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0)) {
+          const styles = inlineNodes.flatMap((node) => {
+            if (!isStyledElement(node, iframeWin)) return []
+            return [node, ...node.querySelectorAll('*')]
+              .filter((el) => isStyledElement(el, iframeWin))
+              .map((el) => {
+                const original = el.getAttribute('style')
+                const computed = win.getComputedStyle(el)
+                const properties = Array.from(computed).map((name) => [name, computed.getPropertyValue(name)])
+                return { el, original, properties }
+              })
+          })
+          for (const { el, original, properties } of styles) {
+            for (const [name, value] of properties) el.style.setProperty(name, value)
+            styleRestores.push(() => {
+              if (original === null) el.removeAttribute('style')
+              else el.setAttribute('style', original)
+            })
+          }
+          const wrapper = doc.createElement('div')
+          container.insertBefore(wrapper, inlineNodes[0])
+          for (const node of inlineNodes) wrapper.appendChild(node)
+          textWrappers.push({ container, wrapper })
+        }
+        inlineNodes = []
+      }
+      for (const node of Array.from(container.childNodes)) {
+        if (isStyledElement(node, iframeWin)) {
+          const style = win.getComputedStyle(node)
+          if (
+            (style.display && !style.display.startsWith('inline') && style.display !== 'contents') ||
+            style.position === 'fixed' ||
+            style.position === 'absolute'
+          ) {
+            wrapInlineText()
+            continue
+          }
+        }
+        inlineNodes.push(node)
+      }
+      wrapInlineText()
+    }
+    for (const child of Array.from(container.children)) {
+      if (!isStyledElement(child, iframeWin)) continue
+      const childStyle = win.getComputedStyle(child)
+      if (childStyle.position === 'fixed') continue
+      if (
+        childStyle.position === 'absolute' &&
+        child instanceof iframeWin.HTMLElement &&
+        child.offsetParent &&
+        !container.contains(child.offsetParent)
+      ) {
+        continue
+      }
+      addOffset(child, -left, -top)
+    }
+  }
+
+  for (const { el, dx, dy } of stickyOffsets) {
+    addOffset(el, dx, dy, true)
+  }
+
+  for (const [el, { dx, dy, neutralizeSticky }] of offsets) {
+    const prevStyle = el.getAttribute('style')
+    const existingTransform = win.getComputedStyle(el).transform
+    if (neutralizeSticky) {
+      el.style.setProperty('position', 'relative', 'important')
+      el.style.setProperty('top', 'auto', 'important')
+      el.style.setProperty('right', 'auto', 'important')
+      el.style.setProperty('bottom', 'auto', 'important')
+      el.style.setProperty('left', 'auto', 'important')
+    }
+    if (Math.abs(dx) > STICKY_OFFSET_EPSILON || Math.abs(dy) > STICKY_OFFSET_EPSILON) {
+      const translate = `translate(${dx}px, ${dy}px)`
+      const nextTransform =
+        existingTransform && existingTransform !== 'none' ? `${translate} ${existingTransform}` : translate
+      el.style.setProperty('transform', nextTransform, 'important')
+    }
+    styleRestores.push(() => {
+      if (prevStyle === null) el.removeAttribute('style')
+      else el.setAttribute('style', prevStyle)
+    })
+  }
+
+  // Step 3: LIFO restore of inline styles, temporary text wrappers, and live scroll positions (if clamped).
+  return () => {
+    for (let i = styleRestores.length - 1; i >= 0; i--) {
+      styleRestores[i]()
+    }
+    for (let i = textWrappers.length - 1; i >= 0; i--) {
+      const { container, wrapper } = textWrappers[i]
+      while (wrapper.firstChild) container.insertBefore(wrapper.firstChild, wrapper)
+      wrapper.remove()
+    }
+    for (const { el, left, top } of scrolledContainers) {
+      restoreElementScroll(el, left, top)
+    }
+  }
+}
+
+function preserveViewportFixedElements(doc: Document, win: Window): () => void {
+  const iframeWin = win as Window & typeof globalThis
+  const fixed = Array.from(doc.querySelectorAll<HTMLElement>('*')).flatMap((el) => {
+    if (!(el instanceof iframeWin.HTMLElement) || el.offsetParent !== null) return []
+    const style = win.getComputedStyle(el)
+    if (style.position !== 'fixed') return []
+    return [
+      {
+        el,
+        original: el.getAttribute('style'),
+        left:
+          (Number.parseFloat(style.left) || el.offsetLeft - (Number.parseFloat(style.marginLeft) || 0)) + win.scrollX,
+        top: (Number.parseFloat(style.top) || el.offsetTop - (Number.parseFloat(style.marginTop) || 0)) + win.scrollY,
+        width: style.width,
+        height: style.height,
+        margin: style.margin
+      }
+    ]
+  })
+  for (const { el, left, top, width, height, margin } of fixed) {
+    el.style.setProperty('left', `${left}px`, 'important')
+    el.style.setProperty('top', `${top}px`, 'important')
+    el.style.setProperty('right', 'auto', 'important')
+    el.style.setProperty('bottom', 'auto', 'important')
+    el.style.setProperty('width', width, 'important')
+    el.style.setProperty('height', height, 'important')
+    el.style.setProperty('margin', margin, 'important')
+  }
+  return () => {
+    for (const { el, original } of fixed) {
+      if (original === null) el.removeAttribute('style')
+      else el.setAttribute('style', original)
+    }
+  }
+}
+
 export async function captureScrollableIframe(
-  iframeRef: React.RefObject<HTMLIFrameElement | null>
+  iframeRef: React.RefObject<HTMLIFrameElement | null>,
+  options: CaptureScrollableIframeOptions = {}
 ): Promise<HTMLCanvasElement | undefined> {
+  const restrictToLocalResources = options.restrictToLocalResources === true
   const iframe = iframeRef.current
   if (!iframe?.contentDocument?.defaultView) return undefined
 
@@ -693,10 +1336,10 @@ export async function captureScrollableIframe(
   // 内联字体以避免跨域问题
   const inlineFonts = async () => {
     const fontFaceRegex = /@font-face[\s\S]*?\}/g
-    const fontUrlRegex = /url\((['"]?)([^)"']+)\1\)/g
     const fontExtRegex = /\.(woff2?|ttf|otf)(\?|#|$)/i
 
     const fetchAsDataUrl = async (url: string): Promise<string> => {
+      if (restrictToLocalResources && !isLocalResourceUrl(url, doc.baseURI)) return url
       try {
         const res = await fetch(url, { mode: 'cors', credentials: 'omit' })
         if (!res.ok) return url
@@ -720,14 +1363,12 @@ export async function captureScrollableIframe(
         let block = match[0]
         const fontUrls: Array<[string, string]> = []
 
-        let urlMatch: RegExpExecArray | null
-        fontUrlRegex.lastIndex = 0
-        while ((urlMatch = fontUrlRegex.exec(block)) !== null) {
-          const url = urlMatch[2]
+        for (const token of parseCssUrlTokens(block)) {
+          const url = token.url
           if (!url.startsWith('data:') && fontExtRegex.test(url)) {
             try {
               const absoluteUrl = new URL(url, baseUrl).href
-              fontUrls.push([urlMatch[0], absoluteUrl])
+              fontUrls.push([block.slice(token.start, token.end), absoluteUrl])
             } catch {
               // ignore
             }
@@ -759,6 +1400,7 @@ export async function captureScrollableIframe(
     await Promise.all(
       Array.from(externalSheets).map(async (link) => {
         if (!link.href) return
+        if (restrictToLocalResources && !isLocalResourceUrl(link.href, doc.baseURI)) return
         try {
           const res = await fetch(link.href, { mode: 'cors', credentials: 'omit' })
           if (res.ok) {
@@ -787,6 +1429,12 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
+  let restorePseudoResources: (() => void) | undefined
+  let restoreSrcsetImages: (() => void) | undefined
+  let restoreCssUrls: (() => void) | undefined
+  let restoreSvgResources: (() => void) | undefined
+  let restoreInnerScrollOffsets: (() => void) | undefined
+  let restoreFixedElements: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
     const style = doc.createElement('style')
@@ -799,6 +1447,14 @@ export async function captureScrollableIframe(
   try {
     // 等待渲染稳定
     await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(() => r(null))))
+
+    if (restrictToLocalResources) {
+      restorePseudoResources = neutralizeNonLocalPseudoResources(doc, win)
+      assertRestrictedCaptureIsSafe(doc, win)
+      restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
+      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
+      restoreSvgResources = neutralizeNonLocalSvgResources(doc)
+    }
 
     // 强制加载懒加载图片
     doc.querySelectorAll('img[loading="lazy"]').forEach((img) => img.setAttribute('loading', 'eager'))
@@ -838,6 +1494,8 @@ export async function captureScrollableIframe(
     const color = styles.color || '#000000'
 
     const htmlToImage = await loadHtmlToImage()
+    if (options.preserveViewportFixedElements) restoreFixedElements = preserveViewportFixedElements(doc, win)
+    restoreInnerScrollOffsets = applyInnerScrollOffsets(doc, win)
 
     return await htmlToImage.toCanvas(de, {
       fontEmbedCSS,
@@ -845,6 +1503,10 @@ export async function captureScrollableIframe(
       cacheBust: true,
       pixelRatio,
       skipAutoScale: true,
+      ...(restrictToLocalResources && {
+        filter: (node: Node) =>
+          !(node instanceof (win as Window & typeof globalThis).Element) || !hasNonLocalResource(node, doc.baseURI)
+      }),
       width: Math.floor(totalWidth),
       height: Math.floor(totalHeight),
       style: {
@@ -860,14 +1522,23 @@ export async function captureScrollableIframe(
     logger.error('Error capturing iframe:', error as Error)
     return undefined
   } finally {
+    restoreInnerScrollOffsets?.()
+    restoreFixedElements?.()
+    restoreSvgResources?.()
+    restoreCssUrls?.()
+    restoreSrcsetImages?.()
+    restorePseudoResources?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()
   }
 }
 
-export const captureScrollableIframeAsDataUrl = async (iframeRef: React.RefObject<HTMLIFrameElement | null>) => {
-  return captureScrollableIframe(iframeRef).then((canvas) => {
+export const captureScrollableIframeAsDataUrl = async (
+  iframeRef: React.RefObject<HTMLIFrameElement | null>,
+  options?: CaptureScrollableIframeOptions
+) => {
+  return captureScrollableIframe(iframeRef, options).then((canvas) => {
     if (canvas) {
       return canvas.toDataURL('image/png')
     }
@@ -877,9 +1548,10 @@ export const captureScrollableIframeAsDataUrl = async (iframeRef: React.RefObjec
 
 export const captureScrollableIframeAsBlob = async (
   iframeRef: React.RefObject<HTMLIFrameElement | null>,
-  func: BlobCallback
+  func: BlobCallback,
+  options?: CaptureScrollableIframeOptions
 ) => {
-  await captureScrollableIframe(iframeRef).then((canvas) => {
+  await captureScrollableIframe(iframeRef, options).then((canvas) => {
     canvas?.toBlob(func, 'image/png')
   })
 }

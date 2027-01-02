@@ -32,8 +32,10 @@ import {
   listNamedSkillDirectories,
   MAX_SKILL_FILES,
   MAX_SKILL_SIZE,
-  resolveSkillDirectory,
+  resolveSkillsShDescriptor,
   safeRemoveDirectory,
+  selectSkillsShMembers,
+  skillsShAliasMembers,
   validateRepositorySkillDirectory
 } from './skillInstallArchive'
 
@@ -134,6 +136,8 @@ export interface FetchedSkill {
   tempDir: string
   skillDir: string
   sourceUrl: string
+  /** Other unambiguous registry source URLs resolving to the same descriptor, for in-place upgrades. */
+  aliasSourceUrls?: readonly string[]
   /** Fire-and-forget notification to run once the install has committed. */
   onInstalled?: () => void
 }
@@ -274,10 +278,8 @@ export async function prepareSkillRepository(repository: string) {
     const { commit, descriptorDir } = await checkoutRepositoryDescriptors(repository, tempDir)
     await assertSkillDirectoryWithinLimits(descriptorDir)
     const descriptors = await listNamedSkillDirectories(descriptorDir, SKILLS_SH_EXTRA_ROOTS)
-    const byName = indexSkillsByName(
-      descriptorDir,
-      descriptors.filter(({ name }) => isGithubRepositoryPart(name))
-    )
+    const byName = indexSkillsByName(descriptorDir, descriptors)
+    const skillsShByMember = selectSkillsShMembers(descriptorDir, descriptors, byName)
     const byPath = new Map<string, (typeof descriptors)[number]>()
     for (const descriptor of descriptors) {
       const parts = path.relative(descriptorDir, descriptor.folderPath).split(path.sep)
@@ -288,11 +290,20 @@ export async function prepareSkillRepository(repository: string) {
     return {
       tempDir,
       members(registry: RepositorySkillRegistry) {
-        const index = registry === 'claude-plugins.dev' ? byPath : byName
-        return [...index].flatMap(([member, descriptor]) => {
-          if (!descriptor) return []
-          const { name, description } = descriptor
-          return [{ name, description, installSource: repositorySkillSource(registry, repository, member) }]
+        const index = registry === 'claude-plugins.dev' ? byPath : skillsShByMember
+        return [...index].map(([member, descriptor]) => {
+          const aliasInstallSources =
+            registry === 'skills.sh'
+              ? skillsShAliasMembers(descriptorDir, descriptor, byName, member).map((alias) =>
+                  repositorySkillSource(registry, repository, alias)
+                )
+              : []
+          return {
+            name: descriptor.name,
+            description: descriptor.description,
+            installSource: repositorySkillSource(registry, repository, member),
+            ...(aliasInstallSources.length ? { aliasInstallSources } : {})
+          }
         })
       },
       async materialize(source: NonNullable<ReturnType<typeof parseRepositorySkillSource>>, destination: string) {
@@ -302,7 +313,16 @@ export async function prepareSkillRepository(repository: string) {
         const descriptor = byName.get(source.member)
         if (!descriptor) throw new Error('Missing or ambiguous SKILL.md: ' + source.member)
         const matchedDir = await validateRepositorySkillDirectory(descriptorDir, descriptor.folderPath)
-        return materializeSkillsShSkill(target, descriptorDir, matchedDir, source.repository + '/' + source.member)
+        const aliasSourceUrls = skillsShAliasMembers(descriptorDir, descriptor, byName, source.member).map(
+          (alias) => `https://skills.sh/${source.repository}/${alias}`
+        )
+        return materializeSkillsShSkill(
+          target,
+          descriptorDir,
+          matchedDir,
+          source.repository + '/' + source.member,
+          aliasSourceUrls
+        )
       }
     }
   } catch (error) {
@@ -319,15 +339,21 @@ async function fetchFromSkillsSh(
   if (!source) throw new Error(`Invalid skills.sh identifier: ${identifier}`)
   logger.info('Installing from skills.sh', { identifier })
   const { commit, descriptorDir } = await checkoutRepositoryDescriptors(source.repository, await openTempDir())
-  const matchedDir = await resolveSkillDirectory(descriptorDir, source.member, null, SKILLS_SH_EXTRA_ROOTS)
-  return materializeSkillsShSkill(commit, descriptorDir, matchedDir, identifier)
+  const { matchedDir, aliasMembers } = await resolveSkillsShDescriptor(
+    descriptorDir,
+    source.member,
+    SKILLS_SH_EXTRA_ROOTS
+  )
+  const aliasSourceUrls = aliasMembers.map((alias) => `https://skills.sh/${source.repository}/${alias}`)
+  return materializeSkillsShSkill(commit, descriptorDir, matchedDir, identifier, aliasSourceUrls)
 }
 
 async function materializeSkillsShSkill(
   commit: FetchedGithubCommit,
   descriptorDir: string,
   matchedDir: string,
-  identifier: string
+  identifier: string,
+  aliasSourceUrls: readonly string[] = []
 ) {
   const matchedPath = path.relative(await fs.promises.realpath(descriptorDir), matchedDir)
   const { contentDir, skillDir: targetDir } = await materializeGithubTarget(
@@ -339,7 +365,8 @@ async function materializeSkillsShSkill(
   await assertSkillDirectoryWithinLimits(skillDir)
   return {
     skillDir,
-    sourceUrl: `https://skills.sh/${identifier}`
+    sourceUrl: `https://skills.sh/${identifier}`,
+    ...(aliasSourceUrls.length ? { aliasSourceUrls } : {})
   }
 }
 

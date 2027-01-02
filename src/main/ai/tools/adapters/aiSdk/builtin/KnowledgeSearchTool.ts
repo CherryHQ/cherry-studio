@@ -28,7 +28,7 @@ import type { ToolEntry } from '../types'
 
 export { KB_SEARCH_TOOL_NAME }
 
-// Mirror the web tool: an all-bases-failed lookup returns `{ error }`, so the output is a union.
+// Searches with no hits and a failed base return `{ error }`.
 const knowledgeSearchResultSchema = z.union([kbSearchOutputSchema, knowledgeLookupErrorSchema])
 
 const kbSearchTool = tool({

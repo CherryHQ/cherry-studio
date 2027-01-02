@@ -18,11 +18,7 @@ import { GEN_UI_TOOL_NAME } from '@cherrystudio/gen-ui-protocol'
 import { agentService } from '@data/services/AgentService'
 import { loggerService } from '@logger'
 import { ensureAgentDataDirectory } from '@main/ai/agents/agentDataDirectory'
-import {
-  resolveAgentCapabilities,
-  resolveAgentMcpToolExposure,
-  resolveAutomationAccess
-} from '@main/ai/agents/builtin/builtinAgentCapabilities'
+import { resolveAgentCapabilities, resolveAgentMcpToolExposure } from '@main/ai/agents/builtin/builtinAgentCapabilities'
 import { BUILTIN_AGENT_PLUGIN_NAME } from '@main/ai/agents/builtin/builtinAgentDefinition'
 import {
   getBuiltinAgentPluginDirectory,
@@ -44,14 +40,14 @@ import {
   isAgentSessionWorkspaceError,
   prepareAgentSessionWorkspaceDirectory
 } from '@main/ai/runtime/agentSessionWorkspace'
-import { isAutomationSkillAvailable } from '@main/ai/skills/automationSkills'
+import { listSessionEnabledSkills } from '@main/ai/skills/sessionSkills'
 import { skillService } from '@main/ai/skills/SkillService'
 import { createClaudeGate, automaticMcpNames } from '@main/ai/toolApproval/claudeGate'
 import { resolveSandbox } from '@main/ai/toolApproval/sandboxPolicy'
 import { type ClaudeToolContext, resolveDisallowedTools } from '@main/ai/tools/adapters/claudeCode/toolConditions'
 import { resolveKnowledgeBaseScope } from '@main/ai/utils/knowledgeScope'
 import { isLinux } from '@main/core/platform'
-import { automationPreferences, genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
+import { genUiPlugin, enabledRoleSkills } from '@main/services/plugins/builtinAgentPlugins'
 import { normalizeAutoCompactTriggerPct } from '@shared/ai/agentAutoCompact'
 import { READ_FILE_TOOL_NAME } from '@shared/ai/builtinTools'
 import { CHERRY_MCP_SERVER, buildRawMcpToolName, isAgentMcpToolDisabled } from '@shared/ai/tools/cherryToolIdentity'
@@ -467,15 +463,11 @@ export async function buildClaudeSkillScope(
   let names = bundledNames.map((skill) => `${BUILTIN_AGENT_PLUGIN_NAME}:${skill}`)
   let managedSkills: InstalledSkill[] = []
   if (resolveAgentCapabilities(agent).environment !== 'sealed') {
-    const [installedSkills, workspaceNames] = await Promise.all([
-      skillService.list({ agentId: agent.id }),
+    const [enabledSkills, workspaceNames] = await Promise.all([
+      listSessionEnabledSkills(agent, { channelLinked }),
       skillService.listLocalFolderNames(cwd)
     ])
-    const access = resolveAutomationAccess(agent, {
-      channelLinked,
-      ...automationPreferences()
-    })
-    managedSkills = installedSkills.filter((skill) => skill.isEnabled && isAutomationSkillAvailable(skill, access))
+    managedSkills = enabledSkills
     names = [...managedSkills.map((skill) => skill.folderName), ...workspaceNames, ...bundledNames]
   }
 

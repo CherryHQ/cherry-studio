@@ -11,7 +11,11 @@ import {
   hasPartParentToolCallId,
   stripPartParentToolMetadata
 } from '@renderer/components/chat/messages/tools/toolParentMetadata'
-import { getCanonicalToolName, isSubagentCanonicalTool } from '@renderer/components/chat/messages/tools/toolResponse'
+import {
+  collectSubagentIdentifiersFromPart,
+  getCanonicalToolName,
+  isSubagentCanonicalTool
+} from '@renderer/components/chat/messages/tools/toolResponse'
 import {
   type MessagePartRows,
   messagePartEntries,
@@ -33,11 +37,20 @@ export { type AgentTaskFlowKind, resolveAgentTaskFlowKind }
 
 export interface AgentToolFlowOpenInput {
   toolCallId: string
+  taskId?: string
   toolName?: string
   title?: string
   agentId?: string
   role?: string
   flowKind?: AgentTaskFlowKind
+}
+
+export interface AgentToolFlowTarget {
+  readonly toolCallId: string
+  readonly taskId?: string
+  readonly title?: string
+  readonly agentId?: string
+  readonly role?: string
 }
 
 export interface AgentToolFlowSourceMeta {
@@ -346,6 +359,99 @@ function getOrderedMessageParts(
   }
 
   return entries
+}
+
+function getSubagentResumeId(part: CherryMessagePart): string | undefined {
+  const input = getToolPartInput(part)
+  return isRecord(input) ? nonEmptyString(input.resume) : undefined
+}
+
+function getSpawnToolTitle(part: CherryMessagePart): string | undefined {
+  const canonical = readCherryCallMeta(part as { callProviderMetadata?: unknown })?.canonicalTool
+  if (canonical?.kind === 'subagent') {
+    const title = nonEmptyString(canonical.description) ?? nonEmptyString(canonical.title)
+    if (title) return title
+  }
+  const input = getToolPartInput(part)
+  return isRecord(input) ? (nonEmptyString(input.description) ?? nonEmptyString(input.title)) : undefined
+}
+
+/**
+ * Resolves a subagent continuation call (or a known task id) back to the original spawning tool call
+ * used by child archive projections, preserving the stable flow identity across resumed runs.
+ */
+export function resolveAgentToolFlowAnchor(
+  messages: CherryUIMessage[],
+  partsByMessageId: MessagePartRows,
+  input: Pick<AgentToolFlowOpenInput, 'toolCallId' | 'taskId'>
+): AgentToolFlowTarget {
+  const entries = getOrderedMessageParts(messages, partsByMessageId)
+  const continuationCalls = new Set<string>()
+  const anchorByTarget = new Map<string, string>()
+  const spawnMetaByCallId = new Map<string, { title?: string; agentId?: string; role?: string }>()
+
+  for (const { parts } of entries) {
+    for (const part of parts) {
+      if (!isToolUIPart(part)) continue
+      const partToolCallId = getToolCallId(part)
+      if (!partToolCallId) continue
+      const canonical = readCherryCallMeta(part)?.canonicalTool
+      if (canonical?.kind === 'subagent_control' || getSubagentResumeId(part)) {
+        continuationCalls.add(partToolCallId)
+        continue
+      }
+      const identifiers = collectSubagentIdentifiersFromPart(part)
+      if (!identifiers.length) continue
+      for (const id of identifiers) {
+        if (id !== partToolCallId && !anchorByTarget.has(id)) anchorByTarget.set(id, partToolCallId)
+      }
+      const identity = extractSubagentAvatarIdentity(getToolPartInput(part), canonical)
+      const title = getSpawnToolTitle(part)
+      spawnMetaByCallId.set(partToolCallId, {
+        ...(title && { title }),
+        ...(identity.agentId && { agentId: identity.agentId }),
+        ...(identity.role && { role: identity.role })
+      })
+    }
+  }
+
+  const anchorByTaskId = new Map<string, string>()
+  const taskByTrigger = new Map<string, string>()
+  const taskMetaByTaskId = new Map<string, { title?: string; subagent: boolean; role?: string }>()
+  for (const { parts } of entries) {
+    for (const part of parts) {
+      if (part.type !== 'data-agent-task-event') continue
+      const { taskId, toolUseId, taskType, subagentType, title, description } = part.data
+      if (!taskId) continue
+      const meta = taskMetaByTaskId.get(taskId) ?? { subagent: false }
+      if (taskType === 'subagent' || taskType === 'local_agent' || subagentType) meta.subagent = true
+      if (subagentType && !meta.role) meta.role = subagentType
+      const eventTitle = nonEmptyString(title) ?? nonEmptyString(description)
+      if (eventTitle && !meta.title && !isPlaceholderTaskTitle(eventTitle, taskId)) meta.title = eventTitle
+      taskMetaByTaskId.set(taskId, meta)
+      if (!toolUseId) continue
+      if (!continuationCalls.has(toolUseId) && !anchorByTaskId.has(taskId)) anchorByTaskId.set(taskId, toolUseId)
+      if (!taskByTrigger.has(toolUseId)) taskByTrigger.set(toolUseId, taskId)
+    }
+  }
+
+  const taskId = input.taskId ?? taskByTrigger.get(input.toolCallId)
+  const anchor =
+    (taskId ? (anchorByTaskId.get(taskId) ?? anchorByTarget.get(taskId)) : undefined) ??
+    (spawnMetaByCallId.has(input.toolCallId) ? input.toolCallId : undefined)
+  const toolCallId = anchor ?? input.toolCallId
+  const taskMeta = taskId ? taskMetaByTaskId.get(taskId) : undefined
+  const spawnMeta = spawnMetaByCallId.get(toolCallId) ?? spawnMetaByCallId.get(input.toolCallId)
+  const role = spawnMeta?.role ?? taskMeta?.role
+  const title =
+    (taskMeta?.subagent ? (taskMeta.title ?? spawnMeta?.title) : undefined) ?? (spawnMeta ? spawnMeta.title : undefined)
+  return {
+    toolCallId,
+    ...(taskId && { taskId }),
+    ...(title && { title }),
+    ...(spawnMeta?.agentId && { agentId: spawnMeta.agentId }),
+    ...(role && { role })
+  }
 }
 
 const PREVIEW_URL_TOOL_NAMES = new Set<string>([
@@ -1206,13 +1312,26 @@ function isPlaceholderTaskTitle(title: string | undefined, taskId: string): bool
   return !trimmed || trimmed === taskId || trimmed.toLowerCase() === 'subagent'
 }
 
+interface AgentTaskRunState {
+  runId?: string
+  triggerToolUseId?: string
+}
+
 function applyAgentTaskEvent(
   runTaskMap: Map<string, AgentRunTask>,
   data: AgentTaskEventPartData,
   originMessageId?: string,
-  originMessageIds?: Map<string, string>
+  originMessageIds?: Map<string, string>,
+  runStates: Map<string, AgentTaskRunState> = new Map()
 ): void {
+  const state = runStates.get(data.taskId)
+  // Run ids sort by plain string comparison in open order; a frame naming an older run is late.
+  if (data.runId && state?.runId && data.runId < state.runId) return
   const existing = runTaskMap.get(data.taskId)
+  const runChanged = Boolean(data.runId && data.runId !== state?.runId)
+  const triggerChanged = Boolean(
+    data.toolUseId && data.toolUseId !== existing?.toolUseId && data.toolUseId !== state?.triggerToolUseId
+  )
   // A completion's summary is prose, not a name — it must never become the row title.
   const incomingTitle = data.title?.trim() || data.description?.trim()
   const title =
@@ -1221,17 +1340,21 @@ function applyAgentTaskEvent(
       : incomingTitle || existing?.title || data.taskId
 
   // Events reach this map from two orderings (message parts, then the late-event cache), so a stale
-  // pre-completion event can apply after the completion did. A settled task never resurrects.
+  // pre-completion event can apply after the completion did. Only a new SDK run or trigger reopens it.
   const incoming = data.status ?? existing?.status ?? 'pending'
   const status =
-    existing && RUN_TASK_TERMINAL_STATUSES.has(existing.status) && !RUN_TASK_TERMINAL_STATUSES.has(incoming)
+    existing &&
+    RUN_TASK_TERMINAL_STATUSES.has(existing.status) &&
+    !RUN_TASK_TERMINAL_STATUSES.has(incoming) &&
+    !runChanged &&
+    !triggerChanged
       ? existing.status
       : incoming
   const activeText = data.activeText ?? data.description ?? existing?.activeText
 
   runTaskMap.set(data.taskId, {
     id: data.taskId,
-    toolUseId: data.toolUseId ?? existing?.toolUseId,
+    toolUseId: existing?.toolUseId ?? data.toolUseId,
     title,
     activeText,
     status,
@@ -1244,9 +1367,11 @@ function applyAgentTaskEvent(
     canStop: data.canStop ?? existing?.canStop,
     usage: data.usage ?? existing?.usage
   })
-  if (originMessageId && !originMessageIds?.has(data.taskId)) {
-    originMessageIds?.set(data.taskId, originMessageId)
-  }
+  const nextState = state ?? {}
+  if (data.runId) nextState.runId = data.runId
+  if (data.toolUseId) nextState.triggerToolUseId = data.toolUseId
+  runStates.set(data.taskId, nextState)
+  if (originMessageId) originMessageIds?.set(data.taskId, originMessageId)
 }
 
 function isReportArtifactsTool(toolName: string | undefined): boolean {
@@ -1277,13 +1402,14 @@ export function buildAgentRightPaneStatus(
   let taskPlanMessageId: string | undefined
   const runTaskMap = new Map<string, AgentRunTask>()
   const runTaskOriginMessageIds = new Map<string, string>()
+  const runStates = new Map<string, AgentTaskRunState>()
   const artifactByPath = new Map<string, AgentArtifactFile>()
 
   for (const message of messages) {
     const parts = messagePartsAt(partsByMessageId, message.id) ?? message.parts ?? []
     parts.forEach((part, partIndex) => {
       if (isDataUIPart(part) && part.type === 'data-agent-task-event') {
-        applyAgentTaskEvent(runTaskMap, part.data, message.id, runTaskOriginMessageIds)
+        applyAgentTaskEvent(runTaskMap, part.data, message.id, runTaskOriginMessageIds, runStates)
         return
       }
 
@@ -1330,7 +1456,7 @@ export function buildAgentRightPaneStatus(
   }
 
   for (const data of Object.values(lateTaskEvents)) {
-    applyAgentTaskEvent(runTaskMap, data)
+    applyAgentTaskEvent(runTaskMap, data, undefined, undefined, runStates)
   }
 
   // A run only settles if its completion event arrives; an interrupted turn, a crashed CLI or an

@@ -113,7 +113,11 @@ describe('local agent model catalog cache', () => {
 
   it('reuses the catalog across model selections but separates different agents', async () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce(first)
-    const agent = { id: 'one', updatedAt: 'before-selection', localRuntime: { ...config, providerId: 'provider' } }
+    const agent = {
+      id: 'one',
+      updatedAt: 'before-selection',
+      localRuntime: { ...config, runtimeId: 'rt-codex', providerId: 'provider' }
+    }
     const { result, rerender } = renderHook(
       ({ agent, config }) => useLocalAgentModelCatalog('codex', config, true, agent),
       { initialProps: { agent, config } }
@@ -131,7 +135,7 @@ describe('local agent model catalog cache', () => {
     vi.mocked(ipcApi.request).mockResolvedValueOnce(first).mockResolvedValueOnce(second)
     const agent = {
       id: 'one',
-      localRuntime: { ...config, providerId: 'provider', providerCatalogFingerprint: 'original' }
+      localRuntime: { ...config, runtimeId: 'rt-codex', providerId: 'provider', providerCatalogFingerprint: 'original' }
     }
     const { result, rerender } = renderHook((agent) => useLocalAgentModelCatalog('codex', config, true, agent), {
       initialProps: agent

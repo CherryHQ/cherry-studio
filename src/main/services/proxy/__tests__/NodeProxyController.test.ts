@@ -432,4 +432,54 @@ describe('NodeProxyController', () => {
       await Promise.all([close(localServer), close(proxyServer)])
     }
   })
+
+  it('does not leak proxy environment variables when undici rejects a restored non-root proxy URL', async () => {
+    const controller = new NodeProxyController()
+    const proxyEnvKeys = [
+      CHERRY_NODE_PROXY_RULES_ENV,
+      CHERRY_NODE_PROXY_BYPASS_RULES_ENV,
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'grpc_proxy',
+      'http_proxy',
+      'https_proxy',
+      'NO_PROXY',
+      'no_proxy',
+      'SOCKS_PROXY',
+      'socks_proxy',
+      'ALL_PROXY',
+      'all_proxy'
+    ] as const
+    const originalEnv = Object.fromEntries(proxyEnvKeys.map((key) => [key, process.env[key]]))
+
+    try {
+      await controller.configure({})
+      expect(process.env.HTTPS_PROXY).toBeUndefined()
+
+      await expect(controller.configure({ proxyRules: 'http://Alice:Secret@proxy.corp:8080/Case' })).rejects.toThrow()
+      expect(process.env.HTTPS_PROXY).toBeUndefined()
+      expect(process.env.HTTP_PROXY).toBeUndefined()
+
+      await controller.configure({})
+      expect(process.env.HTTPS_PROXY).toBeUndefined()
+      expect(process.env.HTTP_PROXY).toBeUndefined()
+
+      await controller.configure({ proxyRules: 'http://127.0.0.1:7890' })
+      expect(process.env.HTTPS_PROXY).toBe('http://127.0.0.1:7890')
+
+      await expect(controller.configure({ proxyRules: 'http://Alice:Secret@proxy.corp:8080/Case' })).rejects.toThrow()
+      expect(process.env.HTTPS_PROXY).toBe('http://127.0.0.1:7890')
+
+      await controller.configure({})
+      expect(process.env.HTTPS_PROXY).toBeUndefined()
+      expect(process.env.HTTP_PROXY).toBeUndefined()
+    } finally {
+      await controller.configure({})
+      for (const key of proxyEnvKeys) {
+        const value = originalEnv[key]
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  })
 })

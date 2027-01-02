@@ -833,6 +833,122 @@ describe('createGitVcsProvider', () => {
     ])
   })
 
+  it('rejects partial directory-to-file replacement with a localized conflict without modifying the index', async () => {
+    await mkdir(path.join(repo, 'docs'))
+    await writeFile(path.join(repo, 'docs', 'guide'), 'original')
+    sh(repo, 'add', 'docs')
+    sh(repo, 'commit', '-m', 'add guide')
+    await rename(path.join(repo, 'docs'), path.join(tmp, 'saved-docs'))
+    await writeFile(path.join(repo, 'docs'), 'replacement')
+    await expect(provider.commit(repo, { message: 'replace', paths: ['docs'] })).rejects.toMatchObject({
+      code: 'CONFLICT',
+      data: { labelKey: 'changes.commit.replacement_conflict' }
+    })
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('')
+  })
+
+  it('rejects partial file-to-directory replacement with a localized conflict without modifying the index', async () => {
+    const head = sh(repo, 'rev-parse', 'HEAD')
+    await rm(path.join(repo, 'a.txt'))
+    const replacement = path.join(repo, 'a.txt', 'guide', 'child')
+    await mkdir(path.dirname(replacement), { recursive: true })
+    await writeFile(replacement, 'replacement')
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await expect(provider.commit(repo, { message: 'replace', paths: ['a.txt/guide/child'] })).rejects.toMatchObject({
+        code: 'CONFLICT',
+        data: { labelKey: 'changes.commit.replacement_conflict' }
+      })
+      expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('')
+      expect(sh(repo, 'rev-parse', 'HEAD')).toBe(head)
+      expect(sh(remote, 'rev-parse', 'main')).toBe(head)
+    }
+  })
+
+  it.each([
+    { child: 'child', staged: false, actionId: 'commit-push' as const },
+    { child: 'guide/sub/child', staged: false, actionId: 'commit-push' as const },
+    { child: 'guide/sub/child', staged: true, actionId: 'commit' as const },
+    { child: 'guide/sub/child', staged: true, actionId: 'commit-push' as const }
+  ])('commits a.txt/$child replacement (staged=$staged) via $actionId cleanly', async ({ child, staged, actionId }) => {
+    await rm(path.join(repo, 'a.txt'))
+    const replacement = path.join(repo, 'a.txt', child)
+    await mkdir(path.dirname(replacement), { recursive: true })
+    await writeFile(replacement, 'replacement\n')
+    if (staged) await provider.stage(repo, ['a.txt', `a.txt/${child}`])
+
+    const files = await provider.getDiffSummary(repo, { kind: 'working' })
+    const revision = reviewRevision(repo, await provider.getStatus(repo), files)
+    const result = await executeAction(
+      provider,
+      { workspacePath: repo, actionId, target: 'main', message: 'replace file', revision },
+      new AbortController().signal
+    )
+    expect(result.kind).toBe('success')
+    expect(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual([`a.txt/${child}`, 'b.txt'])
+    expect(sh(repo, 'status', '--porcelain')).toBe('')
+    if (actionId === 'commit-push') expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+  })
+
+  it.each([
+    { staged: false, actionId: 'commit' as const },
+    { staged: false, actionId: 'commit-push' as const },
+    { staged: true, actionId: 'commit-push' as const }
+  ])(
+    'commits docs/guide -> docs directory-to-file replacement (staged=$staged) via $actionId cleanly',
+    async ({ staged, actionId }) => {
+      await mkdir(path.join(repo, 'docs'))
+      await writeFile(path.join(repo, 'docs', 'guide'), 'original\n')
+      sh(repo, 'add', 'docs')
+      sh(repo, 'commit', '-m', 'add guide')
+      await rename(path.join(repo, 'docs'), path.join(tmp, 'saved-docs'))
+      await writeFile(path.join(repo, 'docs'), 'replacement\n')
+      if (staged) await provider.stage(repo, ['docs/guide', 'docs'])
+
+      const files = await provider.getDiffSummary(repo, { kind: 'working' })
+      const revision = reviewRevision(repo, await provider.getStatus(repo), files)
+      const result = await executeAction(
+        provider,
+        { workspacePath: repo, actionId, target: 'main', message: 'replace dir', revision },
+        new AbortController().signal
+      )
+      expect(result.kind).toBe('success')
+      expect(sh(repo, 'ls-tree', '-r', '--name-only', 'HEAD').split('\n')).toEqual(['a.txt', 'b.txt', 'docs'])
+      expect(sh(repo, 'status', '--porcelain')).toBe('')
+      if (actionId === 'commit-push') expect(sh(remote, 'rev-parse', 'main')).toBe(sh(repo, 'rev-parse', 'HEAD'))
+    }
+  )
+
+  it('commits only selected replacement paths while preserving unrelated staged and untracked files', async () => {
+    await writeFile(path.join(repo, 'b.txt'), 'staged-b\n')
+    await rm(path.join(repo, 'a.txt'))
+    await mkdir(path.join(repo, 'a.txt'))
+    await writeFile(path.join(repo, 'a.txt', 'one'), 'one\n')
+    await writeFile(path.join(repo, 'a.txt', 'two'), 'two\n')
+    await provider.stage(repo, ['b.txt', 'a.txt/two'])
+
+    const { sha } = await provider.commit(repo, {
+      message: 'replace partial',
+      paths: ['a.txt', 'a.txt/one']
+    })
+    expect(sh(repo, 'ls-tree', '-r', '--name-only', sha).split('\n')).toEqual(['a.txt/one', 'b.txt'])
+    expect(sh(repo, 'show', `${sha}:b.txt`)).toBe('b1')
+    expect(sh(repo, 'diff', '--cached', '--name-status').split('\n')).toEqual(['A\ta.txt/two', 'M\tb.txt'])
+  })
+
+  it('preserves the real index when a replacement commit fails during git commit', async () => {
+    const head = sh(repo, 'rev-parse', 'HEAD')
+    await rm(path.join(repo, 'a.txt'))
+    await mkdir(path.join(repo, 'a.txt'))
+    await writeFile(path.join(repo, 'a.txt', 'child'), 'child\n')
+    const hook = path.join(repo, '.git', 'hooks', 'pre-commit')
+    await mkdir(path.dirname(hook), { recursive: true })
+    await writeFile(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+
+    await expect(provider.commit(repo, { message: 'replace file', paths: ['a.txt', 'a.txt/child'] })).rejects.toThrow()
+    expect(sh(repo, 'diff', '--cached', '--name-only')).toBe('')
+    expect(sh(repo, 'rev-parse', 'HEAD')).toBe(head)
+  })
+
   it.each(['commit', 'commit-push'])(
     'includes the unstaged source deletion and other staged files in a reviewed rename on %s',
     async (actionId) => {

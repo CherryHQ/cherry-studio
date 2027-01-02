@@ -35,6 +35,7 @@ import type { FileSchemas } from './files'
 import type { GroupSchemas } from './groups'
 import type { JobSchemas } from './jobs'
 import type { KnowledgeSchemas } from './knowledges'
+import type { LocalRuntimeSchemas } from './localRuntimes'
 import type { McpAutomationSchemas } from './mcpAutomations'
 import type { McpServerSchemas } from './mcpServers'
 import type { MessageSchemas } from './messages'
@@ -88,6 +89,7 @@ export type ApiSchemas = AssertValidSchemas<
     GroupSchemas &
     PinSchemas &
     AgentSchemas &
+    LocalRuntimeSchemas &
     ArtifactSchemas &
     SkillSchemas &
     AgentSessionMessageSchemas &

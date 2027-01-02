@@ -182,7 +182,7 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       async listOffline() {
         const [nativeOffline, attachedOffline] = await Promise.all([
           baseListOffline ? baseListOffline() : Promise.resolve([]),
-          listCustomLocalAgentSkillCommands(context.agent.id)
+          listCustomLocalAgentSkillCommands(context.agent.id, { sessionId: context.session.id })
         ])
         const seen = new Set<string>()
         const merged: RuntimeSkillCommand[] = []
@@ -252,7 +252,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
-      headless: Boolean(input.headless)
+      headless: Boolean(input.headless),
+      excludeContextId: input.excludeContextId
     })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     const isCrossBackendOrigin = launch?.latestContext !== undefined && launch.latestContext.row.runtimeKind !== 'local'
@@ -283,7 +284,12 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       agent?.instructions?.trim()
         ? replacePromptVariables(agent.instructions, promptModelName)
         : Promise.resolve(undefined),
-      agent?.type === 'local' ? resolveCustomLocalAgentSkills(agent.id) : Promise.resolve([]),
+      agent?.type === 'local'
+        ? resolveCustomLocalAgentSkills(agent.id, {
+            sessionId: input.sessionId,
+            headless: Boolean(input.headless)
+          })
+        : Promise.resolve([]),
       localRuntimeAdapters[getLocalAgentProtocol(config.presetId)]()
     ])
 

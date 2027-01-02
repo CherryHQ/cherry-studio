@@ -3503,7 +3503,7 @@ export function createGhCliGitHubAdapter(
                   '-R',
                   formatRepoSpec(entry.info),
                   '--json',
-                  'number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,statusCheckRollup'
+                  'number,title,state,isDraft,url,headRefName,headRefOid,baseRefName,reviewDecision,mergeable,mergeStateStatus,statusCheckRollup'
                 ],
                 { cwd: repo.root, host: candidateHost, signal }
               )
@@ -3532,6 +3532,10 @@ export function createGhCliGitHubAdapter(
               url: raw.url!,
               headRefName: raw.headRefName!,
               baseRefName: raw.baseRefName!,
+              // The session surfaces read the conflict state from these two, so a worktree PR that omits them
+              // renders as a plain open PR: success icon, "In Progress", no matter what the repository shows.
+              mergeable: raw.mergeable ?? 'UNKNOWN',
+              mergeStateStatus: raw.mergeStateStatus ?? 'UNKNOWN',
               reviewDecision: normalizeReviewDecision(raw.reviewDecision),
               ...summarizePrChecks(mapRawChecks(raw.statusCheckRollup))
             }

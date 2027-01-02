@@ -58,7 +58,7 @@ describe('local profile split signatures and D2 hot-reload', () => {
       mcps: [],
       knowledgeBaseIds: [],
       disabledTools: [],
-      configuration: { local_profile: true, env_vars: { FOO: '1' } },
+      configuration: { env_vars: { FOO: '1' } },
       ...overrides
     }) as AgentEntity
 
@@ -89,9 +89,7 @@ describe('local profile split signatures and D2 hot-reload', () => {
     expect(afterDisabled.launchProfileSignature).toBe(base.launchProfileSignature)
     expect(afterDisabled.gatewayCapabilitySignature).toBe(base.gatewayCapabilitySignature)
 
-    const afterEnv = await computeLocalAgentSignaturesAsync(
-      makeAgent({ configuration: { local_profile: true, env_vars: { FOO: '2' } } })
-    )
+    const afterEnv = await computeLocalAgentSignaturesAsync(makeAgent({ configuration: { env_vars: { FOO: '2' } } }))
     expect(afterEnv.launchProfileSignature).not.toBe(base.launchProfileSignature)
     expect(afterEnv.gatewayCapabilitySignature).toBe(base.gatewayCapabilitySignature)
 
@@ -103,12 +101,12 @@ describe('local profile split signatures and D2 hot-reload', () => {
     expect(afterKb.gatewayCapabilitySignature).not.toBe(base.gatewayCapabilitySignature)
   })
 
-  it('does not spuriously rebuild a Base agent with active browser control gateway', async () => {
-    const baseAgent = makeAgent({
+  it('does not spuriously rebuild a local agent with active browser control gateway', async () => {
+    const localAgent = makeAgent({
       id: 'base-local',
-      configuration: { local_profile: false }
+      configuration: {}
     })
-    vi.spyOn(agentService, 'getAgent').mockReturnValue(baseAgent)
+    vi.spyOn(agentService, 'getAgent').mockReturnValue(localAgent)
     const target = {
       kind: 'new' as const,
       providerId: 'local-backend',
@@ -118,9 +116,9 @@ describe('local profile split signatures and D2 hot-reload', () => {
       encryptedEnv: null
     }
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      runtimeId: 'rt-local-backend',
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'inherit',
       env: {},
       args: [],
       encryptedEnv: null
@@ -129,11 +127,17 @@ describe('local profile split signatures and D2 hot-reload', () => {
 
     const connection = new TestLocalConnection(
       'session-1',
-      baseAgent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'inherit', env: {}, args: [] },
+      localAgent.id,
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
-    const initial = await computeLocalAgentSignaturesAsync(baseAgent)
+    const initial = await computeLocalAgentSignaturesAsync(localAgent)
     expect(initial.skillSignature).toBeTruthy()
     connection.setTestSignatures(initial)
 
@@ -157,7 +161,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)
@@ -166,7 +169,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const connection = new TestLocalConnection(
       'session-2',
       currentAgent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     connection.setTestSignatures(await computeLocalAgentSignaturesAsync(currentAgent))
@@ -201,7 +210,6 @@ describe('local profile split signatures and D2 hot-reload', () => {
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       encryptedEnv: null
     } as ReturnType<typeof agentProviderService.getBinding>)
@@ -210,7 +218,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const connection = new TestLocalConnection(
       'session-3',
       currentAgent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     connection.setTestSignatures(await computeLocalAgentSignaturesAsync(currentAgent))
@@ -258,7 +272,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const connection = new TestLocalConnection(
       'session-skills-turn',
       agent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     const host = connection.getTestCapabilityHost()
@@ -302,9 +322,9 @@ describe('local profile split signatures and D2 hot-reload', () => {
       encryptedEnv: null
     }
     vi.spyOn(agentProviderService, 'getBinding').mockReturnValue({
+      runtimeId: 'rt-local-backend',
       enabled: true,
       providerId: 'local-backend',
-      browserControl: 'disabled',
       env: {},
       args: [],
       encryptedEnv: null
@@ -339,7 +359,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const noGatewayConn = new TestLocalConnection(
       'session-f3-nogw',
       agent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     expect(await noGatewayConn.reconcile({ headless: false, knowledgeBaseIds: ['kb-a'] })).toBe('rebuild')
@@ -348,7 +374,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const conn = new TestLocalConnection(
       'session-f3-live',
       agent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     await conn.getTestCapabilityHost().acquireGateway({
@@ -372,7 +404,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const emptyKbConn = new TestLocalConnection(
       'session-f3-empty',
       agent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       target
     )
     await emptyKbConn.getTestCapabilityHost().acquireGateway({
@@ -400,7 +438,13 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const conn = new TestLocalConnection(
       'session-f4',
       agent.id,
-      { enabled: true, providerId: 'local-backend', browserControl: 'disabled', env: {}, args: [] },
+      {
+        runtimeId: 'rt-local-backend',
+        enabled: true,
+        providerId: 'local-backend',
+        env: {},
+        args: []
+      },
       {
         kind: 'new',
         providerId: 'local-backend',
@@ -452,7 +496,7 @@ describe('local profile split signatures and D2 hot-reload', () => {
     const { SessionMcpGateway } = await import('@main/ai/mcp/gateway/SessionMcpGateway')
     const { LocalSessionCapabilityHost } = await import('../LocalSessionCapabilityHost')
 
-    const agent = makeAgent({ configuration: { local_profile: true }, knowledgeBaseIds: [] })
+    const agent = makeAgent({ configuration: {}, knowledgeBaseIds: [] })
     vi.spyOn(agentService, 'getAgent').mockReturnValue(agent)
     vi.spyOn(sessionSvc, 'getById').mockReturnValue({
       id: 's-kb-sync',

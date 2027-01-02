@@ -57,6 +57,7 @@ class TestLocalConnection extends LocalConnection {
 }
 
 const config: LocalAgentRuntime = {
+  runtimeId: 'preset:codebuddy-code',
   providerId: 'provider-codebuddy',
   presetId: 'codebuddy-code',
   enabled: true,

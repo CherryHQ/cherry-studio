@@ -200,6 +200,47 @@ describe('managed local Agent details', () => {
     expect(list.queryByRole('button', { name: /DeepSeek Pro/ })).toBeNull()
   })
 
+  it('preserves preset identity for copied provider models in managed options', () => {
+    const copiedProvider = {
+      id: 'dashscope-work',
+      name: 'Work',
+      isEnabled: true,
+      authType: 'api-key',
+      authOptional: true,
+      apiKeys: [],
+      presetProviderId: 'dashscope',
+      endpointConfigs: {
+        'openai-chat-completions': { baseUrl: 'https://example.test' }
+      }
+    }
+    const copiedModel = {
+      ...model,
+      id: 'dashscope-work::qwen3' as const,
+      providerId: 'dashscope-work',
+      apiModelId: 'qwen3',
+      name: 'Qwen3'
+    }
+    const query = mockUseQuery.getMockImplementation()!
+    mockUseQuery.mockImplementation((path, options) => {
+      const result = query(path, options)
+      if (path === '/providers') return { ...result, data: [copiedProvider] as never }
+      if (path === '/models') return { ...result, data: [copiedModel] as never }
+      return result
+    })
+    const { result } = renderHook(() => useManagedLocalAgentDetails(CodeCli.DEEPSEEK_HARNESS), {
+      wrapper: WithIsolatedSwrCache
+    })
+
+    expect(result.current.modelList.models).toEqual([
+      expect.objectContaining({
+        providerId: 'dashscope-work',
+        presetProviderId: 'dashscope',
+        group: 'Work',
+        name: 'Qwen3'
+      })
+    ])
+  })
+
   it.each([CodeCli.OPENCLAW, CodeCli.DEEPSEEK_HARNESS] as const)(
     'keeps the saved unavailable Cloud model disabled for %s',
     async (tool) => {

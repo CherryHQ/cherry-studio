@@ -821,7 +821,11 @@ describe('LocalModelsSection', () => {
       .click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: asr })
     act(() => publishLocalModelStatus(asr, { status: 'ready', percent: 100 }))
-    expect(within(card).getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    const readyBadge = within(card).getByText('settings.dependencies.localModels.status.ready')
+    expect(readyBadge).toBeInTheDocument()
+    // The ready state stays in the success family: it must not fall back to the brand colour (#26612).
+    expect(readyBadge).not.toHaveClass('text-primary')
+    expect(card.querySelector('.text-primary')).toBeNull()
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(
       'local-voice::apple-system-asr'
     )
@@ -2188,5 +2192,50 @@ describe('LocalModelsSection', () => {
     await user.type(await openSearch(user), 'Qwen3-4B-Instruct-2507')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeVisible()
+  })
+
+  it('imports a runtime folder from the card instead of downloading', async () => {
+    mockRoutes((route) => (route === 'file.select_folder' ? '/offline/runtime' : undefined))
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith('local_model.import_runtime', {
+        id: EMBEDDING,
+        sourcePath: '/offline/runtime'
+      })
+    )
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', expect.anything())
+  })
+
+  it('does not offer the offline import on a chat model whose first download failed', async () => {
+    const chat = 'qwen3.5-4b-q4_k_m'
+    publishLocalModelStatus(chat, { status: 'error', percent: 0, errorCode: 'download_failed' })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { host: HOST, models: [listedChat(chat)] } : null
+    )
+    renderSection()
+    const card = await openModel()
+    expect(
+      within(card).queryByRole('button', { name: 'settings.dependencies.localModels.importRuntime' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('reports a failed import on the card', async () => {
+    mockRoutes((route) => {
+      if (route === 'file.select_folder') return '/offline/runtime'
+      if (route === 'local_model.import_runtime') return Promise.reject(new Error('bad runtime'))
+      return undefined
+    })
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    expect(await screen.findByText('settings.dependencies.localModels.notice.short.importFailed')).toBeVisible()
   })
 })

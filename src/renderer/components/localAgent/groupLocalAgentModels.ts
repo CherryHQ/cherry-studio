@@ -1,5 +1,6 @@
 import type { LocalAgentModelOption } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { getSearchMatchScore } from '@renderer/utils/model'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
 
 type ModelEntry = { key: string; label: string; model?: LocalAgentModelOption; score: number }
 type ModelGroup = { key: string; label: string; entries: ModelEntry[] }
@@ -29,7 +30,15 @@ export function groupLocalAgentModels(
           { value: label, weight: 0, allowAbbreviation: true },
           { value: model?.apiModelId, weight: 1, allowAbbreviation: true },
           { value: model?.id, weight: 1, allowAbbreviation: true },
-          { value: groupLabel, weight: 2, allowPinyin: true }
+          { value: groupLabel, weight: 2, allowPinyin: true },
+          {
+            value: getProviderSearchAliases({
+              id: model?.providerId ?? '',
+              presetProviderId: model?.presetProviderId
+            }).join(' '),
+            weight: 2,
+            allowPinyin: true
+          }
         ])
       : 0
     if (score === null) continue

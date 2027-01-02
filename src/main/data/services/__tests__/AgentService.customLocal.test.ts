@@ -9,23 +9,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { application } from '@application'
 import { agentTable } from '@data/db/schemas/agent'
 import { agentGlobalSkillTable } from '@data/db/schemas/agentGlobalSkill'
-import { agentProviderTable } from '@data/db/schemas/agentProvider'
+import { agentProviderTable, localRuntimeTable } from '@data/db/schemas/agentProvider'
 import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { mcpServerTable } from '@data/db/schemas/mcpServer'
 import { agentGlobalSkillService } from '@data/services/AgentGlobalSkillService'
+import { agentProviderService } from '@data/services/AgentProviderService'
 import { agentService } from '@data/services/AgentService'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { createAgent } from '@main/ai/agents/createAgent'
-import { isBaseLocalAgent, isCustomLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
+import { usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 
-describe('custom local agents on migrated SQLite', () => {
+describe('first-class local runtimes and unified local agents on migrated SQLite', () => {
   const database = setupTestDatabase()
   let directory: string
 
   beforeEach(async () => {
-    directory = await mkdtemp(path.join(tmpdir(), 'cherry-custom-local-'))
+    directory = await mkdtemp(path.join(tmpdir(), 'cherry-local-runtime-'))
     vi.mocked(application.getPath).mockReturnValue(directory)
   })
 
@@ -33,68 +34,72 @@ describe('custom local agents on migrated SQLite', () => {
     await rm(directory, { recursive: true, force: true })
   })
 
-  async function seedBaseAndCustomPair() {
-    const base = await createAgent({
-      type: 'local',
-      name: 'Codex Base',
-      model: null,
-      localRuntime: {
+  async function seedSharedRuntimeAndAgents() {
+    const runtime = agentService.createLocalRuntime({
+      name: 'Codex',
+      settings: {
         presetId: 'codex',
         enabled: true,
         nativeModel: 'gpt-5.4',
-        browserControl: 'readonly',
         args: [],
         env: {}
       }
     })
-    const providerId = base.localRuntime!.providerId
-    const custom1 = await createAgent({
+    const agent1 = await createAgent({
+      type: 'local',
+      name: 'Codex',
+      model: null,
+      localRuntime: { runtimeId: runtime.id, enabled: true }
+    })
+    const agent2 = await createAgent({
       type: 'local',
       name: 'Codex Reviewer',
       model: null,
       instructions: 'Review carefully.',
-      localRuntime: { providerId, presetId: 'codex', enabled: true },
-      configuration: { local_profile: true }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
-    const custom2 = await createAgent({
+    const agent3 = await createAgent({
       type: 'local',
       name: 'Codex Docs',
       model: null,
       instructions: 'Write clear docs.',
-      localRuntime: { providerId, presetId: 'codex', enabled: true },
-      configuration: { local_profile: true }
+      localRuntime: { runtimeId: runtime.id, enabled: true }
     })
-    return { base, custom1, custom2, providerId }
+    return { runtime, agent1, agent2, agent3 }
   }
 
-  it('shares one agent_provider row, inherits defaults, and preserves siblings on permanent delete', async () => {
-    const { base, custom1, custom2, providerId } = await seedBaseAndCustomPair()
+  it('shares one local_runtime and agent_provider row across equal agents and allows deleting any agent independently', async () => {
+    const { runtime, agent1, agent2, agent3 } = await seedSharedRuntimeAndAgents()
 
-    expect(new Set([base.id, custom1.id, custom2.id]).size).toBe(3)
+    expect(new Set([agent1.id, agent2.id, agent3.id]).size).toBe(3)
+    expect(database.db.select().from(localRuntimeTable).all()).toHaveLength(1)
     expect(database.db.select().from(agentProviderTable).all()).toHaveLength(1)
-    expect(custom1.localRuntime?.providerId).toBe(providerId)
-    expect(custom2.localRuntime?.providerId).toBe(providerId)
-    expect(custom1.localRuntime?.nativeModel).toBe('gpt-5.4')
-    expect(custom1.localRuntime?.browserControl).toBe('readonly')
-    expect(custom2.localRuntime?.nativeModel).toBe('gpt-5.4')
-    expect(custom2.localRuntime?.browserControl).toBe('readonly')
 
-    agentService.deleteAgent(custom1.id)
-    agentService.deleteAgent(custom1.id, { permanent: true })
+    for (const agent of [agent1, agent2, agent3]) {
+      expect(agent.localRuntime?.runtimeId).toBe(runtime.id)
+      expect(agent.localRuntime?.providerId).toBe(runtime.providerId)
+      expect(agent.localRuntime?.nativeModel).toBe('gpt-5.4')
+    }
 
+    // Deleting the initially created agent leaves the runtime, credentials, and sibling agents untouched.
+    agentService.deleteAgent(agent1.id)
+    agentService.deleteAgent(agent1.id, { permanent: true })
+
+    expect(agentProviderService.getRuntime(runtime.id)?.enabled).toBe(true)
     expect(database.db.select().from(agentProviderTable).all()).toHaveLength(1)
+    expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(true)
+    expect(agentService.getAgent(agent3.id)?.localRuntime?.enabled).toBe(true)
     const remainingIds = database.db
       .select({ id: agentTable.id })
       .from(agentTable)
       .all()
       .map((row) => row.id)
-    expect(remainingIds).toContain(base.id)
-    expect(remainingIds).toContain(custom2.id)
-    expect(remainingIds).not.toContain(custom1.id)
+    expect(remainingIds).toEqual(expect.arrayContaining([agent2.id, agent3.id]))
+    expect(remainingIds).not.toContain(agent1.id)
   })
 
-  it('allows prompt, MCP, skills, knowledge bases, disabledTools, env_vars, and language while rejecting forbidden fields', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
+  it('allows identical capabilities on every local agent while keeping local skills opt-in and rejecting generic models', async () => {
+    const { agent1, agent2 } = await seedSharedRuntimeAndAgents()
 
     database.db
       .insert(agentGlobalSkillTable)
@@ -130,224 +135,29 @@ describe('custom local agents on migrated SQLite', () => {
       })
       .run()
 
-    // D1: Both base local singletons and custom local profiles default unselected skills to disabled.
-    expect(agentGlobalSkillService.list({ agentId: base.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(false)
-    expect(agentGlobalSkillService.list({ agentId: custom1.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(false)
+    // Local agents default unselected skills to disabled.
+    expect(agentGlobalSkillService.list({ agentId: agent1.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(false)
+    expect(agentGlobalSkillService.list({ agentId: agent2.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(false)
 
-    agentService.updateAgent(base.id, { instructions: 'Base prompt.' })
-    agentService.updateAgent(base.id, { mcps: ['mcp-1'] })
-    agentService.updateAgent(base.id, { skillUpdates: [{ skillId: 'skill-1', isEnabled: true }] })
-
-    agentService.updateAgent(custom1.id, { instructions: 'Updated prompt.' })
-    agentService.updateAgent(custom1.id, { mcps: ['mcp-1'] })
-    agentService.updateAgent(custom1.id, { skillUpdates: [{ skillId: 'skill-1', isEnabled: true }] })
-    agentService.updateAgent(custom1.id, { knowledgeBaseIds: ['kb-1'] })
-    agentService.updateAgent(custom1.id, { disabledTools: ['mcp__web-search__web_search'] })
-    agentService.updateAgent(custom1.id, {
-      configuration: { env_vars: { MY_VAR: '1' }, language: 'English' }
-    })
-
-    const updated = agentService.getAgent(custom1.id)
-    expect(updated?.instructions).toBe('Updated prompt.')
-    expect(updated?.mcps).toEqual(['mcp-1'])
-    expect(agentGlobalSkillService.list({ agentId: custom1.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(true)
-    expect(updated?.knowledgeBaseIds).toEqual(['kb-1'])
-    expect(updated?.disabledTools).toEqual(['mcp__web-search__web_search'])
-    expect(updated?.configuration?.env_vars).toEqual({ MY_VAR: '1' })
-    expect(updated?.configuration?.language).toBe('English')
-
-    expect(() => agentService.updateAgent(custom1.id, { model: 'openai::gpt-4o' })).toThrow()
-    expect(() => agentService.updateAgent(custom1.id, { configuration: { local_profile: false } })).toThrow()
-    expect(() => agentService.updateAgent(base.id, { configuration: { local_profile: true } })).toThrow()
-    expect(() =>
-      agentService.updateAgent(custom1.id, {
-        localRuntime: { args: ['--unsafe'] }
+    for (const target of [agent1, agent2]) {
+      agentService.updateAgent(target.id, {
+        instructions: 'Updated prompt.',
+        mcps: ['mcp-1'],
+        skillUpdates: [{ skillId: 'skill-1', isEnabled: true }],
+        knowledgeBaseIds: ['kb-1'],
+        disabledTools: ['mcp__gen-ui__render_ui'],
+        configuration: { env_vars: { MY_VAR: '1' }, language: 'English' }
       })
-    ).toThrow(/cannot modify shared provider/)
-  })
-
-  it('cascades base provider rotation across custom siblings and prunes the old provider row', async () => {
-    const { base, custom1, custom2, providerId } = await seedBaseAndCustomPair()
-
-    // Customize custom1's model override so we verify per-agent binding fields survive provider rotation.
-    agentService.updateAgent(custom1.id, {
-      localRuntime: { nativeModel: 'o3' }
-    })
-
-    // A third custom profile created after custom1 overrode nativeModel still inherits from the active base binding.
-    const custom3 = await createAgent({
-      type: 'local',
-      name: 'Codex Triage',
-      model: null,
-      localRuntime: { providerId, presetId: 'codex', enabled: true },
-      configuration: { local_profile: true }
-    })
-    expect(custom3.localRuntime?.nativeModel).toBe('gpt-5.4')
-
-    // Edit launch args on the base runtime -> rotates providerId and cascades to custom1/custom2/custom3.
-    const rotatedBase = agentService.updateAgent(base.id, {
-      localRuntime: { args: ['--full-auto'] }
-    })
-    const nextProviderId = rotatedBase?.localRuntime?.providerId
-    expect(nextProviderId).toBeDefined()
-    expect(nextProviderId).not.toBe(providerId)
-
-    expect(database.db.select().from(agentProviderTable).all()).toHaveLength(1)
-    expect(agentService.getAgent(custom1.id)?.localRuntime).toMatchObject({
-      providerId: nextProviderId,
-      args: ['--full-auto'],
-      nativeModel: 'o3'
-    })
-    expect(agentService.getAgent(custom2.id)?.localRuntime).toMatchObject({
-      providerId: nextProviderId,
-      args: ['--full-auto'],
-      nativeModel: 'gpt-5.4'
-    })
-  })
-
-  it('projects custom local profiles as disabled while the base runtime is disabled or archived', async () => {
-    const { base, custom1, providerId } = await seedBaseAndCustomPair()
-
-    // Disabling the base binding projects custom1 as disabled too.
-    agentService.updateAgent(base.id, { localRuntime: { enabled: false } })
-    expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(false)
-    await expect(
-      createAgent({
-        type: 'local',
-        name: 'Blocked While Disabled',
-        model: null,
-        localRuntime: { providerId, presetId: 'codex', enabled: true },
-        configuration: { local_profile: true }
-      })
-    ).rejects.toThrow(/selected local runtime is disabled/)
-
-    // Re-enable base, then archive base -> custom1 projects enabled: false and blocks new custom profiles.
-    agentService.updateAgent(base.id, { localRuntime: { enabled: true } })
-    expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(true)
-
-    agentService.deleteAgent(base.id)
-    expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(false)
-    await expect(
-      createAgent({
-        type: 'local',
-        name: 'Blocked While Archived',
-        model: null,
-        localRuntime: { providerId, presetId: 'codex', enabled: true },
-        configuration: { local_profile: true }
-      })
-    ).rejects.toThrow(/selected local runtime is disabled/)
-
-    // Restoring base restores custom1's effective enabled projection.
-    agentService.restoreAgent(base.id)
-    expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(true)
-  })
-
-  it('blocks manual permanent delete of a base runtime while active custom profiles exist (D3)', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
-    agentService.deleteAgent(base.id)
-
-    expect(() => agentService.deleteAgent(base.id, { permanent: true })).toThrow(/active custom profiles still use it/i)
-    expect(agentService.getAgent(custom1.id)?.id).toBe(custom1.id)
-  })
-
-  it('defaults global and builtin skills to disabled for both base and custom local agents (D1)', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
-    database.db
-      .insert(agentGlobalSkillTable)
-      .values([
-        {
-          id: 'builtin-skill',
-          name: 'Builtin Helper',
-          description: 'Builtin',
-          folderName: 'builtin-helper',
-          source: 'builtin',
-          contentHash: 'h1',
-          isEnabled: true
-        },
-        {
-          id: 'user-skill',
-          name: 'User Skill',
-          description: 'User',
-          folderName: 'user-skill',
-          source: 'local',
-          contentHash: 'h2',
-          isEnabled: true
-        }
-      ])
-      .run()
-
-    expect(agentGlobalSkillService.list({ agentId: base.id }).every((skill) => skill.isEnabled === false)).toBe(true)
-    expect(agentGlobalSkillService.list({ agentId: custom1.id }).every((skill) => skill.isEnabled === false)).toBe(true)
-
-    agentService.updateAgent(base.id, { skillUpdates: [{ skillId: 'user-skill', isEnabled: true }] })
-    const baseSkills = agentGlobalSkillService.list({ agentId: base.id })
-    expect(baseSkills.find((s) => s.id === 'user-skill')?.isEnabled).toBe(true)
-    expect(baseSkills.find((s) => s.id === 'builtin-skill')?.isEnabled).toBe(false)
-  })
-
-  it('emits sibling onAgentUpdated on base soft delete and restore (D3)', async () => {
-    const { base, custom1, custom2 } = await seedBaseAndCustomPair()
-    const events: Array<{ agentId: string; enabled?: boolean }> = []
-    const sub = agentService.onAgentUpdated((event) => {
-      events.push({ agentId: event.agentId, enabled: event.updates.localRuntime?.enabled })
-    })
-    try {
-      agentService.deleteAgent(base.id)
-      expect(events).toEqual(
-        expect.arrayContaining([
-          { agentId: custom1.id, enabled: false },
-          { agentId: custom2.id, enabled: false }
-        ])
-      )
-      events.length = 0
-      agentService.restoreAgent(base.id)
-      expect(events).toEqual(
-        expect.arrayContaining([
-          { agentId: custom1.id, enabled: true },
-          { agentId: custom2.id, enabled: true }
-        ])
-      )
-    } finally {
-      sub.dispose()
+      const updated = agentService.getAgent(target.id)
+      expect(updated?.instructions).toBe('Updated prompt.')
+      expect(updated?.mcps).toEqual(['mcp-1'])
+      expect(agentGlobalSkillService.list({ agentId: target.id }).find((s) => s.id === 'skill-1')?.isEnabled).toBe(true)
+      expect(updated?.knowledgeBaseIds).toEqual(['kb-1'])
+      expect(updated?.disabledTools).toEqual(['mcp__gen-ui__render_ui'])
+      expect(updated?.configuration?.env_vars).toEqual({ MY_VAR: '1' })
+      expect(updated?.configuration?.language).toBe('English')
+      expect(() => agentService.updateAgent(target.id, { model: 'openai::gpt-4o' })).toThrow()
     }
-  })
-
-  it('cascades purgeExpiredTx for non-recreatable custom ACP bases so no zombie profiles remain (D3)', async () => {
-    const customAcpBase = await createAgent({
-      type: 'local',
-      name: 'My Custom ACP',
-      model: null,
-      localRuntime: {
-        enabled: true,
-        executableOverride: 'my-acp-cli',
-        args: ['--acp'],
-        env: {}
-      }
-    })
-    const customProfile = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Profile',
-      model: null,
-      instructions: 'Be concise.',
-      localRuntime: { providerId: customAcpBase.localRuntime!.providerId, enabled: true },
-      configuration: { local_profile: true }
-    })
-
-    agentService.deleteAgent(customAcpBase.id)
-    const impact = application
-      .get('DbService')
-      .withWriteTx((tx) => agentService.purgeExpiredTx(tx, Date.now() + 60_000, 50))
-
-    expect(impact.purgedIds).toEqual(expect.arrayContaining([customAcpBase.id, customProfile.id]))
-    expect(agentService.getAgent(customAcpBase.id)).toBeNull()
-    expect(agentService.getAgent(customProfile.id)).toBeNull()
-    expect(
-      database.db
-        .select({ id: agentTable.id })
-        .from(agentTable)
-        .all()
-        .map((r) => r.id)
-    ).not.toContain(customProfile.id)
   })
 
   function scheduleFor(agentId: string, name = 'Review') {
@@ -360,320 +170,118 @@ describe('custom local agents on migrated SQLite', () => {
     }).id
   }
 
-  it('keeps schedules paused across startup reconciliation until the base is enabled again', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
-    const taskId = scheduleFor(custom1.id)
-    agentService.updateAgent(base.id, { localRuntime: { enabled: false } })
-    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
+  it('pauses bound schedules when disabling a runtime and rearms timers on re-enable without soft-deleting agents', async () => {
+    const { runtime, agent1, agent2 } = await seedSharedRuntimeAndAgents()
+    const schedule1Id = scheduleFor(agent1.id, 'Task 1')
+    const schedule2Id = scheduleFor(agent2.id, 'Task 2')
 
-    database.db.transaction((tx) => agentTaskService.reconcileOwnerStatesTx(tx, Date.now()))
-    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
-    expect(agentTaskService.getTaskOwnerStateTx(database.db, custom1.id)).toBe('disabled')
-
-    agentService.updateAgent(base.id, { localRuntime: { enabled: true } })
-    expect(jobScheduleService.getById(taskId)?.enabled).toBe(true)
-  })
-
-  it('resumes only automatically paused schedules when the same base is re-created', async () => {
-    const { base, custom1, providerId } = await seedBaseAndCustomPair()
-    const auto = scheduleFor(custom1.id)
-    const paused = scheduleFor(custom1.id, 'Paused')
-    jobScheduleService.update(paused, { enabled: false })
-    agentService.deleteAgent(base.id)
-    application.get('DbService').withWriteTx((tx) => agentService.purgeExpiredTx(tx, Date.now() + 60_000, 50))
-    expect(jobScheduleService.getById(auto)?.enabled).toBe(false)
-
-    await createAgent({
-      type: 'local',
-      name: 'Codex Base',
-      model: null,
-      localRuntime: {
-        presetId: 'codex',
-        enabled: true,
-        nativeModel: 'gpt-5.4',
-        browserControl: 'readonly',
-        args: [],
-        env: {}
+    const armedTimers = new Set<string>([schedule1Id, schedule2Id])
+    const syncedEvents: string[][] = []
+    const sub = agentService.onAgentUpdated(({ taskScheduleIds }) => {
+      if (!taskScheduleIds?.length) return
+      syncedEvents.push([...taskScheduleIds])
+      for (const id of taskScheduleIds) {
+        if (jobScheduleService.getById(id)?.enabled) armedTimers.add(id)
+        else armedTimers.delete(id)
       }
     })
-    expect(agentService.getAgent(custom1.id)?.localRuntime).toMatchObject({ providerId, enabled: true })
-    expect(jobScheduleService.getById(auto)?.enabled).toBe(true)
-    expect(jobScheduleService.getById(paused)?.enabled).toBe(false)
-  })
 
-  it('does not restart archived profile schedules when the base is re-enabled', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
-    const taskId = scheduleFor(custom1.id)
-    agentService.updateAgent(base.id, { localRuntime: { enabled: false } })
-    agentService.deleteAgent(custom1.id)
-    agentService.updateAgent(base.id, { localRuntime: { enabled: true } })
-    expect(jobScheduleService.getById(taskId)?.enabled).toBe(false)
-  })
-
-  it('evaluates partial projections safely without requiring full AgentEntity fields', async () => {
-    const { base, custom1 } = await seedBaseAndCustomPair()
-
-    const partialBase = { id: base.id, type: 'local' as const, configuration: base.configuration }
-    const partialCustom = { id: custom1.id, type: 'local' as const, configuration: custom1.configuration }
-
-    expect(isBaseLocalAgent(partialBase)).toBe(true)
-    expect(isCustomLocalAgent(partialBase)).toBe(false)
-    expect(isBaseLocalAgent(partialCustom)).toBe(false)
-    expect(isCustomLocalAgent(partialCustom)).toBe(true)
-    expect(resolveBaseLocalRuntimeAgent([base, custom1], custom1.localRuntime)?.id).toBe(base.id)
-  })
-
-  it('cascades deleteAgentStateTx orphan cleanup for custom ACP bases with full side effects (F3)', async () => {
-    const customAcpBase = await createAgent({
-      type: 'local',
-      name: 'My Custom ACP',
-      model: null,
-      localRuntime: {
-        enabled: true,
-        executableOverride: 'my-acp-cli',
-        args: ['--acp'],
-        env: {}
-      }
-    })
-    const customProfile = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Profile',
-      model: null,
-      instructions: 'Be concise.',
-      localRuntime: { providerId: customAcpBase.localRuntime!.providerId, enabled: true },
-      configuration: { local_profile: true }
-    })
-    const orphanTaskId = scheduleFor(customProfile.id, 'Orphan task')
-    const orphanSession = agentSessionService.create({
-      agentId: customProfile.id,
-      name: 'Orphan session',
-      workspace: { type: 'system' }
-    })
-
-    agentService.deleteAgent(customAcpBase.id)
-    const impact = application.get('DbService').withWriteTx((tx) =>
-      agentService.deleteAgentStateTx(tx, customAcpBase.id, {
-        permanent: true,
-        deleteSessions: false,
-        targetState: 'trashed',
-        cascadeCustomAcpOrphans: true
-      })
-    )
-
-    expect(impact.deleted).toBe(true)
-    expect(impact.cascadedPurgedIds).toEqual([customProfile.id])
-    expect(impact.retainedSessionIds).toContain(orphanSession.id)
-    expect(impact.taskScheduleIds).toContain(orphanTaskId)
-    expect(agentTaskService.getTaskOwnerStateTx(database.db, customProfile.id)).toBe('not-found')
-    expect(jobScheduleService.getById(orphanTaskId)).toBeNull()
-    expect(agentService.getAgent(customProfile.id)).toBeNull()
-  })
-
-  it('migrates surviving custom profiles when recreating a purged preset Base with changed launch settings (F5)', async () => {
-    const { base, custom1, providerId: oldProviderId } = await seedBaseAndCustomPair()
-
-    agentService.deleteAgent(base.id)
-    application.get('DbService').withWriteTx((tx) =>
-      agentService.deleteAgentStateTx(tx, base.id, {
-        permanent: true,
-        deleteSessions: true,
-        targetState: 'trashed',
-        cascadeCustomAcpOrphans: true
-      })
-    )
-    expect(agentService.getAgent(custom1.id)?.localRuntime?.enabled).toBe(false)
-
-    const recreated = await createAgent({
-      type: 'local',
-      name: 'Codex Base Recreated',
-      model: null,
-      localRuntime: {
-        presetId: 'codex',
-        enabled: true,
-        args: ['--new-flag'],
-        env: {}
-      }
-    })
-    const newProviderId = recreated.localRuntime!.providerId
-    expect(newProviderId).not.toBe(oldProviderId)
-    expect(agentService.getAgent(custom1.id)?.localRuntime).toMatchObject({
-      providerId: newProviderId,
-      enabled: true
-    })
-  })
-
-  it('emits each sibling own enabled state instead of Base updates on update/restore (F20)', async () => {
-    const { base, custom1, custom2 } = await seedBaseAndCustomPair()
-    agentService.updateAgent(custom2.id, { localRuntime: { enabled: false } })
-
-    const events: Array<{ agentId: string; updates: { localRuntime?: unknown } }> = []
-    const sub = agentService.onAgentUpdated((event) => {
-      events.push({ agentId: event.agentId, updates: event.updates })
-    })
     try {
-      agentService.updateAgent(base.id, { localRuntime: { enabled: false, browserControl: 'readonly' } })
-      events.length = 0
-      agentService.updateAgent(base.id, { localRuntime: { enabled: true, browserControl: 'inherit' } })
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
 
-      const event1 = events.find((e) => e.agentId === custom1.id)
-      const event2 = events.find((e) => e.agentId === custom2.id)
-      expect(event1?.updates.localRuntime).toEqual({ enabled: true })
-      expect(event2?.updates.localRuntime).toEqual({ enabled: false })
+      agentService.updateLocalRuntime(runtime.id, { settings: { enabled: false } })
+      expect(agentService.getAgent(agent1.id)?.deletedAt).toBeUndefined()
+      expect(agentService.getAgent(agent2.id)?.deletedAt).toBeUndefined()
+      expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(false)
+      expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(false)
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(false)
+      expect([...armedTimers]).toEqual([])
+      expect(syncedEvents.flat().sort()).toEqual([schedule1Id, schedule2Id].sort())
+
+      // Simulate restart while disabled: startup reconciliation keeps schedules disabled and timers empty.
+      armedTimers.clear()
+      syncedEvents.length = 0
+      database.db.transaction((tx) => agentTaskService.reconcileOwnerStatesTx(tx, Date.now()))
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(false)
+      expect(agentTaskService.getTaskOwnerStateTx(database.db, agent1.id)).toBe('disabled')
+
+      // Re-enabling after restart must emit taskScheduleIds so AgentJobsService rearms both timers.
+      agentService.updateLocalRuntime(runtime.id, { settings: { enabled: true } })
+      expect(agentService.getAgent(agent1.id)?.localRuntime?.enabled).toBe(true)
+      expect(agentService.getAgent(agent2.id)?.localRuntime?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule1Id)?.enabled).toBe(true)
+      expect(jobScheduleService.getById(schedule2Id)?.enabled).toBe(true)
+      expect([...armedTimers].sort()).toEqual([schedule1Id, schedule2Id].sort())
+      expect(syncedEvents.flat().sort()).toEqual([schedule1Id, schedule2Id].sort())
     } finally {
       sub.dispose()
     }
   })
 
-  it('protects archived custom ACP profiles during manual permanent delete and skips protected bases for Empty Archive', async () => {
-    const base = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Base',
-      model: null,
-      localRuntime: {
-        enabled: true,
-        executableOverride: '/usr/local/bin/my-acp',
-        args: ['--acp'],
-        env: {}
-      }
+  it('hard-deletes unbound custom ACP runtimes, soft-deletes bound ones, and prunes once the last bound agent is permanently deleted', async () => {
+    const unbound = agentService.createLocalRuntime({
+      name: 'Unbound ACP',
+      settings: { enabled: true, executableOverride: '/bin/echo', args: [], env: {} }
     })
-    const profile = await createAgent({
+    expect(agentService.deleteLocalRuntime(unbound.id)).toMatchObject({ deleted: true, softDeleted: false })
+    expect(database.db.select().from(localRuntimeTable).all()).toHaveLength(0)
+    expect(database.db.select().from(agentProviderTable).all()).toHaveLength(0)
+
+    const bound = agentService.createLocalRuntime({
+      name: 'Bound ACP',
+      settings: { enabled: true, executableOverride: '/bin/echo', args: [], env: {} }
+    })
+    const agent = await createAgent({
       type: 'local',
-      name: 'Custom ACP Profile',
+      name: 'Bound ACP Agent',
       model: null,
-      configuration: { local_profile: true },
-      localRuntime: {
-        providerId: base.localRuntime!.providerId,
-        enabled: true,
-        args: [],
-        env: {}
-      }
+      localRuntime: { runtimeId: bound.id, enabled: true }
     })
 
-    // Archive base while profile stays active -> Empty Archive must skip base & keep profile active.
-    agentService.deleteAgent(base.id)
-    expect(agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50, { skipProtectedBases: true })).not.toContain(
-      base.id
-    )
-    expect(
-      agentService.listCascadeAgentIdsForDeletion(base.id, { permanent: true, cascadeCustomAcpOrphans: false })
-    ).toEqual([base.id])
-    expect(
-      agentService.listCascadeAgentIdsForDeletion(base.id, { permanent: true, cascadeCustomAcpOrphans: true }).sort()
-    ).toEqual([base.id, profile.id].sort())
-
-    // Archive profile too -> manual permanent delete of custom ACP base is still blocked; profile sorts before base.
-    agentService.deleteAgent(profile.id)
-    const orderedIds = agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50)
-    expect(orderedIds.indexOf(profile.id)).toBeLessThan(orderedIds.indexOf(base.id))
-    const emptyArchiveIds = agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50, { skipProtectedBases: true })
-    expect(emptyArchiveIds.indexOf(profile.id)).toBeLessThan(emptyArchiveIds.indexOf(base.id))
-    expect(emptyArchiveIds).toContain(base.id)
-    // With a small batch limit that fits only the profile, the base waits until the profile is purged.
-    expect(agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 1, { skipProtectedBases: true })).toEqual([
-      profile.id
-    ])
-    // Restoring base to add an active sibling profile protects the archived custom ACP base again.
-    agentService.restoreAgent(base.id)
-    const activeSibling = await createAgent({
-      type: 'local',
-      name: 'Active Sibling Profile',
-      model: null,
-      configuration: { local_profile: true },
-      localRuntime: {
-        providerId: base.localRuntime!.providerId,
-        enabled: true,
-        args: [],
-        env: {}
-      }
+    // Deleting custom ACP with bound agent soft-deletes & disables the runtime without deleting the agent.
+    expect(agentService.deleteLocalRuntime(bound.id)).toMatchObject({
+      deleted: true,
+      softDeleted: true,
+      affectedAgentIds: [agent.id]
     })
-    agentService.deleteAgent(base.id)
-    expect(agentService.listExpiredTrashIds(Number.MAX_SAFE_INTEGER, 50, { skipProtectedBases: true })).not.toContain(
-      base.id
-    )
-    agentService.deleteAgent(activeSibling.id)
-    expect(() =>
-      application.get('DbService').withWriteTx((tx) =>
-        agentService.deleteAgentStateTx(tx, base.id, {
-          permanent: true,
-          deleteSessions: true,
-          targetState: 'trashed'
-        })
-      )
-    ).toThrow(/archived profiles/i)
+    expect(agentProviderService.listRuntimes()).toHaveLength(0)
+    expect(agentProviderService.getRuntime(bound.id, { includeDeleted: true })?.deletedAt).toBeDefined()
+    expect(agentService.getAgent(agent.id)?.localRuntime?.enabled).toBe(false)
+
+    // Permanently deleting the last bound agent automatically prunes the soft-deleted runtime and provider snapshot.
+    agentService.deleteAgent(agent.id)
+    agentService.deleteAgent(agent.id, { permanent: true })
+    expect(database.db.select().from(localRuntimeTable).all()).toHaveLength(0)
+    expect(database.db.select().from(agentProviderTable).all()).toHaveLength(0)
+    expect(database.sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
-  it('aggregates sibling background-session purgedSessionIds and workspace paths during cascading purge', async () => {
-    const base = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Base Purge',
-      model: null,
-      localRuntime: {
-        enabled: true,
-        executableOverride: '/usr/local/bin/my-acp-2',
-        args: ['--acp'],
-        env: {}
-      }
-    })
-    const profile = await createAgent({
-      type: 'local',
-      name: 'Custom ACP Profile Purge',
-      model: null,
-      configuration: { local_profile: true },
-      localRuntime: {
-        providerId: base.localRuntime!.providerId,
-        enabled: true,
-        args: [],
-        env: {}
-      }
-    })
-    const bgSession = agentSessionService.create(
-      { agentId: profile.id, name: 'Task Run', workspace: { type: 'system' } },
-      'background'
-    )
-    agentService.deleteAgent(base.id)
+  it('clears incompatible session local models across all bound agents when runtime launch settings rotate provider', async () => {
+    const { runtime, agent1, agent2 } = await seedSharedRuntimeAndAgents()
+    const s1 = agentSessionService.create({ name: 'S1', agentId: agent1.id, workspace: { type: 'system' } })
+    const s2 = agentSessionService.create({ name: 'S2', agentId: agent2.id, workspace: { type: 'system' } })
+    agentSessionService.updateLocalModel(s1.id, { kind: 'native', modelId: 'gpt-5.4' })
+    agentSessionService.updateLocalModel(s2.id, { kind: 'native', modelId: 'gpt-5.4' })
 
-    const impact = application.get('DbService').withWriteTx((tx) =>
-      agentService.deleteAgentStateTx(tx, base.id, {
-        permanent: true,
-        deleteSessions: false,
-        targetState: 'trashed',
-        cascadeCustomAcpOrphans: true
-      })
-    )
-    expect(impact.cascadedPurgedIds).toEqual([profile.id])
-    expect(impact.purgedSessionIds).toContain(bgSession.id)
-    expect(impact.purgedSystemWorkspacePaths.length).toBeGreaterThanOrEqual(1)
+    const updated = agentService.updateLocalRuntime(runtime.id, { settings: { args: ['--new-profile'] } })
+    expect(updated.providerChanged).toBe(true)
+    expect(updated.clearedLocalModelSessionIds.sort()).toEqual([s1.id, s2.id].sort())
+    expect(agentSessionService.getLocalModelTx(database.db, s1.id)).toBeUndefined()
+    expect(agentSessionService.getLocalModelTx(database.db, s2.id)).toBeUndefined()
   })
 
-  it('does not inherit custom profile nativeModel or browserControl when recreating a deleted preset Base', async () => {
-    const { base, custom1, providerId } = await seedBaseAndCustomPair()
-    agentService.updateAgent(custom1.id, {
-      localRuntime: { nativeModel: 'gpt-5.4', browserControl: 'disabled' }
+  it('rejects deleting preset runtimes and detects default vs customized local agent avatars', () => {
+    const preset = agentService.createLocalRuntime({
+      name: 'Antigravity',
+      settings: { presetId: 'antigravity-acp', enabled: true, args: [], env: {} }
     })
+    expect(() => agentService.deleteLocalRuntime(preset.id)).toThrow(/Preset runtimes cannot be deleted/i)
 
-    agentService.deleteAgent(base.id)
-    application.get('DbService').withWriteTx((tx) =>
-      agentService.deleteAgentStateTx(tx, base.id, {
-        permanent: true,
-        deleteSessions: true,
-        targetState: 'trashed',
-        cascadeCustomAcpOrphans: true
-      })
-    )
-
-    const recreated = await createAgent({
-      type: 'local',
-      name: 'Codex Base Fresh',
-      model: null,
-      localRuntime: {
-        presetId: 'codex',
-        enabled: true,
-        args: [],
-        env: {}
-      }
-    })
-    expect(recreated.localRuntime?.providerId).toBe(providerId)
-    expect(recreated.localRuntime?.nativeModel).toBeUndefined()
-    expect(recreated.localRuntime?.browserControl).toBeUndefined()
+    expect(usesLocalRuntimeDefaultAvatar({ type: 'local', configuration: {} })).toBe(true)
+    expect(usesLocalRuntimeDefaultAvatar({ type: 'local', configuration: { avatar: '🚀' } })).toBe(false)
+    expect(usesLocalRuntimeDefaultAvatar({ type: 'local', avatarSrc: 'file:///a.png', configuration: {} })).toBe(false)
+    expect(usesLocalRuntimeDefaultAvatar({ type: 'pi-durable', configuration: {} })).toBe(false)
   })
 })

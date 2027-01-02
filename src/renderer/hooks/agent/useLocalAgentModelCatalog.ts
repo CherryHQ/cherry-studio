@@ -3,19 +3,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { usePersistCache } from '@data/hooks/useCache'
 import { ipcApi } from '@renderer/ipc'
 import type { LocalAgentConfiguration, LocalAgentModelCatalog } from '@shared/ai/localAgent'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 import type { AgentEntity } from '@shared/data/types/agent'
+
+type CatalogTarget =
+  | Pick<AgentEntity, 'id' | 'localRuntime'>
+  | {
+      runtime: Pick<LocalRuntimeEntity, 'id' | 'providerId' | 'providerCatalogFingerprint'>
+    }
 
 export function useLocalAgentModelCatalog(
   identity: string,
   config: LocalAgentConfiguration | undefined,
   enabled: boolean,
-  agent?: Pick<AgentEntity, 'id' | 'localRuntime'>
+  target?: CatalogTarget
 ) {
   const [catalogs, setCatalogs] = usePersistCache('local_agent.model_catalogs')
+  const runtimeTarget = target && 'runtime' in target ? target.runtime : undefined
+  const agentTarget = target && !('runtime' in target) ? target : undefined
   const signature = JSON.stringify([
     identity,
-    agent?.id,
-    [agent?.localRuntime?.providerId, agent?.localRuntime?.providerCatalogFingerprint],
+    agentTarget?.id,
+    runtimeTarget?.id,
+    [
+      runtimeTarget?.providerId ?? agentTarget?.localRuntime?.providerId,
+      runtimeTarget?.providerCatalogFingerprint ?? agentTarget?.localRuntime?.providerCatalogFingerprint
+    ],
     config?.presetId,
     config?.executableOverride,
     config?.args,
@@ -23,11 +36,14 @@ export function useLocalAgentModelCatalog(
   ])
   const [fingerprint, setFingerprint] = useState<{ signature: string; key: string }>()
   const key = fingerprint?.signature === signature ? fingerprint.key : undefined
-  const requestConfig = useMemo<(LocalAgentConfiguration & { agentId?: string }) | undefined>(() => {
-    const [, agentId, , presetId, executableOverride, args, env] = JSON.parse(signature)
+  const requestConfig = useMemo<
+    (LocalAgentConfiguration & { agentId?: string; runtimeId?: string }) | undefined
+  >(() => {
+    const [, agentId, runtimeId, , presetId, executableOverride, args, env] = JSON.parse(signature)
     if (!args) return undefined
     return {
       ...(agentId && { agentId }),
+      ...(runtimeId && { runtimeId }),
       presetId: presetId ?? undefined,
       executableOverride: executableOverride ?? undefined,
       args,

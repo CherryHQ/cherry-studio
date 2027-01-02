@@ -19,6 +19,23 @@ export interface SystemSpeechNativeClientOptions {
   killGraceMs?: number
 }
 
+// Third-party Windows SAPI engines may print diagnostic lines to stdout before the final JSON envelope.
+function parseNativeResponse(stdout: string) {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(stdout)
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    const lastLine = stdout
+      .split(/\r?\n/)
+      .findLast((line) => line.trim().length > 0)
+      ?.trim()
+    if (!lastLine) throw error
+    parsed = JSON.parse(lastLine)
+  }
+  return nativeResponseSchema.parse(parsed)
+}
+
 export class SystemSpeechNativeClient {
   constructor(private readonly options: SystemSpeechNativeClientOptions) {}
 
@@ -63,7 +80,7 @@ export class SystemSpeechNativeClient {
           return
         }
         try {
-          const response = nativeResponseSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+          const response = parseNativeResponse(Buffer.concat(chunks).toString('utf8'))
           if (!response.ok) throw new SystemSpeechError(response.error.code)
           if (response.value.operation !== request.operation) throw new SystemSpeechError('native_helper_failed')
           if (

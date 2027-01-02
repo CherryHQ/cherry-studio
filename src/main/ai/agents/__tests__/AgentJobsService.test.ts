@@ -246,12 +246,19 @@ describe('AgentJobsService', () => {
         orderKey: id
       })
       .run()
-    application.get('DbService').withWriteTx((tx) =>
-      agentProviderService.setBindingTx(tx, id, {
-        executableOverride: '/custom/acp',
+    application.get('DbService').withWriteTx((tx) => {
+      const runtime = agentProviderService.createRuntimeTx(tx, {
+        name: 'Local ACP',
+        settings: {
+          executableOverride: '/custom/acp',
+          enabled: true
+        }
+      })
+      agentProviderService.setAgentBindingTx(tx, id, {
+        runtimeId: runtime.id,
         enabled: true
       })
-    )
+    })
     const active = service.createTask(id, form)
     const paused = service.createTask(id, { ...form, name: 'paused task' })
     await service.pauseTask(id, paused.id)
@@ -280,21 +287,31 @@ describe('AgentJobsService', () => {
         orderKey: id
       })
       .run()
-    application.get('DbService').withWriteTx((tx) =>
-      agentProviderService.setBindingTx(tx, id, {
+    const runtimeId = application.get('DbService').withWriteTx((tx) => {
+      const runtime = agentProviderService.createRuntimeTx(tx, {
+        name: 'Custom ACP',
+        settings: {
+          enabled: true,
+          executableOverride: '/old/acp',
+          args: ['old'],
+          env: {},
+          nativeModel: 'saved-model'
+        }
+      })
+      agentProviderService.setAgentBindingTx(tx, id, {
+        runtimeId: runtime.id,
         enabled: true,
-        executableOverride: '/old/acp',
-        args: ['old'],
-        env: {},
         nativeModel: 'saved-model'
       })
-    )
+      return runtime.id
+    })
     const task = service.createTask(id, form)
     const session = agentSessionService.create({ agentId: id, name: 'Owned', workspace: { type: 'system' } })
     await lifecycle.archiveAgent(id, { archiveSessions: true })
 
     const settings = { executableOverride: '/new/acp', args: ['new'], env: {} }
-    const restored = await lifecycle.restoreAgent(id, settings)
+    agentService.updateLocalRuntime(runtimeId, { settings })
+    const restored = await lifecycle.restoreAgent(id)
 
     expect(restored.id).toBe(id)
     expect(restored.localRuntime).toMatchObject({
@@ -455,13 +472,20 @@ describe('AgentJobsService', () => {
           orderKey: OTHER_AGENT_ID
         })
         .run()
-      application.get('DbService').withWriteTx((tx) =>
-        agentProviderService.setBindingTx(tx, OTHER_AGENT_ID, {
-          presetId,
-          ...(presetId === undefined ? { executableOverride: '/custom/acp' } : {}),
+      application.get('DbService').withWriteTx((tx) => {
+        const runtime = agentProviderService.createRuntimeTx(tx, {
+          name: presetId ?? 'Custom ACP',
+          settings: {
+            presetId,
+            ...(presetId === undefined ? { executableOverride: '/custom/acp' } : {}),
+            enabled: true
+          }
+        })
+        agentProviderService.setAgentBindingTx(tx, OTHER_AGENT_ID, {
+          runtimeId: runtime.id,
           enabled
         })
-      )
+      })
 
       if (supported) {
         const task = service.createTask(OTHER_AGENT_ID, form)
@@ -2104,12 +2128,19 @@ describe('AgentJobsService', () => {
           orderKey: localId
         })
         .run()
-      application.get('DbService').withWriteTx((tx) =>
-        agentProviderService.setBindingTx(tx, localId, {
-          executableOverride: '/custom/acp',
+      application.get('DbService').withWriteTx((tx) => {
+        const runtime = agentProviderService.createRuntimeTx(tx, {
+          name: 'Local Disabled',
+          settings: {
+            executableOverride: '/custom/acp',
+            enabled: true
+          }
+        })
+        agentProviderService.setAgentBindingTx(tx, localId, {
+          runtimeId: runtime.id,
           enabled: true
         })
-      )
+      })
       const task = service.createTask(localId, { ...form, name: 'Local paused edit' })
       agentService.updateAgent(localId, { localRuntime: { enabled: false } })
       expect(agentTaskService.getTask(localId, task.id)?.status).toBe('paused')
@@ -2391,12 +2422,19 @@ describe('AgentJobsService', () => {
           orderKey: localId
         })
         .run()
-      application.get('DbService').withWriteTx((tx) =>
-        agentProviderService.setBindingTx(tx, localId, {
-          executableOverride: '/custom/acp',
+      application.get('DbService').withWriteTx((tx) => {
+        const runtime = agentProviderService.createRuntimeTx(tx, {
+          name: 'Local Disabled',
+          settings: {
+            executableOverride: '/custom/acp',
+            enabled: true
+          }
+        })
+        agentProviderService.setAgentBindingTx(tx, localId, {
+          runtimeId: runtime.id,
           enabled: true
         })
-      )
+      })
       const task = service.createTask(localId, { ...form, name: 'local-rollback-race' })
       const convo = agentSessionService.create({
         agentId: localId,

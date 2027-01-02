@@ -854,7 +854,14 @@ describe('AgentSessionRuntimeService', () => {
       close: vi.fn(),
       send: vi.fn(),
       events: [],
-      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localRuntime: {
+        runtimeId: 'preset:grok-build',
+        presetId: 'grok-build',
+        enabled: true,
+        args: [],
+        env: {},
+        providerId: 'provider-1'
+      },
       localSessionInfo: info,
       predictPrompt: () => new Promise<string>((resolve) => (finish = resolve))
     }
@@ -945,7 +952,14 @@ describe('AgentSessionRuntimeService', () => {
       send: vi.fn(),
       reconcile: vi.fn(async () => 'current' as const),
       events: (async function* () {})(),
-      localRuntime: { presetId: 'grok-build', enabled: true, args: [], env: {}, providerId: 'provider-1' },
+      localRuntime: {
+        runtimeId: 'preset:grok-build',
+        presetId: 'grok-build',
+        enabled: true,
+        args: [],
+        env: {},
+        providerId: 'provider-1'
+      },
       localSessionInfo: { activeModel: { id: 'native-a' }, models: [], images: false, resume: true }
     }
     entry.connection = connection
@@ -3824,6 +3838,59 @@ describe('AgentSessionRuntimeService', () => {
     await reader.cancel().catch(() => undefined)
   })
 
+  it('interrupts a live turn and tears the session down when a local runtime is disabled', async () => {
+    const connection = {
+      ...createAsyncQueue<any>(),
+      send: vi.fn(),
+      interrupt: vi.fn().mockResolvedValue(undefined),
+      reconcile: vi.fn().mockResolvedValue('rebuild')
+    }
+    const connect = vi.fn().mockResolvedValue(connection)
+    runtimeDriverRegistry.register({
+      type: 'test-runtime',
+      connect,
+      validateSession: vi.fn()
+    })
+    const service = new AgentSessionRuntimeService()
+    const handle = service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
+    const stream = openChunkStream(service, {
+      sessionId: 'session-1',
+      turnId: handle.turnId,
+      signal: new AbortController().signal
+    })
+    const reader = stream.getReader()
+    await expect(reader.read()).resolves.toMatchObject({ value: { type: 'start' }, done: false })
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith({ message: userMessage('user-1'), systemReminder: false })
+    )
+    const turn = getEntry(service).currentTurn
+
+    await (service as any).handleAgentUpdated(
+      'agent-1',
+      { localRuntime: { enabled: false } },
+      {
+        id: 'agent-1',
+        type: 'local',
+        model: null,
+        localRuntime: {
+          runtimeId: 'preset:codex',
+          providerId: 'prov-codex',
+          presetId: 'codex',
+          enabled: false,
+          args: [],
+          env: {}
+        }
+      }
+    )
+
+    expect(mocks.pauseRuntimeTurn).toHaveBeenCalledWith('agent-session:session-1', 'local-runtime-disabled')
+    expect(turn.controller).toBeUndefined()
+    await vi.waitFor(() => expect(connection.interrupt).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(connection.close).toHaveBeenCalledOnce())
+    expect(service.inspect('session-1')).toBeUndefined()
+    await reader.cancel().catch(() => undefined)
+  })
+
   it('keeps the live connection across a steer roll when the agent model changes mid-roll', async () => {
     const service = new AgentSessionRuntimeService()
     service.beginTurn({ ...baseTurnInput, userMessage: userMessage('user-1') })
@@ -4937,6 +5004,48 @@ describe('AgentSessionRuntimeService', () => {
         taskType: 'local_bash',
         summary: 'long prose…'
       })
+    })
+
+    it('keeps the newer run when a late older-run task event arrives', () => {
+      const service = new AgentSessionRuntimeService()
+      service.beginTurn(baseTurnInput)
+      const entry = getEntry(service)
+      const cacheStore: Record<string, any> = {}
+      mocks.cacheSetShared.mockImplementation((key: string, value: unknown) => {
+        cacheStore[key] = value
+      })
+      mocks.cacheGetShared.mockImplementation((key: string) => cacheStore[key])
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'background-task-event',
+        data: {
+          event: 'started',
+          taskId: 'child-1',
+          toolUseId: 'continue-1',
+          runId: 'run-2',
+          status: 'in_progress',
+          title: 'Inspect renderer',
+          taskType: 'local_agent'
+        }
+      })
+      mocks.cacheSetShared.mockClear()
+      ;(service as any).handleRuntimeEvent(entry, {
+        type: 'background-task-event',
+        data: {
+          event: 'notification',
+          taskId: 'child-1',
+          toolUseId: 'spawn-1',
+          runId: 'run-1',
+          status: 'completed'
+        }
+      })
+
+      const key = 'agent.session.task_events.session-1'
+      expect(cacheStore[key]['child-1']).toMatchObject({
+        status: 'in_progress',
+        runId: 'run-2',
+        toolUseId: 'continue-1'
+      })
+      expect(mocks.cacheSetShared).not.toHaveBeenCalled()
     })
 
     describe('terminal task approval retirement', () => {
@@ -10360,6 +10469,7 @@ describe('AgentSessionRuntimeService', () => {
 
     // 1. Real CursorConnection first-connect restore: canonicalized dynamic parameter id ('reasoning_effort') reaches CursorConnection.setThoughtLevel.
     const cursorConfig = {
+      runtimeId: 'preset:cursor',
       providerId: 'provider-cursor',
       presetId: 'cursor' as const,
       enabled: true,

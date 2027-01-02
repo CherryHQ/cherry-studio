@@ -17,15 +17,18 @@ const OPEN_ENV_ONLY_TOOLS = new Set<string>(['install_mcp_server', 'search_skill
 
 export interface ExtensionsServerOptions extends AutonomyToolsContext {
   openEnvironment: boolean
+  /** Disable when another gateway provider (such as `RemoteMcpSkillsProvider`) already serves remote MCP skills. */
+  includeRemoteMcpSkills?: boolean
   allowedTools?: ReadonlySet<string>
   resolvedGuidance?: string
 }
 
 export function createExtensionsServer(options: ExtensionsServerOptions): McpServer {
   const eventsExtension = new EventsServerExtension(cherryInternalEventBus)
+  const registerRemoteSkills = options.openEnvironment && options.includeRemoteMcpSkills !== false
   const hostTools: readonly string[] = [
     ...MCP_TASK_TOOL_NAMES,
-    ...(options.openEnvironment ? Object.values(remoteSkillTools) : [])
+    ...(registerRemoteSkills ? Object.values(remoteSkillTools) : [])
   ]
   const inScope = (tool: string) =>
     hostTools.includes(tool) ||
@@ -48,7 +51,7 @@ export function createExtensionsServer(options: ExtensionsServerOptions): McpSer
   if (options.openEnvironment) {
     registerMcpManager(server, options.agentId)
     registerSkillMarketplace(server, options.agentId)
-    registerRemoteMcpSkills(server, options.agentId, options.sessionId)
+    if (registerRemoteSkills) registerRemoteMcpSkills(server, options.agentId, options.sessionId)
   }
   return withComponentPreferences(server, CHERRY_MCP_SERVER.EXTENSIONS, { hostTools, scope: inScope })
 }

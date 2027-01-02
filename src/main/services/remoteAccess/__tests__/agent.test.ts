@@ -3517,11 +3517,22 @@ describe('remote agent access', () => {
       runtime: Partial<LocalAgentConfiguration> & { presetId?: string }
     ) {
       dbh.db.insert(agentTable).values({ id, type: 'local', name, instructions: '', model: null, orderKey: 'a1' }).run()
-      return agentProviderService.setBindingTx(dbh.db, id, {
-        enabled: true,
-        args: [],
-        env: {},
-        ...runtime
+      const created = agentProviderService.createRuntimeTx(dbh.db, {
+        name,
+        settings: {
+          presetId: runtime.presetId,
+          executableOverride: runtime.executableOverride,
+          enabled: true,
+          args: runtime.args ?? [],
+          env: runtime.env ?? {}
+        }
+      })
+      return agentProviderService.setAgentBindingTx(dbh.db, id, {
+        runtimeId: created.id,
+        enabled: runtime.enabled ?? true,
+        ...(runtime.nativeModel !== undefined ? { nativeModel: runtime.nativeModel } : {}),
+        ...(runtime.sourceModelId !== undefined ? { sourceModelId: runtime.sourceModelId } : {}),
+        ...(runtime.sourceModelViaGateway !== undefined ? { sourceModelViaGateway: runtime.sourceModelViaGateway } : {})
       })
     }
 
@@ -4014,14 +4025,10 @@ describe('remote agent access', () => {
     it('reports managed DeepSeek Harness gateway preferences in agent.agents.list unless overridden', async () => {
       seedGatewayProvider('openai', 'OpenAI')
       seedGatewayModel('openai', 'gpt-5', 'GPT 5 Display')
-      seedLocalAgent('dsh-managed', 'DSH Managed', { presetId: CodeCli.DEEPSEEK_HARNESS })
+      const dshManagedBinding = seedLocalAgent('dsh-managed', 'DSH Managed', { presetId: CodeCli.DEEPSEEK_HARNESS })
       const dshNativeBinding = seedLocalAgent('dsh-native', 'DSH Native', {
         presetId: CodeCli.DEEPSEEK_HARNESS,
         nativeModel: '["deepseek","deepseek-chat"]'
-      })
-      seedLocalAgent('dsh-custom-home', 'DSH Custom Home', {
-        presetId: CodeCli.DEEPSEEK_HARNESS,
-        env: { DSH_HOME: '/tmp/custom-dsh' }
       })
 
       try {
@@ -4054,7 +4061,20 @@ describe('remote agent access', () => {
           iconModelId: '["deepseek","deepseek-chat"]',
           providerIconHint: CodeCli.DEEPSEEK_HARNESS
         })
-        expect(byId.get('dsh-custom-home')).toBeNull()
+
+        // Custom DSH_HOME on the runtime bypasses the global managed gateway preference.
+        agentProviderService.updateRuntimeTx(dbh.db, dshManagedBinding.runtimeId, {
+          settings: { env: { DSH_HOME: '/tmp/custom-dsh' } }
+        })
+        const listedCustomHome = await call('agent.agents.list', {})
+        const byIdCustomHome = new Map(
+          listedCustomHome.items.map((item: { agentId: string; model: unknown }) => [item.agentId, item.model])
+        )
+        expect(byIdCustomHome.get('dsh-managed')).toBeNull()
+        expect(byIdCustomHome.get('dsh-native')).toMatchObject({
+          modelId: '["deepseek","deepseek-chat"]',
+          source: 'local-native'
+        })
       } finally {
         MockMainPreferenceServiceUtils.resetMocks()
       }
@@ -4129,8 +4149,10 @@ describe('remote agent access', () => {
 
       // 5. Fingerprint race during probe (TOCTOU) must also reject inside the SQLite transaction.
       fake.listLocalAgentModels.mockImplementationOnce(async () => {
-        agentProviderService.setBindingTx(dbh.db, 'local-create-codex', {
-          account: { methodId: 'oauth', accountId: 'changed-during-probe' }
+        agentProviderService.updateRuntimeTx(dbh.db, codex.runtimeId, {
+          settings: {
+            account: { methodId: 'oauth', accountId: 'changed-during-probe' }
+          }
         })
         return { models: [{ id: 'gpt-5.3-codex', name: 'GPT-5.3 Codex' }] }
       })

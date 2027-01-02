@@ -493,7 +493,11 @@ describe('remote ws route', () => {
         tx.insert(agentTable)
           .values({ id: agentId, type: 'local', name: 'Local', instructions: '', orderKey: 'a1' })
           .run()
-        agentProviderService.setBindingTx(tx, agentId, { presetId: 'antigravity-acp', enabled: true })
+        const runtime = agentProviderService.createRuntimeTx(tx, {
+          name: 'Antigravity',
+          settings: { presetId: 'antigravity-acp', enabled: true }
+        })
+        agentProviderService.setAgentBindingTx(tx, agentId, { runtimeId: runtime.id, enabled: true })
       })
       sessionId = agentSessionService.create({ agentId, name: 'Local chat', workspace: { type: 'system' } }).id
       const title = `Run ${'x'.repeat(246)}🌍${'x'.repeat(8000)}`
@@ -546,7 +550,11 @@ describe('remote ws route', () => {
         tx.insert(agentTable)
           .values({ id: agentId, type: 'local', name: 'Local External', instructions: '', orderKey: 'a2' })
           .run()
-        agentProviderService.setBindingTx(tx, agentId, { presetId: 'antigravity-acp', enabled: true })
+        const runtime = agentProviderService.createRuntimeTx(tx, {
+          name: 'Antigravity',
+          settings: { presetId: 'antigravity-acp', enabled: true }
+        })
+        agentProviderService.setAgentBindingTx(tx, agentId, { runtimeId: runtime.id, enabled: true })
       })
       sessionId = agentSessionService.create({ agentId, name: 'External chat', workspace: { type: 'system' } }).id
       const title = `Run ${'x'.repeat(246)}🌍${'x'.repeat(8000)}`

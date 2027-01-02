@@ -51,12 +51,13 @@ import { LocalAgentModelList } from '@renderer/components/localAgent/LocalAgentM
 import { modelSettingsDetailClasses } from '@renderer/components/modelSettingsStyles'
 import { OverflowTooltip } from '@renderer/components/OverflowTooltip'
 import { workspaceToolClassName } from '@renderer/components/workspaceLayoutStyles'
-import { useDataChange, useInvalidateCache, useQuery } from '@renderer/data/hooks/useDataApi'
+import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { useAgents } from '@renderer/hooks/agent/useAgent'
 import { useLocalAgentModelCatalog } from '@renderer/hooks/agent/useLocalAgentModelCatalog'
 import { useLocalAgentModelSelection } from '@renderer/hooks/agent/useLocalAgentModelSelection'
 import { useLocalAgentVersion } from '@renderer/hooks/agent/useLocalAgentVersion'
-import { useCloseConversationTabs, useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
+import { useLocalRuntimes } from '@renderer/hooks/agent/useLocalRuntimes'
+import { useCurrentTabId, useOptionalTabsContext } from '@renderer/hooks/tab'
 import { useWindowFrame } from '@renderer/hooks/useWindowFrame'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { createAgentAndRefresh } from '@renderer/services/createAgent'
@@ -70,14 +71,12 @@ import { resolveAgentEntrySessionIdForAgent } from '@renderer/utils/conversation
 import { findConversationTab } from '@renderer/utils/conversationNavigation'
 import { formatErrorMessage, getErrorMessage } from '@renderer/utils/error'
 import { getSidebarApp, tabBelongsToApp } from '@renderer/utils/sidebar'
-import { isBaseLocalAgent, resolveBaseLocalRuntimeAgent } from '@shared/ai/localAgent'
 import {
   getLocalAgentCliToolId,
   getLocalAgentProtocol,
   isAcpLocalAgentProtocol,
   LOCAL_AGENT_PRESETS,
   LocalAgentConfigurationSchema,
-  LocalAgentLaunchSettingsSchema,
   type LocalAgentAccount,
   type LocalAgentConfiguration,
   type LocalAgentCheckResult,
@@ -86,16 +85,19 @@ import {
   type LocalAgentUninstallResult,
   type LocalAgentPreset
 } from '@shared/ai/localAgent'
-import { AGENTS_MAX_LIMIT, type AgentEntity } from '@shared/data/api/schemas/agents'
+import type { AgentEntity } from '@shared/data/api/schemas/agents'
+import type { LocalRuntimeEntity } from '@shared/data/api/schemas/localRuntimes'
 import { CODE_CLI_TOOL_PRESETS } from '@shared/data/presets/codeCliTools'
-import type { CodeCli } from '@shared/types/codeCli'
+import { CodeCli } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { LOCAL_AGENT_WEB_UI_IDS } from '@shared/types/managedTool'
 
+import { useRuntimeProvenance } from '../hooks/useRuntimeProvenance'
 import { LocalAgentAdvancedSettings } from './LocalAgentAdvancedSettings'
 import { LocalAgentLogin } from './LocalAgentLogin'
 import { LocalAgentTerminalDialog } from './LocalAgentTerminalDialog'
 import { LocalAgentWebUiActions } from './LocalAgentWebUiActions'
+import { RuntimeProvenanceDetails } from './RuntimeProvenanceDetails'
 
 const installErrorKeys = {
   registry: 'local_agents.install_error.registry',
@@ -178,7 +180,9 @@ function missingChatExecutable(detection?: LocalAgentDetection, config?: LocalAg
 export function LocalAgentDirectory({
   routePath = '/settings/local-agents',
   renderCliConfig,
-  renderDetails = (props) => <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />,
+  renderDetails = (props) => (
+    <LocalAgentDetails key={props.preset?.id ?? props.runtime?.id ?? 'custom-new'} {...props} />
+  ),
   getRowMenuItems
 }: {
   routePath?: '/app/local-agents' | '/settings/local-agents'
@@ -187,15 +191,11 @@ export function LocalAgentDirectory({
   renderDetails?: (props: ComponentProps<typeof LocalAgentDetails>) => ReactNode
 }) {
   const { t } = useTranslation()
-  const closeConversationTabs = useCloseConversationTabs()
   const [agentOrder, setAgentOrder] = usePreference('feature.code_cli.agent_order')
   const [autoUpdate, setAutoUpdate] = usePreference('feature.code_cli.auto_update')
   const sharedInstallingAgents = useSharedCacheValue('feature.local_agent.installing')
-  const { agents, refetch } = useAgents({ includeDisabledLocal: true })
-  const { data: archivedAgents, refetch: refetchArchivedAgents } = useQuery('/agents', {
-    query: { inTrash: true, limit: AGENTS_MAX_LIMIT }
-  })
-  useDataChange('/agents', () => void refetchArchivedAgents())
+  const { runtimes, refetch: refetchRuntimes } = useLocalRuntimes()
+  const { agents, refetch: refetchAgents } = useAgents({ includeDisabledLocal: true })
   const [{ detections, confirmed }, setInventory] = useState(() => ({
     detections: new Map<string, LocalAgentDetection>(),
     confirmed: new Set<string>()
@@ -279,30 +279,23 @@ export function LocalAgentDirectory({
   useIpcOn('ai.claude_code.binary.changed', ({ phase }) => {
     if (phase === 'ready') void refresh()
   })
-  const allAgents = [
-    ...agents,
-    ...(archivedAgents?.items ?? []).filter((a) => a.deletedAt && !agents.some((agent) => agent.id === a.id))
-  ]
-  const localAgents = allAgents.filter((a) => isBaseLocalAgent(a))
-  const getPriority = (entry: { id: string; agent?: AgentEntity; preset?: LocalAgentPreset }) =>
-    !entry.agent?.deletedAt && entry.agent?.localRuntime?.enabled
+  const getPriority = (entry: { id: string; runtime?: LocalRuntimeEntity; preset?: LocalAgentPreset }) =>
+    entry.runtime?.enabled
       ? 2
       : Number(
-          entry.preset?.protocol === 'cursor' ||
-            !!detections.get(entry.id)?.path ||
-            !!entry.agent?.localRuntime?.executableOverride
+          entry.preset?.protocol === 'cursor' || !!detections.get(entry.id)?.path || !!entry.runtime?.executableOverride
         )
   const orderIndex = new Map(
     agentOrder.map((id, index) => [id === 'cli:deepseek-harness' || id === 'cli:openclaw' ? id.slice(4) : id, index])
   )
   const entries = [
     ...LOCAL_AGENT_PRESETS.filter((preset) => !preset.retired).map((preset) => {
-      const agent = localAgents.find((a) => a.localRuntime?.presetId === preset.id)
-      return { id: preset.id, name: presetDisplayName(preset, agent?.name), preset, agent }
+      const runtime = runtimes.find((r) => r.presetId === preset.id)
+      return { id: preset.id, name: presetDisplayName(preset, runtime?.name), preset, runtime }
     }),
-    ...localAgents
-      .filter((a) => !a.localRuntime?.presetId)
-      .map((agent) => ({ id: agent.id, name: agent.name, preset: undefined, agent }))
+    ...runtimes
+      .filter((r) => !r.presetId)
+      .map((runtime) => ({ id: runtime.id, name: runtime.name, preset: undefined, runtime }))
   ].sort(
     (a, b) =>
       getPriority(b) - getPriority(a) ||
@@ -310,22 +303,21 @@ export function LocalAgentDirectory({
       (DEFAULT_AGENT_ORDER.get(a.id) ?? DEFAULT_AGENT_ORDER.size) -
         (DEFAULT_AGENT_ORDER.get(b.id) ?? DEFAULT_AGENT_ORDER.size)
   )
-  const listedEntries = entries.filter(({ preset, agent }) => preset || !agent?.deletedAt)
+  const listedEntries = entries
   const dragName = (id: string | number) => entries.find((entry) => entry.id === id)?.name ?? String(id)
-  const selectedAgent = allAgents.find((a) => a.id === selected)
-  const baseOwner =
-    selectedAgent && !isBaseLocalAgent(selectedAgent)
-      ? resolveBaseLocalRuntimeAgent(localAgents, selectedAgent.localRuntime)
-      : undefined
-  const effectiveSelected = baseOwner?.localRuntime?.presetId ?? baseOwner?.id ?? selected
-  const entry = entries.find((e) => e.id === effectiveSelected || e.agent?.id === effectiveSelected)
+  const selectedAgent = agents.find((a) => a.id === selected)
+  const effectiveSelected = selectedAgent?.localRuntime?.presetId ?? selectedAgent?.localRuntime?.runtimeId ?? selected
+  const entry = entries.find((e) => e.id === effectiveSelected || e.runtime?.id === effectiveSelected)
+  const boundAgent = entry?.runtime
+    ? agents.find((a) => a.localRuntime?.runtimeId === entry.runtime?.id && a.localRuntime?.enabled)
+    : undefined
   const sharedInstallEntry =
-    entry?.preset && entry.preset.protocol !== 'cursor' && !entry.agent?.localRuntime?.executableOverride
+    entry?.preset && entry.preset.protocol !== 'cursor' && !entry.runtime?.executableOverride
       ? sharedInstallingAgents?.[entry.preset.id]
       : undefined
   const cliTool = entry?.preset ? getLocalAgentCliToolId(entry.preset.id) : undefined
   const syncRequestedSelection = useEffectEvent((id: string) => {
-    if (id !== selected && id !== entry?.id && id !== entry?.agent?.id) setPendingSelection(id)
+    if (id !== selected && id !== entry?.id && id !== entry?.runtime?.id) setPendingSelection(id)
   })
   useEffect(() => {
     if (requestedId) syncRequestedSelection(requestedId)
@@ -334,28 +326,29 @@ export function LocalAgentDirectory({
     if (pendingSelection && entry?.id.startsWith('cli:')) navigateToSelection()
   }, [pendingSelection, entry?.id, navigateToSelection])
 
-  const archiveAgent = async (agent: AgentEntity) => {
+  const deleteRuntime = async (runtime: LocalRuntimeEntity) => {
     if (archivingAgent.current) return
     archivingAgent.current = true
     try {
       const confirmed = await popup.confirm({
-        title: t('local_agents.disable_archive.title', { name: agent.name }),
-        okText: t('common.archive')
+        title: t('local_agents.delete_runtime.title', { name: runtime.name }),
+        content: t('local_agents.delete_runtime.description'),
+        okText: t('common.delete'),
+        okButtonProps: { danger: true }
       })
       if (!confirmed) return
-      const result = await ipcApi.request('ai.agent.delete', { agentId: agent.id, deleteSessions: true })
+      const result = await ipcApi.request('ai.local_runtimes.delete', { runtimeId: runtime.id })
       if (!result.deleted) {
         toast.error(t('common.error'))
         return
       }
-      closeConversationTabs('agents', result.deletedSessionIds ?? [])
-      if (entry?.id === agent.id) {
+      if (entry?.id === runtime.id) {
         setSelected('claude')
         setPendingSelection(undefined)
         void navigate({ to: routePath, search: { id: 'claude' }, replace: true })
       }
-      await Promise.allSettled([refetch(), refetchArchivedAgents()])
-      toast.success(t('common.archived', { name: agent.name }))
+      await Promise.allSettled([refetchRuntimes(), refetchAgents()])
+      toast.success(t('common.delete_success'))
     } catch (error) {
       toast.error(formatErrorMessage(error))
     } finally {
@@ -468,15 +461,15 @@ export function LocalAgentDirectory({
                 }}
                 onReorderError={() => toast.error(t('common.error'))}
                 renderItem={(e, _index, { dragging, dragHandleProps }) => {
-                  const enabled = !e.agent?.deletedAt && e.agent?.localRuntime?.enabled
+                  const enabled = Boolean(e.runtime?.enabled)
                   const detection = detections.get(e.id)
-                  const executableOverride = e.agent?.localRuntime?.executableOverride
+                  const executableOverride = e.runtime?.executableOverride
                   const sdk = e.preset?.protocol === 'cursor'
                   const unavailable =
                     !sdk &&
                     !!detection &&
                     (confirmed.has(e.id) || !!detection.incompatiblePath) &&
-                    (!detection.path || !!missingChatExecutable(detection, e.agent?.localRuntime)) &&
+                    (!detection.path || !!missingChatExecutable(detection, e.runtime)) &&
                     !executableOverride
                   const status = unavailable
                     ? t(detection.incompatiblePath ? 'local_agents.incompatible' : 'local_agents.not_installed')
@@ -497,15 +490,15 @@ export function LocalAgentDirectory({
                     ? getLocalAgentCliToolId(e.preset.id)
                     : CODE_CLI_TOOL_PRESETS.find((tool) => e.id === `cli:${tool.id}`)?.id
                   const menuItems = [...(getRowMenuItems?.(e.id, tool, e.name) ?? [])]
-                  const agent = e.agent
-                  if (!e.preset && agent && !agent.deletedAt) {
+                  const runtime = e.runtime
+                  if (!e.preset && runtime) {
                     menuItems.push({
                       type: 'command',
-                      id: `local-agent.delete.${agent.id}`,
+                      id: `local-agent.delete.${runtime.id}`,
                       label: t('common.delete'),
                       icon: <Trash2 size={14} />,
                       destructive: true,
-                      run: () => void archiveAgent(agent)
+                      run: () => void deleteRuntime(runtime)
                     })
                   }
                   const hasMenu = menuItems.length > 0
@@ -626,13 +619,14 @@ export function LocalAgentDirectory({
                 pendingSelection &&
                 pendingSelection !== selected &&
                 pendingSelection !== entry?.id &&
-                pendingSelection !== entry?.agent?.id
+                pendingSelection !== entry?.runtime?.id
                   ? pendingSelection
                   : undefined,
               onNavigate: navigateToSelection,
               onCancelNavigation: cancelNavigation,
               preset: entry?.preset,
-              agent: entry?.agent,
+              runtime: entry?.runtime,
+              boundAgent,
               detection: entry?.preset && detections.get(entry.preset.id),
               detectionStatus: entry?.preset
                 ? detecting
@@ -643,7 +637,7 @@ export function LocalAgentDirectory({
                 : undefined,
               onRetryDetection: () => void refresh(true),
               onSaved: async (id, refreshInstallations = true) => {
-                await Promise.all([refetch(), refetchArchivedAgents()])
+                await Promise.all([refetchRuntimes(), refetchAgents()])
                 setPendingSelection(undefined)
                 setSelected(id)
                 void navigate({ to: routePath, search: { id }, replace: true })
@@ -665,7 +659,8 @@ export function LocalAgentDetails({
   onNavigate,
   onCancelNavigation,
   preset,
-  agent,
+  runtime,
+  boundAgent,
   detection,
   detectionStatus,
   onRetryDetection,
@@ -682,7 +677,8 @@ export function LocalAgentDetails({
   onNavigate: () => void
   onCancelNavigation: () => void
   preset?: LocalAgentPreset
-  agent?: AgentEntity
+  runtime?: LocalRuntimeEntity
+  boundAgent?: AgentEntity
   detection?: LocalAgentDetection
   detectionStatus?: 'loading' | 'unknown'
   onRetryDetection?: () => void
@@ -694,17 +690,12 @@ export function LocalAgentDetails({
   const { t } = useTranslation()
   const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
   const invalidate = useInvalidateCache()
-  const closeConversationTabs = useCloseConversationTabs()
   const tabs = useOptionalTabsContext()
   const currentTabId = useCurrentTabId()
   const isDetached = useWindowFrame().mode === 'window'
-  const archived = !!agent?.deletedAt
-  const displayName = preset ? presetDisplayName(preset, agent?.name) : (agent?.name ?? t('local_agents.custom'))
-  const initial: LocalAgentConfiguration = agent?.localRuntime
-    ? {
-        ...LocalAgentConfigurationSchema.strip().parse(agent.localRuntime),
-        enabled: !archived && agent.localRuntime.enabled
-      }
+  const displayName = preset ? presetDisplayName(preset, runtime?.name) : (runtime?.name ?? t('local_agents.custom'))
+  const initial: LocalAgentConfiguration = runtime
+    ? LocalAgentConfigurationSchema.strip().parse(runtime)
     : { presetId: preset?.id, enabled: false, args: [], env: {} }
   const [busyAction, setBusyAction] = useState<
     'save' | 'check' | 'toggle' | 'uninstall' | 'confirm-uninstall' | 'model' | 'terminal'
@@ -723,17 +714,18 @@ export function LocalAgentDetails({
     refresh: refreshModels,
     clearFresh: clearFreshCatalog
   } = useLocalAgentModelCatalog(
-    preset?.id ?? agent?.id ?? 'custom-new',
+    preset?.id ?? runtime?.id ?? 'custom-new',
     initial,
     !modelList && available && initial.enabled,
-    agent
+    runtime ? { runtime } : undefined
   )
-  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [], undefined, {
-    profileEnv: agent?.configuration?.env_vars
-  })
+  const modelSelection = useLocalAgentModelSelection(initial, catalog?.models ?? [])
   const version = useLocalAgentVersion(sdk || initial.executableOverride ? undefined : preset?.id, detectedPath, {
     autoUpgrade: true
   })
+  const provenanceTool =
+    preset?.id === 'deepseek-harness' ? CodeCli.DEEPSEEK_HARNESS : preset?.id === 'hermes' ? CodeCli.HERMES : undefined
+  const provenance = useRuntimeProvenance(provenanceTool, `${detection?.path ?? ''}|${version?.current ?? ''}`)
   const currentVersion = valid(version?.current)
   const latestVersion = valid(version?.latest)
   const updateVersion =
@@ -744,7 +736,7 @@ export function LocalAgentDetails({
   const busy = installing || busyAction !== undefined || openingChat
   const chatDisabledReason = busy
     ? t('local_agents.chat_busy')
-    : !agent || !initial.enabled
+    : !runtime || !initial.enabled
       ? t('local_agents.chat_requires_enabled')
       : undefined
   const modelSavingClass =
@@ -770,7 +762,7 @@ export function LocalAgentDetails({
       feedbackTimer.current.remaining = Math.max(0, feedbackTimer.current.remaining - (Date.now() - started))
     }
   }, [connection, programHovered])
-  const [editing, setEditing] = useState(!preset && !agent)
+  const [editing, setEditing] = useState(!preset && !runtime)
   const [terminalOpen, setTerminalOpen] = useState(false)
   useEffect(() => {
     if (pendingSelection && !editing && (!busy || installing)) onNavigate()
@@ -804,7 +796,7 @@ export function LocalAgentDetails({
       const response = await ipcApi.request('ai.local_agents.open_terminal', {
         ...initial,
         ...options,
-        ...(agent && { agentId: agent.id }),
+        ...(runtime && { runtimeId: runtime.id }),
         directory: AbsoluteFilePathSchema.parse(options.directory)
       })
       if (!response.success) toast.error(response.message ?? t('common.error'))
@@ -835,7 +827,6 @@ export function LocalAgentDetails({
     </Tooltip>
   )
   const openEditor = () => {
-    if (archived && preset) return
     setConnection(undefined)
     clearResult()
     setEditing(true)
@@ -845,38 +836,49 @@ export function LocalAgentDetails({
     clearResult()
     if (pendingSelection) onNavigate()
   }
-  const persistLocalRuntime = (
+  const persistLocalRuntime = async (
     localRuntime: Partial<LocalAgentConfiguration> & { account?: LocalAgentAccount },
     name?: string
-  ) =>
-    agent
-      ? ipcApi.request('ai.local_agents.update_settings', {
-          agentId: agent.id,
+  ): Promise<LocalRuntimeEntity> => {
+    const result = runtime
+      ? await ipcApi.request('ai.local_runtimes.update', {
+          runtimeId: runtime.id,
           name,
           settings: localRuntime
         })
-      : createAgentAndRefresh(
-          {
-            type: 'local',
-            name: name ?? preset?.name ?? '',
-            model: null,
-            localRuntime: { ...initial, ...localRuntime }
-          },
-          async () => {}
-        )
+      : await ipcApi.request('ai.local_runtimes.create', {
+          name: name ?? preset?.name ?? '',
+          settings: { ...initial, ...localRuntime }
+        })
+    return result.runtime
+  }
   const goToChat = async () => {
-    if (busy || !agent || !initial.enabled) return
-    if (!tabs || !currentTabId) {
-      openRoute('/app/agents', { agentId: agent.id })
-      return
-    }
+    if (busy || !runtime || !initial.enabled) return
     setOpeningChat(true)
     try {
-      const sessionId = await resolveAgentEntrySessionIdForAgent(agent.id)
+      const targetAgent =
+        boundAgent ??
+        (await createAgentAndRefresh(
+          {
+            type: 'local',
+            name: displayName,
+            model: null,
+            localRuntime: { runtimeId: runtime.id, enabled: true }
+          },
+          async () => {
+            await invalidate(['/agents'])
+          }
+        ))
+      if (!targetAgent) return
+      if (!tabs || !currentTabId) {
+        openRoute('/app/agents', { agentId: targetAgent.id })
+        return
+      }
+      const sessionId = await resolveAgentEntrySessionIdForAgent(targetAgent.id)
       const app = getSidebarApp('agents')!
       const url = sessionId
         ? app.conversationRoute!.urlForKey(sessionId)
-        : `/app/agents?agentId=${encodeURIComponent(agent.id)}`
+        : `/app/agents?agentId=${encodeURIComponent(targetAgent.id)}`
       const keepDirectory = tabs.tabs.some((tab) => tab.id === currentTabId && tab.isPinned)
       if (keepDirectory && isDetached) {
         openRoute(url)
@@ -888,13 +890,13 @@ export function LocalAgentDetails({
           .filter((tab) => !tab.isPinned && tab.type === 'route' && tabBelongsToApp(app, tab.url))
           .sort((a, b) => (b.lastAccessTime ?? 0) - (a.lastAccessTime ?? 0))[0]
       if (target) {
-        if (!target.isPinned && target.url !== url) tabs.updateTab(target.id, { url, title: agent.name })
+        if (!target.isPinned && target.url !== url) tabs.updateTab(target.id, { url, title: targetAgent.name })
         if (!keepDirectory) tabs.closeTabs([currentTabId], target.id)
         tabs.setActiveTab(target.id)
       } else if (keepDirectory) {
-        tabs.openTab(url, { title: agent.name })
+        tabs.openTab(url, { title: targetAgent.name })
       } else {
-        tabs.updateTab(currentTabId, { url, title: agent.name })
+        tabs.updateTab(currentTabId, { url, title: targetAgent.name })
       }
     } catch (error) {
       toast.error(getErrorMessage(error))
@@ -925,13 +927,13 @@ export function LocalAgentDetails({
     }
   }
   const selectModel = async (nativeModel?: string) => {
-    if (busy || archived) return false
+    if (busy) return false
     setBusyAction('model')
     clearResult()
     try {
-      const target = agent ?? (await persistLocalRuntime(initial))
-      const updated = target && (await modelSelection.select(target, nativeModel))
-      if (updated) await onSaved(updated.id, false)
+      const target = runtime ?? (await persistLocalRuntime(initial))
+      const updated = target && (await modelSelection.selectRuntime(target, nativeModel))
+      if (updated) await onSaved(preset?.id ?? updated.id, false)
       return !!updated
     } catch (error) {
       showError(getErrorMessage(error))
@@ -1024,7 +1026,7 @@ export function LocalAgentDetails({
     try {
       const response = await ipcApi.request('ai.local_agents.check', {
         ...initial,
-        ...(agent && { agentId: agent.id })
+        ...(runtime && { runtimeId: runtime.id })
       })
       setConnection({ status: response.status, peerVersion: response.protocolInfo?.agent?.version })
       setResult({ ok: response.ok, message: response.ok ? undefined : checkError(response) })
@@ -1042,31 +1044,15 @@ export function LocalAgentDetails({
     try {
       if (!savedName) throw new Error(t('local_agents.name_required'))
       const configuration = { ...initial, ...localRuntime }
-      if (initial.enabled && !configuration.enabled && agent) {
-        if (
-          !(await popup.confirm({
-            title: t('local_agents.disable_archive.title', { name: displayName }),
-            content: t('local_agents.disable_archive.description'),
-            okText: t('local_agents.disable_archive.confirm')
-          }))
-        )
-          return false
-        const response = await ipcApi.request('ai.agent.delete', { agentId: agent.id, deleteSessions: true })
-        closeConversationTabs('agents', response.deletedSessionIds ?? [])
+      if (initial.enabled && !configuration.enabled && runtime) {
+        await persistLocalRuntime({ enabled: false })
         const refreshResults = await Promise.allSettled([
-          invalidate([
-            '/agents',
-            `/agents/${agent.id}`,
-            '/agent-sessions',
-            '/agent-workspaces',
-            '/agent-channels',
-            '/pins'
-          ]),
-          onSaved(agent.id, false)
+          invalidate(['/local-runtimes', `/local-runtimes/${runtime.id}`, '/agents', '/agent-channels']),
+          onSaved(preset?.id ?? runtime.id, false)
         ])
         for (const result of refreshResults) {
           if (result.status === 'rejected')
-            logger.warn('Failed to refresh archived Agent', { agentId: agent.id, error: result.reason })
+            logger.warn('Failed to refresh disabled Local Runtime', { runtimeId: runtime.id, error: result.reason })
         }
         try {
           const webUiId = LOCAL_AGENT_WEB_UI_IDS.find((id) => id === configuration.presetId)
@@ -1087,13 +1073,13 @@ export function LocalAgentDetails({
           showError(t('code.web_ui.stop_failed'))
           return false
         }
-        toast.success(t('common.archived', { name: displayName }))
+        toast.success(t('common.saved'))
         return true
       }
-      if (configuration.enabled || (!preset && !agent)) {
+      if (configuration.enabled || (!preset && !runtime)) {
         const response = await ipcApi.request('ai.local_agents.check', {
           ...configuration,
-          ...(agent && { agentId: agent.id })
+          ...(runtime && { runtimeId: runtime.id })
         })
         if (!response.ok) {
           setConnection({ status: response.status })
@@ -1101,24 +1087,9 @@ export function LocalAgentDetails({
           return false
         }
       }
-      const restored =
-        archived && configuration.enabled && agent
-          ? await ipcApi.request('ai.agent.restore', {
-              agentId: agent.id,
-              ...(action === 'save'
-                ? {
-                    launchSettings: LocalAgentLaunchSettingsSchema.parse({
-                      executableOverride: configuration.executableOverride,
-                      args: configuration.args,
-                      env: configuration.env
-                    })
-                  }
-                : {})
-            })
-          : undefined
-      const updated = restored?.localRuntime?.enabled ? restored : await persistLocalRuntime(localRuntime, savedName)
+      const updated = await persistLocalRuntime(localRuntime, savedName)
       if (updated) {
-        await onSaved(updated.id)
+        await onSaved(preset?.id ?? updated.id)
         toast.success(t('common.saved'))
       }
       return !!updated
@@ -1243,7 +1214,7 @@ export function LocalAgentDetails({
                     size="icon-sm"
                     className={workspaceToolClassName}
                     aria-label={t('common.advanced_settings')}
-                    disabled={busy || (archived && !!preset)}
+                    disabled={busy}
                     onClick={openEditor}>
                     <Settings2 className="size-3.5" aria-hidden />
                   </Button>
@@ -1270,8 +1241,8 @@ export function LocalAgentDetails({
               <Switch
                 aria-label={t('local_agents.enable')}
                 checked={initial.enabled}
-                disabled={busy || (!preset && !agent) || (!initial.enabled && !available)}
-                onCheckedChange={(enabled) => void save({ enabled }, agent?.name ?? preset?.name ?? '', 'toggle')}
+                disabled={busy || (!preset && !runtime) || (!initial.enabled && !available)}
+                onCheckedChange={(enabled) => void save({ enabled }, runtime?.name ?? preset?.name ?? '', 'toggle')}
               />
             </div>
           </div>
@@ -1283,6 +1254,7 @@ export function LocalAgentDetails({
           }}
           viewportProps={{ ref: setScrollElement }}>
           <div className={cn(modelSettingsDetailClasses.sectionStack, 'min-h-0 shrink-0')}>
+            {provenance && available && <RuntimeProvenanceDetails provenance={provenance} />}
             <div className="flex flex-wrap items-center gap-2">
               {(sdk || initial.executableOverride || detectedPath || preset?.executable) && (
                 <InputGroup
@@ -1374,7 +1346,7 @@ export function LocalAgentDetails({
                         <InputGroupButton
                           size="icon-xs"
                           aria-label={t('local_agents.check')}
-                          disabled={busy || (!preset && !agent)}
+                          disabled={busy || (!preset && !runtime)}
                           onClick={() => void check()}>
                           {busyAction === 'check' ? (
                             <Loader2 className="lucide-custom size-3.5 animate-spin text-muted-foreground" />
@@ -1399,7 +1371,7 @@ export function LocalAgentDetails({
                     {preset?.credentialScope !== 'provider' && (sdk || isAcp || preset?.loginArgs) && (
                       <LocalAgentLogin
                         config={initial}
-                        agent={agent}
+                        runtime={runtime}
                         authMethods={isAcp ? (freshCatalog?.authMethods ?? catalog?.authMethods) : []}
                         modelsLoading={modelsLoading}
                         freshCatalog={freshCatalog}
@@ -1407,7 +1379,7 @@ export function LocalAgentDetails({
                         onRefresh={refreshModels}
                         available={available}
                         autoProbe={initial.enabled}
-                        disabled={busy || archived}
+                        disabled={busy}
                         helpUrl={preset?.helpUrl}
                         onConfigureCredentials={preset?.credentialEnvironment?.length ? openEditor : undefined}
                         canLogout={isAcp ? Boolean(freshCatalog?.logout ?? catalog?.logout) : false}
@@ -1416,12 +1388,12 @@ export function LocalAgentDetails({
                             ? async () => {
                                 await ipcApi.request('ai.local_agents.logout', {
                                   ...initial,
-                                  ...(agent && { agentId: agent.id })
+                                  ...(runtime && { runtimeId: runtime.id })
                                 })
                                 setConnection(undefined)
                                 clearResult()
                                 clearFreshCatalog()
-                                if (agent) await onSaved(agent.id)
+                                if (runtime) await onSaved(preset?.id ?? runtime.id)
                                 toast.success(t('local_agents.signed_out'))
                               }
                             : undefined
@@ -1431,7 +1403,7 @@ export function LocalAgentDetails({
                             ? async (methodId) => {
                                 const response = await ipcApi.request('ai.local_agents.open_terminal', {
                                   ...initial,
-                                  ...(agent && { agentId: agent.id }),
+                                  ...(runtime && { runtimeId: runtime.id }),
                                   login: { kind: 'terminal-method', methodId }
                                 })
                                 if (!response.success) throw new Error(response.message ?? t('common.error'))
@@ -1443,7 +1415,7 @@ export function LocalAgentDetails({
                             ? async (target) => {
                                 const response = await ipcApi.request('ai.local_agents.open_terminal', {
                                   ...initial,
-                                  ...(agent && { agentId: agent.id }),
+                                  ...(runtime && { runtimeId: runtime.id }),
                                   login:
                                     typeof target === 'object'
                                       ? { kind: 'cli-option', optionId: target.optionId }
@@ -1458,20 +1430,20 @@ export function LocalAgentDetails({
                         onAuthenticated={async (localRuntime, account) => {
                           setConnection(undefined)
                           clearResult()
-                          if (agent) {
-                            await onSaved(agent.id)
+                          if (runtime) {
+                            await onSaved(preset?.id ?? runtime.id)
                             void loadModels()
                           } else if (account || JSON.stringify(localRuntime.env) !== JSON.stringify(initial.env)) {
                             const updated = await persistLocalRuntime({ env: localRuntime.env, account })
                             if (!updated) throw new Error(t('common.error'))
-                            await onSaved(updated.id)
+                            await onSaved(preset?.id ?? updated.id)
                           } else void loadModels()
                           toast.success(t('local_agents.signed_in'))
                         }}
                       />
                     )}
                     {renderActions?.(initial, busy)}
-                    <LocalAgentWebUiActions config={initial} agentId={agent?.id} disabled={busy || !available} />
+                    <LocalAgentWebUiActions config={initial} runtimeId={runtime?.id} disabled={busy || !available} />
                     {terminalButton}
                     <Tooltip content={chatDisabledReason} asChild>
                       <span className="inline-flex" tabIndex={chatDisabledReason ? 0 : undefined}>
@@ -1500,7 +1472,7 @@ export function LocalAgentDetails({
                     )}
                     {t(installing ? 'local_agents.installing' : 'code.install')}
                   </Button>
-                ) : !agent ? (
+                ) : !runtime ? (
                   <Button size="sm" onClick={openEditor}>
                     {t('common.settings')}
                   </Button>
@@ -1513,10 +1485,10 @@ export function LocalAgentDetails({
                 {...modelList}
                 presetId={preset?.id}
                 scrollElement={scrollElement}
-                disabled={busy || archived || modelList.disabled}
+                disabled={busy || modelList.disabled}
               />
             ) : (
-              (preset || agent) && (
+              (preset || runtime) && (
                 <LocalAgentModelList
                   models={modelSelection.models}
                   followCliLabel={modelSelection.followCliLabel}
@@ -1524,7 +1496,7 @@ export function LocalAgentDetails({
                   presetId={preset?.id}
                   scrollElement={scrollElement}
                   value={modelSelection.value}
-                  disabled={busy || archived}
+                  disabled={busy}
                   loading={modelsLoading}
                   loaded={!!catalog}
                   loadDisabled={!available}
@@ -1540,11 +1512,11 @@ export function LocalAgentDetails({
       {editing && (
         <LocalAgentAdvancedSettings
           config={initial}
-          name={preset ? displayName : (agent?.name ?? '')}
+          name={preset ? displayName : (runtime?.name ?? '')}
           preset={preset}
           detection={detection}
-          hasAgent={!!agent}
-          restoring={archived}
+          hasAgent={!!runtime}
+          restoring={false}
           busyAction={installing ? 'install' : busyAction}
           pendingSelection={pendingSelection}
           feedback={feedback}
@@ -1553,9 +1525,7 @@ export function LocalAgentDetails({
           onChange={clearResult}
           onError={showError}
           onUninstall={uninstall}
-          onSave={(localRuntime, name) =>
-            save(archived ? { ...localRuntime, enabled: true } : localRuntime, name, 'save')
-          }
+          onSave={(localRuntime, name) => save(localRuntime, name, 'save')}
         />
       )}
     </>

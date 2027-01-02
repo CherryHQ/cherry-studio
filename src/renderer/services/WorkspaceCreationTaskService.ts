@@ -9,6 +9,7 @@ import type {
   AgentWorkspaceSourcePrepared,
   AgentWorkspaceSourceProgress
 } from '@renderer/utils/agentPluginSlots'
+import { isLinux } from '@renderer/utils/platform'
 import {
   type AgentWorkspaceEntity,
   parseWorkspaceIcon,
@@ -118,7 +119,8 @@ interface TaskRecord {
 function normalizeTargetPathKey(targetPath: string | undefined): string | null {
   const trimmed = targetPath?.trim()
   if (!trimmed) return null
-  return trimmed.replace(/[\\/]+$/, '').toLowerCase()
+  const key = trimmed.replace(/[\\/]+$/, '')
+  return isLinux ? key : key.toLowerCase()
 }
 
 function isWindowsStylePath(targetPath: string): boolean {

@@ -20,9 +20,9 @@ import type { ResourceCreateWizardFormValues } from '../../types'
 import { AutoCreateEntry } from '../AutoCreateEntry'
 import { BasicInfoStep } from '../BasicInfoStep'
 
-const { mockUseModelById, mockUseAgents } = vi.hoisted(() => ({
+const { mockUseModelById, mockUseLocalRuntimes } = vi.hoisted(() => ({
   mockUseModelById: vi.fn(),
-  mockUseAgents: vi.fn()
+  mockUseLocalRuntimes: vi.fn()
 }))
 
 vi.mock('react-i18next', () => ({
@@ -39,8 +39,8 @@ vi.mock('@renderer/hooks/useModel', () => ({
   useModelById: mockUseModelById
 }))
 
-vi.mock('@renderer/hooks/agent/useAgent', () => ({
-  useAgents: mockUseAgents
+vi.mock('@renderer/hooks/agent/useLocalRuntimes', () => ({
+  useLocalRuntimes: mockUseLocalRuntimes
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
@@ -105,8 +105,8 @@ beforeAll(() => {
 beforeEach(() => {
   mockUseModelById.mockReset()
   mockUseModelById.mockReturnValue({ model: undefined })
-  mockUseAgents.mockReset()
-  mockUseAgents.mockReturnValue({ agents: [] })
+  mockUseLocalRuntimes.mockReset()
+  mockUseLocalRuntimes.mockReturnValue({ runtimes: [] })
 })
 
 describe('BasicInfoStep', () => {
@@ -149,31 +149,30 @@ describe('BasicInfoStep', () => {
     await waitFor(() => expect(screen.queryByText('library.config.basic.model_not_found')).not.toBeInTheDocument())
   })
 
-  it('lists only enabled base local runtimes and hides model and permission selectors when local is chosen', async () => {
+  it('lists only enabled local runtimes and hides model and permission selectors when local is chosen', async () => {
     const userEvent = (await import('@testing-library/user-event')).default
     const user = userEvent.setup()
-    mockUseAgents.mockReturnValue({
-      agents: [
+    mockUseLocalRuntimes.mockReturnValue({
+      runtimes: [
         {
-          id: 'base-codex',
-          type: 'local',
+          id: 'rt-codex',
+          runtimeId: 'rt-codex',
           name: 'Codex',
-          localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true },
-          configuration: {}
+          presetId: 'codex',
+          providerId: 'prov-codex',
+          enabled: true,
+          args: [],
+          env: {}
         },
         {
-          id: 'disabled-claude',
-          type: 'local',
+          id: 'rt-claude',
+          runtimeId: 'rt-claude',
           name: 'Disabled Claude',
-          localRuntime: { presetId: 'claude', providerId: 'prov-claude', enabled: false },
-          configuration: {}
-        },
-        {
-          id: 'custom-codex',
-          type: 'local',
-          name: 'Custom Codex Profile',
-          localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true },
-          configuration: { local_profile: true }
+          presetId: 'claude',
+          providerId: 'prov-claude',
+          enabled: false,
+          args: [],
+          env: {}
         }
       ]
     })
@@ -186,7 +185,6 @@ describe('BasicInfoStep', () => {
     expect(await screen.findByRole('option', { name: 'common.default' })).toBeVisible()
     expect(screen.getByRole('option', { name: 'Codex' })).toBeVisible()
     expect(screen.queryByRole('option', { name: 'Disabled Claude' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('option', { name: 'Custom Codex Profile' })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('option', { name: 'Codex' }))
 
@@ -197,21 +195,27 @@ describe('BasicInfoStep', () => {
   it('cleans up stale model, unsupported disabledTools, envVarsText, and session-MCP bindings across runtime switches', async () => {
     const userEvent = (await import('@testing-library/user-event')).default
     const user = userEvent.setup()
-    mockUseAgents.mockReturnValue({
-      agents: [
+    mockUseLocalRuntimes.mockReturnValue({
+      runtimes: [
         {
-          id: 'base-cursor',
-          type: 'local',
+          id: 'rt-cursor',
+          runtimeId: 'rt-cursor',
           name: 'Cursor',
-          localRuntime: { presetId: 'cursor', providerId: 'prov-cursor', enabled: true },
-          configuration: {}
+          presetId: 'cursor',
+          providerId: 'prov-cursor',
+          enabled: true,
+          args: [],
+          env: {}
         },
         {
-          id: 'base-openclaw',
-          type: 'local',
+          id: 'rt-openclaw',
+          runtimeId: 'rt-openclaw',
           name: 'OpenClaw',
-          localRuntime: { presetId: 'openclaw', providerId: 'prov-openclaw', enabled: true },
-          configuration: {}
+          presetId: 'openclaw',
+          providerId: 'prov-openclaw',
+          enabled: true,
+          args: [],
+          env: {}
         }
       ]
     })
@@ -224,7 +228,7 @@ describe('BasicInfoStep', () => {
           name: 'Switcher',
           description: '',
           agentType: 'pi-durable',
-          localProviderId: null,
+          localRuntimeId: null,
           permissionMode: 'plan',
           modelId: 'openai::gpt-4o',
           prompt: '',
@@ -314,7 +318,7 @@ describe('AutoCreateEntry', () => {
         description: '',
         agentType: kind === 'agent' ? 'pi-durable' : 'claude-code',
         permissionMode: 'auto',
-        localProviderId: null,
+        localRuntimeId: null,
         modelId: null,
         prompt: '',
         knowledgeBaseIds: [],
@@ -337,24 +341,30 @@ describe('AutoCreateEntry', () => {
     )
   }
 
-  it('shows enabled base local runtimes for agents and hides model when a local runtime is chosen', async () => {
+  it('shows enabled local runtimes for agents and hides model when a local runtime is chosen', async () => {
     const userEvent = (await import('@testing-library/user-event')).default
     const user = userEvent.setup()
-    mockUseAgents.mockReturnValue({
-      agents: [
+    mockUseLocalRuntimes.mockReturnValue({
+      runtimes: [
         {
-          id: 'base-codex',
-          type: 'local',
+          id: 'rt-codex',
+          runtimeId: 'rt-codex',
           name: 'Codex',
-          localRuntime: { presetId: 'codex', providerId: 'prov-codex', enabled: true },
-          configuration: {}
+          presetId: 'codex',
+          providerId: 'prov-codex',
+          enabled: true,
+          args: [],
+          env: {}
         },
         {
-          id: 'disabled-claude',
-          type: 'local',
+          id: 'rt-claude',
+          runtimeId: 'rt-claude',
           name: 'Disabled Claude',
-          localRuntime: { presetId: 'claude', providerId: 'prov-claude', enabled: false },
-          configuration: {}
+          presetId: 'claude',
+          providerId: 'prov-claude',
+          enabled: false,
+          args: [],
+          env: {}
         }
       ]
     })

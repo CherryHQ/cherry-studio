@@ -4086,19 +4086,145 @@ describe('MessagePartsRenderer', () => {
       expect(screen.queryByText('Final verification')).toBeNull()
     })
 
-    it('keeps prose between tools inside their expandable history when intermediate text is off', () => {
+    it('keeps the final answer visible between collapsed process groups when a reply ends with a completed tool', () => {
       renderParts([
         toolPart('read'),
         { type: 'text', text: 'stable final answer' },
         toolPart('cleanup')
       ] as unknown as CherryMessagePart[])
 
-      expect(screen.queryByText('stable final answer')).toBeNull()
-      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      const answer = screen.getByText('stable final answer')
+      expect(answer).toBeVisible()
+      const triggers = screen.getAllByTestId('completed-process-trigger')
+      expect(triggers).toHaveLength(2)
+      const [beforeTrigger, afterTrigger] = triggers
+      expect(beforeTrigger).toHaveAttribute('aria-expanded', 'false')
+      expect(afterTrigger).toHaveAttribute('aria-expanded', 'false')
+      expectNodeBefore(beforeTrigger, answer)
+      expectNodeBefore(answer, afterTrigger)
+
+      fireEvent.click(beforeTrigger)
+      fireEvent.click(afterTrigger)
       expandClosedProcesses()
       const [read, cleanup] = screen.getAllByTestId('mock-message-tools')
-      expectNodeBefore(read, screen.getByText('stable final answer'))
-      expectNodeBefore(screen.getByText('stable final answer'), cleanup)
+      expectNodeBefore(read, answer)
+      expectNodeBefore(answer, cleanup)
+    })
+
+    it('keeps QA case 2 answer text visible when followed by a completed trailing memory tool', () => {
+      renderParts([
+        { type: 'text', text: 'Checking options...' },
+        toolPart('read'),
+        { type: 'text', text: '| Item | Score |\n|---|---|\n| A | 10 |\n\n**Summary**' },
+        toolPart('memory')
+      ] as unknown as CherryMessagePart[])
+
+      const answer = screen.getByText(/Summary/)
+      expect(answer).toBeVisible()
+      expect(screen.queryByText('Checking options...')).toBeNull()
+      const triggers = screen.getAllByTestId('completed-process-trigger')
+      expect(triggers).toHaveLength(2)
+      expect(triggers[0]).toHaveAttribute('aria-expanded', 'false')
+      expect(triggers[1]).toHaveAttribute('aria-expanded', 'false')
+      expectNodeBefore(triggers[0], answer)
+      expectNodeBefore(answer, triggers[1])
+    })
+
+    it('keeps QA case 3 answer text visible between collapsed reasoning and a completed trailing memory tool', () => {
+      renderParts([
+        { type: 'reasoning', text: 'Thinking through options', state: 'done' },
+        { type: 'text', text: 'Summary table and closing advice' },
+        toolPart('memory')
+      ] as unknown as CherryMessagePart[])
+
+      expect(screen.getByText('Summary table and closing advice')).toBeVisible()
+      expect(screen.queryByText('Thinking through options')).toBeNull()
+      const triggers = screen.getAllByTestId('completed-process-trigger')
+      expect(triggers).toHaveLength(2)
+      expect(triggers[0]).toHaveAttribute('aria-expanded', 'false')
+      expect(triggers[1]).toHaveAttribute('aria-expanded', 'false')
+    })
+
+    it('keeps QA case 4 commentary-tagged trailing answer visible outside a single collapsed process group', () => {
+      renderParts([
+        { type: 'text', text: 'Checking...' },
+        toolPart('read'),
+        {
+          type: 'text',
+          text: 'Final commentary answer',
+          providerMetadata: { openai: { phase: 'commentary' } }
+        }
+      ] as unknown as CherryMessagePart[])
+
+      expect(screen.getByText('Final commentary answer')).toBeVisible()
+      expect(screen.queryByText('Checking...')).toBeNull()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expectNodeBefore(trigger, screen.getByText('Final commentary answer'))
+    })
+
+    it('keeps a preceding failed process group collapsed when a commentary fallback answer follows', () => {
+      renderParts([
+        toolPart('read'),
+        { type: 'data-error', data: { name: 'Err', message: 'Transient error' } },
+        {
+          type: 'text',
+          text: 'Recovered commentary answer',
+          providerMetadata: { codex: { phase: 'commentary' } }
+        }
+      ] as unknown as CherryMessagePart[])
+
+      expect(screen.getByText('Recovered commentary answer')).toBeVisible()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expect(trigger).toHaveTextContent('Error')
+      expect(screen.queryByTestId('mock-error-block')).not.toBeInTheDocument()
+    })
+
+    it('keeps mid-turn narration folded before a trailing tool when status is paused', () => {
+      renderParts(
+        [
+          toolPart('read'),
+          { type: 'text', text: 'Mid-turn narration before stop' },
+          toolPart('memory')
+        ] as unknown as CherryMessagePart[],
+        msg({ status: 'paused' })
+      )
+
+      expect(screen.queryByText('Mid-turn narration before stop')).toBeNull()
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandClosedProcesses()
+      expect(screen.getByText('Mid-turn narration before stop')).toBeVisible()
+    })
+
+    it('keeps mid-turn narration folded before a trailing tool on a pre-steer slice', () => {
+      renderParts(
+        [
+          toolPart('read'),
+          { type: 'text', text: 'Pre-steer narration' },
+          toolPart('memory')
+        ] as unknown as CherryMessagePart[],
+        msg({ status: 'success', isRunBoundary: false })
+      )
+
+      expect(screen.queryByText('Pre-steer narration')).toBeNull()
+      fireEvent.click(screen.getByTestId('completed-process-trigger'))
+      expandClosedProcesses()
+      expect(screen.getByText('Pre-steer narration')).toBeVisible()
+    })
+
+    it('keeps QA case 1 final text visible below a single collapsed process group', () => {
+      renderParts([
+        { type: 'text', text: 'Intro' },
+        toolPart('read'),
+        { type: 'text', text: 'Final answer' }
+      ] as unknown as CherryMessagePart[])
+
+      expect(screen.getByText('Final answer')).toBeVisible()
+      expect(screen.queryByText('Intro')).toBeNull()
+      const trigger = screen.getByTestId('completed-process-trigger')
+      expect(trigger).toHaveAttribute('aria-expanded', 'false')
+      expectNodeBefore(trigger, screen.getByText('Final answer'))
     })
 
     it('keeps non-process value parts visible beside collapsed tools', () => {

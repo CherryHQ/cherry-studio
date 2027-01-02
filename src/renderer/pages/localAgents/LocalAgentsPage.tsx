@@ -46,7 +46,7 @@ export default function LocalAgentsPage({ routePath }: { routePath?: '/app/local
               tool={props.preset.id === 'openclaw' ? CodeCli.OPENCLAW : CodeCli.DEEPSEEK_HARNESS}
             />
           ) : (
-            <LocalAgentDetails key={props.preset?.id ?? props.agent?.id ?? 'custom-new'} {...props} />
+            <LocalAgentDetails key={props.preset?.id ?? props.runtime?.id ?? 'custom-new'} {...props} />
           )
         }
       />

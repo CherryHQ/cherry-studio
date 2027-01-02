@@ -415,9 +415,8 @@ export class CodexSessionHost extends LocalConnection {
         turnSignal: () => (this.active ? this.turnAbort.signal : AbortSignal.abort()),
         permissionMode: () => selectedPermissionMode(this.localSessionInfo.mode),
         selectedKnowledgeBaseIds: this.options.knowledgeBaseIds,
-        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.config),
-        isBrowserReadOnly: () =>
-          isHostBrowserControlReadOnly(this.config, selectedPermissionMode(this.localSessionInfo.mode)),
+        isBrowserAllowed: () => !this.headless && isHostBrowserControlAllowed(this.agentId),
+        isBrowserReadOnly: () => isHostBrowserControlReadOnly(selectedPermissionMode(this.localSessionInfo.mode)),
         attachedSkills: this.options.attachedSkills,
         includeSkillBridge: Boolean(this.options.useSkillBridge),
         capabilityTier: resolveGatewayCapabilityTier(codexCli)

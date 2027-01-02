@@ -11,7 +11,7 @@ import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/ag
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
-import { skillService } from '@main/ai/skills/SkillService'
+import { listSessionEnabledSkillsSync, type SessionSkillOptions } from '@main/ai/skills/sessionSkills'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
 import { resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { mergeEnvironment } from '@main/utils/env'
@@ -46,6 +46,8 @@ export type LocalLaunchTarget = {
       handoffCutoffMessageId?: string | null
       supersedesPriorSessionContexts?: boolean
       replaces?: AgentSessionContextRow
+      /** One-shot rollover exclusion: allocate a fresh context without detaching this context. */
+      excludeContextId?: string
     }
   | { kind: 'resume'; context: AgentSessionContextRow }
 )
@@ -74,7 +76,7 @@ export function resolveLocalLaunch(
   sessionId: string,
   agentId: string,
   head?: string,
-  options?: { headless?: boolean }
+  options?: { headless?: boolean; excludeContextId?: string }
 ) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
@@ -114,16 +116,26 @@ export function resolveLocalLaunch(
       )
     : undefined
   const plan = transition?.plan
+  const excluded =
+    options?.excludeContextId !== undefined &&
+    (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta') &&
+    plan.context.id === options.excludeContextId
   const target: LocalLaunchTarget =
-    plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta'
+    !excluded && (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta')
       ? { ...identity, kind: 'resume', context: contexts.context(plan.context.id) }
       : {
           ...identity,
           kind: 'new',
-          ...(plan?.kind === 'create_fresh' && {
-            handoffCutoffMessageId: plan.handoffCutoffMessageId,
-            supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
-          })
+          ...(excluded
+            ? {
+                handoffCutoffMessageId: transition?.hasVisibleHistory ? transition.preTurnBranchHead : null,
+                supersedesPriorSessionContexts: false,
+                excludeContextId: options.excludeContextId
+              }
+            : plan?.kind === 'create_fresh' && {
+                handoffCutoffMessageId: plan.handoffCutoffMessageId,
+                supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
+              })
         }
   return {
     target,
@@ -133,8 +145,9 @@ export function resolveLocalLaunch(
       ...resolvedCredentials,
       env: effectiveEnv,
       ...localAgentModelConfig(model),
+      runtimeId: binding.runtimeId,
+      runtimeName: binding.runtimeName,
       enabled: binding.enabled,
-      browserControl: binding.browserControl,
       providerId
     }
   }
@@ -153,20 +166,22 @@ export interface LocalAgentProfileSignatures {
   readonly skillSignature: string
 }
 
-function resolveEnabledSkillIds(agent: AgentEntity, override?: readonly string[]): string[] {
-  if (override) return [...override].sort()
-  return skillService
-    .listSync({ agentId: agent.id }, agent)
-    .filter((skill) => skill.isEnabled)
+export interface ComputeLocalAgentSignaturesOptions extends SessionSkillOptions {
+  readonly enabledSkillIds?: readonly string[]
+}
+
+function resolveEnabledSkillIds(agent: AgentEntity, options: ComputeLocalAgentSignaturesOptions = {}): string[] {
+  if (options.enabledSkillIds) return [...options.enabledSkillIds].sort()
+  return listSessionEnabledSkillsSync(agent, options)
     .map((skill) => skill.id)
     .sort()
 }
 
 function computeGatewayCapabilityFromAgent(
   agent: AgentEntity,
-  options: { enabledSkillIds?: readonly string[] } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): { gatewayCapabilitySignature: string; skillSignature: string } {
-  const skills = resolveEnabledSkillIds(agent, options.enabledSkillIds)
+  const skills = resolveEnabledSkillIds(agent, options)
   const mcps = [...(agent.mcps ?? [])].sort().map((id) => {
     const server = mcpServerService.findByIdOrName(id)
     if (!server?.isActive) return { id, active: false }
@@ -188,9 +203,7 @@ function computeGatewayCapabilityFromAgent(
  */
 export async function computeLocalAgentSignaturesAsync(
   agent: AgentEntity | null | undefined,
-  options: {
-    enabledSkillIds?: readonly string[]
-  } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): Promise<LocalAgentProfileSignatures> {
   if (agent?.type !== 'local') {
     return { launchProfileSignature: '', gatewayCapabilitySignature: '', skillSignature: '' }
@@ -216,9 +229,7 @@ export async function computeLocalAgentSignaturesAsync(
 
 export function computeLocalAgentSignaturesForAgentId(
   agentId: string,
-  options: {
-    enabledSkillIds?: readonly string[]
-  } = {}
+  options: ComputeLocalAgentSignaturesOptions = {}
 ): Promise<LocalAgentProfileSignatures> {
   return computeLocalAgentSignaturesAsync(agentService.getAgent(agentId), options)
 }
@@ -226,10 +237,9 @@ export function computeLocalAgentSignaturesForAgentId(
 export function localBindingMatches(
   target: LocalLaunchTarget,
   binding: ReturnType<typeof agentProviderService.getBinding>,
-  browserControl: LocalAgentConfiguration['browserControl'],
   sessionModel?: LocalAgentModelSelection
 ): boolean {
-  if (!binding?.enabled || binding.browserControl !== browserControl || target.providerId !== binding.providerId) {
+  if (!binding?.enabled || target.providerId !== binding.providerId) {
     return false
   }
   if (
@@ -248,7 +258,6 @@ export function localContext(
   agentId: string,
   anchorMessageId: string,
   target: LocalLaunchTarget,
-  browserControl: LocalAgentConfiguration['browserControl'],
   nativeId?: string,
   provisional?: { id: string; nativeConfirmed: boolean },
   db?: DbOrTx,
@@ -258,7 +267,7 @@ export function localContext(
   const reserve = (tx: DbOrTx) => {
     const binding = agentProviderService.getBindingTx(tx, agentId)
     const sessionModel = !headless ? agentSessionService.getLocalModelTx(tx, sessionId) : undefined
-    if (!localBindingMatches(target, binding, browserControl, sessionModel)) return
+    if (!localBindingMatches(target, binding, sessionModel)) return
     const replaces = target.kind === 'new' ? target.replaces : undefined
     let handoffCutoff: string | null = null
     if (replaces) {
@@ -294,7 +303,10 @@ export function localContext(
         sessionId,
         { kind: 'local', localProviderId: target.providerId },
         anchorMessageId,
-        { canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+        {
+          excludeContextId: target.kind === 'new' ? target.excludeContextId : undefined,
+          canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId
+        }
       )
       if (allocation.kind === 'reuse') {
         return allocation.context

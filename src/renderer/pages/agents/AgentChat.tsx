@@ -75,7 +75,7 @@ import { pageContextText, withPageContext } from '@shared/ai/agentPageContext'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
 import { BUILTIN_AGENT_ROLE } from '@shared/ai/builtinAgent'
-import { isBaseLocalAgent } from '@shared/ai/localAgent'
+import { usesLocalRuntimeDefaultAvatar } from '@shared/ai/localAgent'
 import { getLocalRuntimeCapabilities, isAcpLocalAgentProtocol } from '@shared/ai/localAgent'
 import { type AgentSessionEntity, getSessionWorkingDirectory } from '@shared/data/api/schemas/agentSessions'
 import type { CherryMessagePart, CherryUIMessage } from '@shared/data/types/message'
@@ -1185,7 +1185,7 @@ const AgentChatSessionCenter = ({
       {showGreeting && (
         <ConversationGreeting
           avatarIcon={
-            isBaseLocalAgent(activeAgent) && activeAgent?.localRuntime ? (
+            usesLocalRuntimeDefaultAvatar(activeAgent) && activeAgent?.localRuntime ? (
               <LocalAgentIcon presetId={activeAgent.localRuntime.presetId} size={48} />
             ) : undefined
           }

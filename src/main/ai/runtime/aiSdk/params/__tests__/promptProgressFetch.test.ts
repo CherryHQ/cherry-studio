@@ -1,10 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createPromptProgressFetch, resetPromptProgressRejectionCache } from '../../../../utils/promptProgressFetch'
-import { withReasoningParamFallback } from '../../../../utils/reasoningParamFallback'
+import { resetReasoningParamRejectionCache, withReasoningParamFallback } from '../../../../utils/reasoningParamFallback'
 
 beforeEach(() => {
   resetPromptProgressRejectionCache()
+  resetReasoningParamRejectionCache()
 })
 
 describe('prompt progress fetch', () => {
@@ -344,7 +345,7 @@ describe('rejection classification, negative cache, and reasoning fallback compo
     ])
   })
 
-  it('caps dual reasoning_effort + return_progress rejection at 3 calls (reasoning checked first) and converges to 2', async () => {
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls (reasoning checked first) and converges to 1', async () => {
     const url = 'https://dual-reason-first.test/v1/chat/completions'
     const calls: Record<string, unknown>[] = []
     const transport: typeof fetch = async (_input, init) => {
@@ -378,10 +379,10 @@ describe('rejection classification, negative cache, and reasoning fallback compo
     const turn2 = await wrapped(url, init)
     expect(turn2.ok).toBe(true)
     await turn2.text()
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
   })
 
-  it('caps dual reasoning_effort + return_progress rejection at 3 calls (return_progress checked first) and converges to 2', async () => {
+  it('caps dual reasoning_effort + return_progress rejection at 3 calls (return_progress checked first) and converges to 1', async () => {
     const url = 'https://dual-progress-first.test/v1/chat/completions'
     const calls: Record<string, unknown>[] = []
     const transport: typeof fetch = async (_input, init) => {
@@ -417,7 +418,7 @@ describe('rejection classification, negative cache, and reasoning fallback compo
     const turn2 = await wrapped(url, init)
     expect(turn2.ok).toBe(true)
     await turn2.text()
-    expect(calls).toHaveLength(2)
+    expect(calls).toHaveLength(1)
   })
 
   it('respects autoInject: false while still parsing explicit return_progress: true without retrying', async () => {

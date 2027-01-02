@@ -19,7 +19,6 @@ import {
   toFeaturedMcpId
 } from '@renderer/utils/resourceCatalog'
 import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import type { LocalAgentBrowserControlMode } from '@shared/ai/localAgent'
 import type { AgentType } from '@shared/data/types/agent'
 import { canSelectMcpServer } from '@shared/utils/mcp'
 
@@ -88,7 +87,7 @@ export function useResourceAutoConfigure(kind: AutoConfigKind) {
       ...request
     }: {
       agentType: AgentType
-      localRuntime?: { presetId?: string; browserControl?: LocalAgentBrowserControlMode } | null
+      localRuntime?: { presetId?: string } | null
       purpose: string
       name: string
       signal: AbortSignal

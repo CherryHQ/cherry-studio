@@ -70,7 +70,9 @@ export function RemoteRelaySettings({
     status: account,
     loadState,
     login,
-    isAuthorizing
+    cancelLogin,
+    isAuthorizing,
+    isCancellingLogin
   } = useCherryAccountSession(isOfficial || runtime === 'sign_in_required')
   const isLoginRequired = enabled
     ? runtime === 'sign_in_required'
@@ -147,9 +149,26 @@ export function RemoteRelaySettings({
   const relayActions = (
     <div className="flex flex-wrap items-center gap-2">
       {isLoginRequired ? (
-        <Button size="lg" disabled={isSaving} loading={isAuthorizing} onClick={() => void signIn()}>
-          {t('deviceConnections.setup.login')}
-        </Button>
+        <>
+          <Button
+            type="button"
+            size="lg"
+            disabled={isSaving || isCancellingLogin}
+            loading={isAuthorizing}
+            onClick={() => void signIn()}>
+            {t(isAuthorizing ? 'settings.provider.cherry_cloud.signing_in' : 'deviceConnections.setup.login')}
+          </Button>
+          {isAuthorizing && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={isCancellingLogin}
+              onClick={() => void cancelLogin()}>
+              {t('common.cancel')}
+            </Button>
+          )}
+        </>
       ) : isPlanRequired ? (
         <Button size="lg" onClick={() => void startCherryCloudSubscription()}>
           {t('deviceConnections.relay.view_plans')}

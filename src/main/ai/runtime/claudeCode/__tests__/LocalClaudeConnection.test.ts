@@ -220,7 +220,12 @@ async function startLocalClaude(
     .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
     .run()
   if (options?.linkedToTaskRun) linkTaskRunSession(sessionId, agentId)
-  const runtime = agentProviderService.setBindingTx(db.db, agentId, config)
+  const localRuntime = agentProviderService.createRuntimeTx(db.db, { name: 'Claude', settings: config })
+  const runtime = agentProviderService.setAgentBindingTx(db.db, agentId, {
+    runtimeId: localRuntime.id,
+    enabled: config.enabled,
+    nativeModel: config.nativeModel
+  })
   const launch = localLaunch(runtime, runtime.providerId)
   const connection = new LocalClaudeConnection(
     { sessionId, agentId, modelId: 'runtime:agent', headless, localTarget: launch.target },
@@ -501,11 +506,19 @@ describe('LocalClaudeConnection', () => {
       .insert(agentTable)
       .values({ id: agentId, type: 'local', name: 'Claude', instructions: '', orderKey: 'a0' })
       .run()
-    agentProviderService.setBindingTx(db.db, agentId, {
-      presetId: 'claude',
+    const localRuntime = agentProviderService.createRuntimeTx(db.db, {
+      name: 'Claude',
+      settings: {
+        presetId: 'claude',
+        enabled: true,
+        args: [],
+        env: {},
+        nativeModel: 'agent-default-sonnet'
+      }
+    })
+    agentProviderService.setAgentBindingTx(db.db, agentId, {
+      runtimeId: localRuntime.id,
       enabled: true,
-      args: [],
-      env: {},
       nativeModel: 'agent-default-sonnet'
     })
     agentSessionService.createTx(
@@ -602,7 +615,7 @@ describe('LocalClaudeConnection', () => {
     expect(createdModels).toEqual(['session-pinned-opus'])
 
     // Changing the Agent default must keep this pinned session reconciled and keep resume on its pinned model.
-    agentProviderService.setBindingTx(db.db, agentId, { nativeModel: 'other-agent-default' })
+    agentProviderService.setAgentBindingTx(db.db, agentId, { nativeModel: 'other-agent-default' })
     expect(await conn1.reconcile({})).toBe('current')
     const anchor = agentSessionMessageService.saveMessage({
       sessionId,

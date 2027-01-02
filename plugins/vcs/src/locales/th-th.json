@@ -21,6 +21,7 @@
   "changes.commit.generating": "กำลังสร้างข้อความ…",
   "changes.commit.manual": "สร้างข้อความไม่ได้ โปรดป้อนข้อความด้วยตนเอง",
   "changes.commit.placeholder": "ข้อความ commit",
+  "changes.commit.replacement_conflict": "รวมทั้งสองฝั่งของการแทนที่ไฟล์และไดเรกทอรีเมื่อทำการ commit",
   "changes.commit.review": "การเปลี่ยนแปลงในเครื่องทั้งหมด ({{count}} ไฟล์) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit และ push",

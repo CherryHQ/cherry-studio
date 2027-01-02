@@ -254,6 +254,11 @@ describe('markdown', () => {
       expect(markdownToPlainText('Use **`Map<string, T>`** and `__init__`')).toBe('Use Map<string, T> and __init__')
     })
 
+    it.each(['    ', '\t', '>     '])('keeps indented code without any backticks or fences (prefix %j)', (prefix) => {
+      const code = 'List<String> names = grid[i][j];'
+      expect(markdownToPlainText(`**Example**:\n\n${prefix}${code}`)).toBe(`Example:\n\n${code}`)
+    })
+
     it('keeps a code block that sits between a stray < and > in prose', () => {
       expect(markdownToPlainText('If x < 5:\n\n```js\nf()\n```\n\nelse y > 5')).toBe('If x < 5:\n\nf()\n\nelse y > 5')
     })

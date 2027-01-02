@@ -8,6 +8,7 @@ import { AssistantAvatarImage } from '@renderer/components/Avatar/AssistantAvata
 import { ChannelQrLoginDialog } from '@renderer/components/channel/ChannelQrLoginDialog'
 import { letters, StreamText } from '@renderer/components/StreamText'
 import { useChannels } from '@renderer/hooks/agent/useChannels'
+import { useLocalRuntimes } from '@renderer/hooks/agent/useLocalRuntimes'
 import type { AutoConfigProgressView } from '@renderer/hooks/resourceCatalog'
 import { useKnowledgeBases } from '@renderer/hooks/useKnowledgeBase'
 import { useMcpServers } from '@renderer/hooks/useMcpServer'
@@ -295,14 +296,20 @@ export function ResourceCreateResultView({
   const { values, generated } = created
   const isAgent = kind === 'agent'
   const isLocalAgent = isAgent && values.agentType === 'local'
-  const localCaps = isLocalAgent ? resolveEffectiveLocalRuntimeCapabilities(values.localRuntime) : undefined
+  const { runtimes } = useLocalRuntimes()
+  const matchedRuntime =
+    isLocalAgent && values.localRuntime?.runtimeId
+      ? runtimes.find((runtime) => runtime.id === values.localRuntime?.runtimeId)
+      : undefined
+  const localScope = isLocalAgent ? { presetId: matchedRuntime?.presetId } : undefined
+  const localCaps = isLocalAgent ? resolveEffectiveLocalRuntimeCapabilities(localScope) : undefined
   const supportsSessionMcp = !isLocalAgent || (localCaps?.supportsSessionMcp ?? true)
   const localRuntimeLabel =
-    getLocalAgentPreset(values.localRuntime?.presetId)?.name ?? values.localRuntime?.presetId ?? t('local_agents.badge')
+    matchedRuntime?.name ?? getLocalAgentPreset(localScope?.presetId)?.name ?? t('local_agents.badge')
   const { model } = useModelById(values.modelId)
   const { skills: rawSkills } = useInstalledSkills(isAgent ? created.id : undefined, { enabled: isAgent })
   const skills = isAgent
-    ? filterWizardSkillsForAgent(rawSkills, values.agentType, values.disabledTools ?? [], values.localRuntime)
+    ? filterWizardSkillsForAgent(rawSkills, values.agentType, values.disabledTools ?? [], localScope)
     : rawSkills
   const { bases } = useKnowledgeBases()
   const { mcpServers } = useMcpServers()
@@ -310,7 +317,7 @@ export function ResourceCreateResultView({
     values.agentType,
     values.knowledgeBaseIds.length > 0,
     values.disabledTools ?? [],
-    isLocalAgent ? values.localRuntime : undefined
+    localScope
   )
 
   const namesOf = (items: readonly { id: string; name: string }[], ids: readonly string[], empty: string) => {

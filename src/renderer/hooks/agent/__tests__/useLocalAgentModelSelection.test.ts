@@ -47,7 +47,7 @@ const agent: AgentEntity = {
   id: 'agent',
   type: 'local',
   name: 'Pi',
-  localRuntime: { providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
+  localRuntime: { runtimeId: 'rt-pi', providerId: 'pi-provider', presetId: 'pi-acp', enabled: true, args: [], env: {} }
 }
 let disk: Map<CliConfigTarget, string>
 
@@ -117,6 +117,39 @@ it('offers only native models and Cherry models through the gateway', () => {
     { id: 'anthropic/native', source: 'native' },
     { id: `gateway-model:${model.id}`, source: 'gateway' }
   ])
+})
+
+it('preserves source preset identity on copied provider options and selected fallback', () => {
+  const copiedProvider = { ...provider, id: 'dashscope-work', name: 'Work', presetProviderId: 'dashscope' }
+  const copiedModel = {
+    ...model,
+    id: 'dashscope-work::qwen3' as const,
+    name: 'Qwen3',
+    providerId: 'dashscope-work',
+    apiModelId: 'qwen3'
+  }
+  MockUseDataApiUtils.mockQueryData('/providers', [copiedProvider] as never)
+  const query = mockUseQuery.getMockImplementation()!
+  mockUseQuery.mockImplementation((path, options) =>
+    path === '/models' ? { ...query(path, options), data: [copiedModel] } : query(path, options)
+  )
+  const { result, rerender } = renderHook((config) => useLocalAgentModelSelection(config, []), {
+    initialProps: agent.localRuntime
+  })
+
+  expect(result.current.models.find((option) => option.source === 'gateway')).toMatchObject({
+    providerId: 'dashscope-work',
+    presetProviderId: 'dashscope',
+    group: 'Work'
+  })
+
+  const fallbackId = 'dashscope-work::removed' as const
+  rerender({ ...agent.localRuntime!, sourceModelId: fallbackId, sourceModelViaGateway: true })
+  expect(result.current.models.find((option) => option.id === `gateway-model:${fallbackId}`)).toMatchObject({
+    providerId: 'dashscope-work',
+    presetProviderId: 'dashscope',
+    group: 'Work'
+  })
 })
 
 it.each([
@@ -240,8 +273,9 @@ it('uses binding-scoped selection for custom DeepSeek Harness profiles without m
     ...agent,
     id: 'dsh-profile',
     name: 'DSH Profile',
-    configuration: { local_profile: true },
+    configuration: {},
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,
@@ -296,8 +330,9 @@ it('hides and rejects Cherry gateway models for custom DeepSeek Harness profiles
     ...agent,
     id: 'dsh-non-default-profile',
     name: 'DSH Non-Default Profile',
-    configuration: { local_profile: true },
+    configuration: {},
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,
@@ -359,10 +394,10 @@ it('hides and rejects Cherry gateway models when a custom DeepSeek Harness profi
     id: 'dsh-profile-env-home',
     name: 'DSH Profile Env Home',
     configuration: {
-      local_profile: true,
       env_vars: { DSH_HOME: '/tmp/profile-dsh-home' }
     },
     localRuntime: {
+      runtimeId: 'rt-dsh',
       providerId: 'dsh-provider',
       presetId: CodeCli.DEEPSEEK_HARNESS,
       enabled: true,

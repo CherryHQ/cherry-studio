@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { application } from '@application'
 import { ToolApprovalPromptSchema, type ToolApprovalOption } from '@cherrystudio/agent-runtime/tools'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentService } from '@data/services/AgentService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import type { IssueSessionMcpGatewayInput, SessionMcpGatewayLease } from '@main/ai/mcp/gateway/types'
 import * as redactionServer from '@main/ai/mcp/servers/redactionServer'
@@ -198,11 +199,21 @@ describe('local protocol processes', () => {
       ...(await resolve({ ...config, executableOverride }, ...args)),
       executableOverride: false
     }))
-    function open(id: string, env = 'same', browserControl?: 'disabled') {
+    let browserDisabled = false
+    const getAgentSpy = vi
+      .spyOn(agentService, 'getAgent')
+      .mockImplementation((agentId) =>
+        browserDisabled
+          ? ({ id: agentId, type: 'local', disabledTools: ['mcp__browser'], configuration: {} } as ReturnType<
+              typeof agentService.getAgent
+            >)
+          : null
+      )
+    function open(id: string, env = 'same', disableBrowser = false) {
+      browserDisabled = disableBrowser
       const base = fixtureConfig(protocol, 'shared')
       const { config, target } = localLaunch({
         ...base,
-        browserControl,
         presetId,
         executableOverride: undefined,
         args: [...base.args, ...(protocol === 'codex' ? ['app-server'] : [])],
@@ -221,6 +232,7 @@ describe('local protocol processes', () => {
     }
     const starts = async () => (await readWire()).filter((frame) => frame.method === 'initialize').length
     onTestFinished(() => {
+      getAgentSpy.mockRestore()
       skills.mockRestore()
       chat.mockRestore()
       appServer.mockRestore()
@@ -352,7 +364,7 @@ describe('local protocol processes', () => {
       await Promise.all([x.connection.start(cwd), y.connection.start(cwd)])
       expect(await starts()).toBe(['opencode', 'zcode'].includes(presetId) ? 2 : 1)
       if (sessionMcpPresets.includes(presetId)) {
-        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        await open('disabled', 'same', true).connection.start(cwd)
         expect(await starts()).toBe(1)
         const servers = (await readWire())
           .filter((frame) => frame.method === 'session/new')
@@ -379,7 +391,7 @@ describe('local protocol processes', () => {
         if (unique) expect(servers[0][0].name).not.toBe(servers[1][0].name)
       }
       if (protocol === 'codex') {
-        await open('disabled', 'same', 'disabled').connection.start(cwd)
+        await open('disabled', 'same', true).connection.start(cwd)
         const threads = (await readWire()).filter((frame) => frame.method === 'thread/start')
         expect(threads.map((frame) => frame.params.config)).toEqual(
           expect.arrayContaining([
@@ -413,7 +425,7 @@ describe('local protocol processes', () => {
         })
         expect(await starts()).toBe(1)
         await restored.connection.close()
-        await open('disabled-restore', 'same', 'disabled').connection.start(cwd, 'chat-1')
+        await open('disabled-restore', 'same', true).connection.start(cwd, 'chat-1')
         const last = (await readWire())
           .filter((frame) => ['thread/unsubscribe', 'thread/resume'].includes(frame.method))
           .slice(-2)
@@ -4551,14 +4563,24 @@ describe('local protocol processes', () => {
       wire = await readWire()
       expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([])
 
-      // Custom ACP without browserControl opt-in must NOT receive a browser lease
+      // Local agent with built-in browser tool disabled (`mcp__browser`) must NOT receive a browser lease
       await rm(path.join(cwd, 'wire.jsonl'), { force: true })
       issueSessionMcpGateway.mockClear()
-      const customRun = create('acp', 'normal', undefined, undefined)
-      await customRun.connection.start(cwd)
-      await customRun.closeAndDrain()
-      wire = await readWire()
-      expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([])
+      const noBrowserSpy = vi.spyOn(agentService, 'getAgent').mockReturnValue({
+        id: 'agent',
+        type: 'local',
+        disabledTools: ['mcp__browser'],
+        configuration: {}
+      } as ReturnType<typeof agentService.getAgent>)
+      try {
+        const customRun = create('acp', 'normal', undefined, undefined)
+        await customRun.connection.start(cwd)
+        await customRun.closeAndDrain()
+        wire = await readWire()
+        expect(wire.find((m) => m.method === 'session/new')?.params?.mcpServers).toEqual([])
+      } finally {
+        noBrowserSpy.mockRestore()
+      }
       expect(disposals).toHaveLength(3)
       expect(disposals.every((fn) => fn.mock.calls.length === 1)).toBe(true)
     } finally {

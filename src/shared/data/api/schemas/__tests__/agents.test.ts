@@ -83,12 +83,13 @@ describe('AgentEntitySchema', () => {
     expect(parsed.configuration).toHaveProperty('reasoning_effort', undefined)
   })
 
-  it('preserves only supplied local runtime fields in a patch, including explicit removals', () => {
+  it('preserves only supplied local runtime binding fields in a patch, including explicit removals', () => {
     const patch = UpdateAgentSchema.parse({
-      localRuntime: { args: ['--acp'], executableOverride: undefined }
+      localRuntime: { enabled: false, nativeModel: null }
     })
-    expect(patch.localRuntime).toEqual({ args: ['--acp'], executableOverride: undefined })
-    expect(UpdateAgentSchema.safeParse({ localRuntime: { args: [1] } }).success).toBe(false)
+    expect(patch.localRuntime).toEqual({ enabled: false, nativeModel: null })
+    expect(UpdateAgentSchema.safeParse({ localRuntime: { args: ['--acp'] } }).success).toBe(false)
+    expect(UpdateAgentSchema.safeParse({ localRuntime: { executableOverride: '/bin/acp' } }).success).toBe(false)
   })
 
   it('rejects local execution through the generic Agent configuration', () => {
@@ -99,8 +100,8 @@ describe('AgentEntitySchema', () => {
     expect(UpdateAgentSchema.safeParse({ localRuntime: { protocol: 'acp' } }).success).toBe(false)
   })
 
-  it('requires protected settings to go through the local Agent command', () => {
-    expect(UpdateAgentSchema.safeParse({ localRuntime: { env: { WORKSPACE: '/test' } } }).success).toBe(true)
+  it('rejects runtime launch and protected environment fields on the generic Agent patch', () => {
+    expect(UpdateAgentSchema.safeParse({ localRuntime: { env: { WORKSPACE: '/test' } } }).success).toBe(false)
     expect(UpdateAgentSchema.safeParse({ localRuntime: { env: { CURSOR_API_KEY: 'local-key' } } }).success).toBe(false)
     expect(UpdateAgentSchema.safeParse({ localRuntime: { clearEnvironment: ['CURSOR_API_KEY'] } }).success).toBe(false)
   })

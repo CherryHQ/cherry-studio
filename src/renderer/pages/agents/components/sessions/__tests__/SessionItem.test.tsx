@@ -568,6 +568,7 @@ describe('SessionItem', () => {
     const Provider = ResourceList.Provider<AgentSessionEntity>
     const localAgent = {
       localRuntime: {
+        runtimeId: 'rt-antigravity',
         enabled: true,
         presetId: 'antigravity-acp',
         args: [],

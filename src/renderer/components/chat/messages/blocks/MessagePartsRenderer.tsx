@@ -1655,10 +1655,16 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
   projectedLiveItems: readonly MessagePartLayoutItem[]
   renderOptions: RenderGroupedEntryOptions
 }) {
+  const promoteFallbackAnswer = message.status !== 'paused' && message.isRunBoundary !== false
   const completedLayout = useMemo(
     () =>
-      isActive || hideProcessDetails ? null : projectCompletedMessageParts(entries, { keepIntermediateAssistantText }),
-    [entries, hideProcessDetails, isActive, keepIntermediateAssistantText]
+      isActive || hideProcessDetails
+        ? null
+        : projectCompletedMessageParts(entries, {
+            keepIntermediateAssistantText,
+            promoteFallbackAnswer
+          }),
+    [entries, hideProcessDetails, isActive, keepIntermediateAssistantText, promoteFallbackAnswer]
   )
   const items = completedLayout?.items ?? projectedLiveItems
   const boundary = useMemo(() => findLastProcessItemIndex(items), [items])
@@ -1714,14 +1720,13 @@ const MessageProcessLayout = React.memo(function MessageProcessLayout({
               latest={position === boundary}
               live={isActive && isStreamLive && position === boundary && !hasTrailingContent}
               retry={position === boundary ? activeRetry : undefined}
-              hasTrailingAnswer={items
-                .slice(position + 1)
-                .some(
-                  (next) =>
-                    next.kind === 'part' &&
-                    isSubstantiveAnswerPart(next.entry.part) &&
-                    !isCommentaryTextPart(next.entry.part)
-                )}
+              hasTrailingAnswer={items.slice(position + 1).some(
+                (next) =>
+                  next.kind === 'part' &&
+                  isSubstantiveAnswerPart(next.entry.part) &&
+                  // Completed commentary outside Processed was explicitly promoted as the fallback answer.
+                  (!isCommentaryTextPart(next.entry.part) || (!isActive && !keepIntermediateAssistantText))
+              )}
               entries={item.entries}
               collapseHistory={collapseHistory}
               message={message}

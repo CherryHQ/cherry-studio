@@ -96,9 +96,9 @@ Server TSX shares one themed snapshot across mounted slots. Cherry validates `ac
 
 [`definePluginConfig`](../../../../plugins/github/vite.config.ts) requires `server`. `workers` and `page` are optional. The [CLI](../../../../packages/plugin-cli/src/vite.ts) validates Workers and inlines scripts, CSS and fonts in `com.cherryai.studio/apps/index.html`.
 
-`page: { react: 'src/ui/GitHubApp.tsx' }` mounts the [default export](../../../../plugins/github/src/ui/GitHubApp.tsx) by `route` inside the SDK error boundary. On failure, the [host](../../../../src/renderer/components/plugins/PluginPage.tsx) clears approvals and offers **Retry**. Scripts render themselves.
+`page: { react: 'src/ui/GitHubApp.tsx' }` mounts the [default export](../../../../plugins/github/src/ui/GitHubApp.tsx) by `route` inside the SDK error boundary. On failure, the [host](../../../../src/renderer/components/plugins/PluginPage.tsx) cancels actions and offers **Retry**. Scripts render themselves.
 
-WebViews and Servers share a [contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to the current model. The [Server](../../../../plugins/github/src/server/pages.ts) checks method, input, route and target before reads or approvals.
+WebViews and Servers share a [contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to one model. The [Server](../../../../plugins/github/src/server/pages.ts) validates method, input, route and target before reads or actions.
 
 Each [activation](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots) shares `ctx.query`. [GitHub](../../../../plugins/github/src/server/githubQueries.ts) invalidates affected queries after writes. Readers reload on revision changes. Use `usePageInvalidation` for manual refresh and [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) for independent events. [Git](../../../../plugins/vcs/src/server/changesReader.ts) shares native status and file reads on summary demand.
 

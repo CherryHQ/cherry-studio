@@ -14,7 +14,7 @@ import {
 } from '@cherrystudio/plugin-vcs/contract'
 
 import { isValidGitBranchName, parseGitRemoteUrl } from '../../contract/remoteUrl'
-import { cloneGitRepository, getCloneLockPath, preflightGitClone } from '../clone'
+import { cloneGitRepository, getCloneLockPath, normalizeCloneDirKey, preflightGitClone } from '../clone'
 import { createGit, GitCommandError } from '../git'
 
 const cleanXdgConfigHome = mkdtempSync(path.join(tmpdir(), 'vcs-clone-xdg-'))
@@ -339,6 +339,20 @@ describe('cloneGitRepository', () => {
     ])
   })
 
+  it('preserves platform-specific casing when another clone target is active', async () => {
+    const git = makeGit()
+    const reposRoot = await mkdtemp(path.join(tmpdir(), 'vcs-clone-case-'))
+    tempDirs.push(reposRoot)
+    const target = path.join(reposRoot, 'acme', 'REFS-demo')
+    const input = { url, reposRoot, activeCloneDirs: new Set([normalizeCloneDirKey(target)]) }
+    const preflight = preflightGitClone(git, input)
+    if (process.platform === 'linux') {
+      await expect(preflight).resolves.toMatchObject({ status: 'clone' })
+    } else {
+      await expect(preflight).rejects.toMatchObject({ code: PluginErrorCode.CONFLICT })
+    }
+  })
+
   it('preflights reused, conflicting, active-locked, and aborted clones safely and streams real git --progress output', async () => {
     const { bare, reposRoot } = await createBareRepo('vcs-preflight-stream-')
     const git = makeGit({
@@ -391,7 +405,7 @@ describe('cloneGitRepository', () => {
 
     // Simulated concurrent clone lock rejects duplicate clone attempts for the same target path.
     const lockedTarget = path.join(reposRoot, 'acme', 'locked-repo')
-    activeCloneDirs.add(path.resolve(lockedTarget).toLowerCase())
+    activeCloneDirs.add(normalizeCloneDirKey(lockedTarget))
     await expect(
       preflightGitClone(git, {
         url: 'https://github.com/acme/locked-repo.git',

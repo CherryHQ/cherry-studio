@@ -80,6 +80,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
   let tempRoot: string
   let manager: PluginManagerService
   let registry: PluginRegistryService
+  let externalExportEnabled: boolean
   let persistStore: Record<string, unknown>
 
   async function createTempDir(prefix: string): Promise<string> {
@@ -102,6 +103,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
     MockMainPreferenceServiceUtils.resetMocks()
     tempRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'plugin-skill-dist-'))
     persistStore = {}
+    externalExportEnabled = false
 
     registry = new PluginRegistryService()
     registry.registerProtectedDataPathsProvider(() => [])
@@ -133,8 +135,7 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       if (name === 'PreferenceService') {
         return {
           get: (key: string) => {
-            if (key === 'agent.skills.external_export.enabled') return false
-
+            if (key === 'agent.skills.external_export.enabled') return externalExportEnabled
             return undefined
           },
           set: vi.fn()
@@ -302,6 +303,421 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
       expect(second.sourcePluginId).toBe(first.sourcePluginId)
       expect(second.sourceUrl).toBe(rawUrl)
     })
+
+    it('upgrades an existing mixed-case skills.sh install in place when reinstalled via its lowercase slug and preserves disabled state', async () => {
+      const legacyUrl = 'https://skills.sh/oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-AI-writing'
+      const canonicalUrl = 'https://skills.sh/oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      const stageFixture = async (version: string, sourceUrl: string, aliasSourceUrls?: string[]) => {
+        const fetchedRoot = await createTempDir('remote-skills-sh-')
+        const skillDir = path.join(fetchedRoot, 'de-AI-writing')
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: de-AI-writing\ndescription: De-AI writing helper\nversion: ${version}\n---\n# De-AI\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockResolvedValueOnce(await stageFixture('1.0.0', legacyUrl, [canonicalUrl]))
+        .mockResolvedValueOnce(await stageFixture('2.0.0', canonicalUrl, [legacyUrl]))
+        .mockResolvedValueOnce(await stageFixture('3.0.0', canonicalUrl, [legacyUrl]))
+
+      const first = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-AI-writing'
+      })
+      const legacyPluginId = deriveDeterministicPluginId('skill', legacyUrl, 'de-AI-writing')
+      expect(first.sourcePluginId).toBe(legacyPluginId)
+
+      await manager.setEnabled(legacyPluginId, false)
+      expect(pluginInstallationService.getById(legacyPluginId)?.installState).toBe('installed-disabled')
+      expect(agentGlobalSkillService.getById(first.id)?.isGlobalEnabled).toBe(false)
+
+      const second = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      })
+      expect(second.id).toBe(first.id)
+      expect(second.sourcePluginId).toBe(legacyPluginId)
+      expect(second.folderName).toBe(first.folderName)
+      expect(second.sourceUrl).toBe(canonicalUrl)
+      expect(second.version).toBe('2.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(pluginInstallationService.getById(legacyPluginId)).toMatchObject({
+        id: legacyPluginId,
+        sourceUrl: canonicalUrl,
+        installState: 'installed-disabled'
+      })
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.getById(first.id)?.isGlobalEnabled).toBe(false)
+
+      // Subsequent reinstalls match the migrated row while the descriptor still owns its legacy handle.
+      const third = await installRemoteSkill(manager, {
+        installSource: 'skills.sh:oubigfa/de-ai-prompt-enhancer-writer-booster-skill/de-ai-writing'
+      })
+      expect(third.id).toBe(first.id)
+      expect(third.sourcePluginId).toBe(legacyPluginId)
+      expect(third.version).toBe('3.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+    })
+
+    it('fails closed when a migrated skills.sh plugin is later split into separate mixed-case and lowercase descriptors', async () => {
+      const upperUrl = 'https://skills.sh/owner/repo/de-AI-writing'
+      const lowerUrl = 'https://skills.sh/owner/repo/de-ai-writing'
+      const stageFixture = async (
+        folder: string,
+        name: string,
+        version: string,
+        sourceUrl: string,
+        aliasSourceUrls?: string[]
+      ) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: ${folder} variant\nversion: ${version}\n---\n# ${name}\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockReset()
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', '1.0.0', upperUrl, [lowerUrl]))
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', '2.0.0', lowerUrl, [upperUrl]))
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', '3.0.0', upperUrl))
+        .mockResolvedValueOnce(await stageFixture('lower', 'de-ai-writing', '4.0.0', lowerUrl))
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', '3.0.0', upperUrl))
+        .mockResolvedValueOnce(await stageFixture('lower', 'de-ai-writing', '4.0.0', lowerUrl))
+
+      const first = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-AI-writing' })
+      const legacyPluginId = deriveDeterministicPluginId('skill', upperUrl, 'de-AI-writing')
+      expect(first.sourcePluginId).toBe(legacyPluginId)
+
+      const migrated = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-ai-writing' })
+      expect(migrated.sourcePluginId).toBe(legacyPluginId)
+      expect(migrated.sourceUrl).toBe(lowerUrl)
+      expect(migrated.version).toBe('2.0.0')
+
+      await expect(
+        installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-AI-writing' })
+      ).rejects.toThrow(/already installed by a different package/i)
+      await expect(
+        installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-ai-writing' })
+      ).rejects.toThrow(/already installed by a different package/i)
+
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(pluginInstallationService.getById(legacyPluginId)).toMatchObject({
+        id: legacyPluginId,
+        sourceUrl: lowerUrl,
+        version: '2.0.0'
+      })
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+
+      await manager.uninstall(legacyPluginId)
+      const splitUpper = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-AI-writing' })
+      const splitLower = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-ai-writing' })
+      expect(splitUpper.id).not.toBe(splitLower.id)
+      expect(splitUpper.sourcePluginId).not.toBe(splitLower.sourcePluginId)
+      expect(splitUpper.folderName).not.toBe(splitLower.folderName)
+      expect(pluginInstallationService.listAll()).toHaveLength(2)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(2)
+    })
+
+    it('upgrades a punctuation-changing skills.sh alias in place while still rejecting unrelated packages', async () => {
+      const legacyUrl = 'https://skills.sh/owner/repo/Foo--Bar'
+      const canonicalUrl = 'https://skills.sh/owner/repo/foo-bar'
+      const stageFixture = async (version: string, sourceUrl: string, aliasSourceUrls?: string[]) => {
+        const fetchedRoot = await createTempDir('remote-skills-sh-punct-')
+        const skillDir = path.join(fetchedRoot, 'Foo--Bar')
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: Foo--Bar\ndescription: Punctuated skill\nversion: ${version}\n---\n# Foo--Bar\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockReset()
+        .mockResolvedValueOnce(await stageFixture('1.0.0', legacyUrl, [canonicalUrl]))
+        .mockResolvedValueOnce(await stageFixture('2.0.0', canonicalUrl, [legacyUrl]))
+        .mockResolvedValueOnce(await stageFixture('3.0.0', canonicalUrl, [legacyUrl]))
+
+      const first = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })
+      const legacyPluginId = deriveDeterministicPluginId('skill', legacyUrl, 'Foo--Bar')
+      expect(first.sourcePluginId).toBe(legacyPluginId)
+
+      await manager.setEnabled(legacyPluginId, false)
+
+      const second = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(second.id).toBe(first.id)
+      expect(second.sourcePluginId).toBe(legacyPluginId)
+      expect(second.folderName).toBe(first.folderName)
+      expect(second.sourceUrl).toBe(canonicalUrl)
+      expect(second.version).toBe('2.0.0')
+      expect(pluginInstallationService.getById(legacyPluginId)).toMatchObject({
+        id: legacyPluginId,
+        sourceUrl: canonicalUrl,
+        installState: 'installed-disabled'
+      })
+      expect(agentGlobalSkillService.getById(first.id)?.isGlobalEnabled).toBe(false)
+
+      const third = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(third.id).toBe(first.id)
+      expect(third.sourcePluginId).toBe(legacyPluginId)
+      expect(third.version).toBe('3.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+
+      const unrelated = await stageFixture('9.0.0', 'https://skills.sh/other/repo/foo-bar')
+      await expect(
+        manager.installStagedDirectoryDirect({
+          fetched: {
+            sourceKind: 'remote',
+            sourceUrl: unrelated.sourceUrl,
+            commitSha: null,
+            packageRoot: unrelated.skillDir,
+            fallbackName: 'Foo--Bar'
+          },
+          pluginIdOverride: legacyPluginId,
+          displayNameOverride: 'Foo--Bar',
+          parseMode: 'skills-only',
+          minProjectedSkills: 1,
+          allowUpgrade: true
+        })
+      ).rejects.toThrow(/already installed by a different package/i)
+      expect(pluginInstallationService.getById(legacyPluginId)).toMatchObject({
+        sourceUrl: canonicalUrl,
+        version: '3.0.0'
+      })
+    })
+
+    it('retains distinct plugin and skill identities when separate descriptors own mixed-case and lowercase names', async () => {
+      const upperUrl = 'https://skills.sh/owner/repo/de-AI-writing'
+      const lowerUrl = 'https://skills.sh/owner/repo/de-ai-writing'
+      const stageFixture = async (folder: string, name: string, sourceUrl: string) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: ${folder} variant\nversion: 1.0.0\n---\n# ${name}\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockResolvedValueOnce(await stageFixture('upper', 'de-AI-writing', upperUrl))
+        .mockResolvedValueOnce(await stageFixture('lower', 'de-ai-writing', lowerUrl))
+
+      const upper = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-AI-writing' })
+      const lower = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/de-ai-writing' })
+
+      expect(upper.id).not.toBe(lower.id)
+      expect(upper.sourcePluginId).not.toBe(lower.sourcePluginId)
+      expect(upper.folderName).not.toBe(lower.folderName)
+      expect(pluginInstallationService.listAll()).toHaveLength(2)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(2)
+    })
+
+    it('fails closed when a reassigned skills.sh alias targets a different installed descriptor', async () => {
+      const exactUrl = 'https://skills.sh/owner/repo/foo-bar'
+      const punctuatedUrl = 'https://skills.sh/owner/repo/Foo--Bar'
+      const stageFixture = async (
+        folder: string,
+        name: string,
+        version: string,
+        sourceUrl: string,
+        aliasSourceUrls?: string[]
+      ) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-reassigned-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: ${name}\ndescription: ${folder} skill\nversion: ${version}\n---\n# ${name}\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockReset()
+        .mockResolvedValueOnce(await stageFixture('foo-bar', 'foo-bar', '1.0.0', exactUrl))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', 'Foo--Bar', '2.0.0', punctuatedUrl, [exactUrl]))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', 'Foo--Bar', '2.0.0', exactUrl, [punctuatedUrl]))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', '镜头导演', '2.0.0', punctuatedUrl, [exactUrl]))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', 'Foo--Bar', '2.0.0', punctuatedUrl, [exactUrl]))
+
+      const installed = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      const exactPluginId = deriveDeterministicPluginId('skill', exactUrl, 'foo-bar')
+      expect(installed.sourcePluginId).toBe(exactPluginId)
+      expect(installed.name).toBe('foo-bar')
+
+      // After foo-bar is removed upstream, Foo--Bar inheriting the foo-bar slug must not replace it.
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(pluginInstallationService.getById(exactPluginId)).toMatchObject({
+        id: exactPluginId,
+        sourceUrl: exactUrl,
+        version: '1.0.0'
+      })
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.getById(installed.id)).toMatchObject({
+        name: 'foo-bar',
+        version: '1.0.0'
+      })
+
+      await manager.uninstall(exactPluginId)
+      const replacement = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })
+      expect(replacement.name).toBe('Foo--Bar')
+      expect(replacement.version).toBe('2.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+    })
+
+    it('keeps repeat upgrades working for a purely non-ASCII folder-derived skills.sh handle after repository casing changes', async () => {
+      const stageFixture = async (folder: string, version: string, sourceUrl: string, aliasSourceUrls?: string[]) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-non-ascii-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\nname: 镜头导演\ndescription: Non-ASCII skill\nversion: ${version}\n---\n# 镜头导演\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      const mixedWriterUrl = 'https://skills.sh/Owner/Repo/writer'
+      const lowerWriterUrl = 'https://skills.sh/owner/repo/writer'
+      const mixedPunctUrl = 'https://skills.sh/Owner/Repo/Foo--Bar'
+      const mixedCanonUrl = 'https://skills.sh/Owner/Repo/foo-bar'
+      const lowerPunctUrl = 'https://skills.sh/owner/repo/Foo--Bar'
+      const lowerCanonUrl = 'https://skills.sh/owner/repo/foo-bar'
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockReset()
+        .mockResolvedValueOnce(await stageFixture('writer', '1.0.0', mixedWriterUrl))
+        .mockResolvedValueOnce(await stageFixture('writer', '2.0.0', lowerWriterUrl))
+        .mockResolvedValueOnce(await stageFixture('writer', '3.0.0', lowerWriterUrl))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', '1.0.0', mixedPunctUrl, [mixedCanonUrl]))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', '2.0.0', lowerCanonUrl, [lowerPunctUrl]))
+        .mockResolvedValueOnce(await stageFixture('Foo--Bar', '3.0.0', lowerCanonUrl, [lowerPunctUrl]))
+        .mockResolvedValueOnce(await stageFixture('foo-bar', '4.0.0', lowerCanonUrl))
+
+      const first = await installRemoteSkill(manager, { installSource: 'skills.sh:Owner/Repo/writer' })
+      const writerPluginId = deriveDeterministicPluginId('skill', mixedWriterUrl, '镜头导演')
+      expect(first.sourcePluginId).toBe(writerPluginId)
+
+      const second = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/writer' })
+      expect(second.id).toBe(first.id)
+      expect(second.sourcePluginId).toBe(writerPluginId)
+      expect(second.version).toBe('2.0.0')
+
+      const third = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/writer' })
+      expect(third.id).toBe(first.id)
+      expect(third.sourcePluginId).toBe(writerPluginId)
+      expect(second.sourceUrl).toBe(mixedWriterUrl)
+      expect(third.sourceUrl).toBe(mixedWriterUrl)
+      expect(third.version).toBe('3.0.0')
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(agentGlobalSkillService.listAll()).toHaveLength(1)
+
+      await manager.uninstall(writerPluginId)
+
+      // Punctuation-migrated non-ASCII folder handles also stay upgradable across repo casing changes and fail closed on split.
+      const punctFirst = await installRemoteSkill(manager, { installSource: 'skills.sh:Owner/Repo/Foo--Bar' })
+      const punctPluginId = deriveDeterministicPluginId('skill', mixedPunctUrl, '镜头导演')
+      expect(punctFirst.sourcePluginId).toBe(punctPluginId)
+
+      const punctSecond = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(punctSecond.id).toBe(punctFirst.id)
+      expect(punctSecond.sourcePluginId).toBe(punctPluginId)
+      expect(punctSecond.version).toBe('2.0.0')
+
+      const punctThird = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(punctThird.id).toBe(punctFirst.id)
+      expect(punctThird.sourcePluginId).toBe(punctPluginId)
+      expect(punctSecond.sourceUrl).toBe(mixedCanonUrl)
+      expect(punctThird.sourceUrl).toBe(mixedCanonUrl)
+      expect(punctThird.version).toBe('3.0.0')
+
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+      expect(pluginInstallationService.getById(punctPluginId)).toMatchObject({
+        id: punctPluginId,
+        sourceUrl: mixedCanonUrl,
+        version: '3.0.0'
+      })
+    })
+
+    it('upgrades nameless skills.sh descriptors across repository casing changes while rejecting reassigned aliases', async () => {
+      const stageNameless = async (folder: string, version: string, sourceUrl: string, aliasSourceUrls?: string[]) => {
+        const fetchedRoot = await createTempDir(`remote-skills-sh-nameless-${folder}-`)
+        const skillDir = path.join(fetchedRoot, folder)
+        await fs.promises.mkdir(skillDir, { recursive: true })
+        await fs.promises.writeFile(
+          path.join(skillDir, 'SKILL.md'),
+          `---\ndescription: Nameless ${folder}\nversion: ${version}\n---\n# ${folder}\n`
+        )
+        return { tempDir: fetchedRoot, skillDir, sourceUrl, ...(aliasSourceUrls ? { aliasSourceUrls } : {}) }
+      }
+
+      const mixedExactUrl = 'https://skills.sh/Owner/Repo/foo-bar'
+      const mixedPunctUrl = 'https://skills.sh/Owner/Repo/Foo--Bar'
+      const lowerExactUrl = 'https://skills.sh/owner/repo/foo-bar'
+      const lowerPunctUrl = 'https://skills.sh/owner/repo/Foo--Bar'
+
+      vi.mocked(skillRemoteSource.fetchRemoteSkill)
+        .mockReset()
+        .mockResolvedValueOnce(await stageNameless('foo-bar', '1.0.0', mixedExactUrl))
+        .mockResolvedValueOnce(await stageNameless('foo-bar', '2.0.0', lowerExactUrl))
+        .mockResolvedValueOnce(await stageNameless('foo-bar', '3.0.0', lowerExactUrl))
+        .mockResolvedValueOnce(await stageNameless('Foo--Bar', '4.0.0', lowerPunctUrl, [lowerExactUrl]))
+        .mockResolvedValueOnce(await stageNameless('Foo--Bar', '1.0.0', mixedPunctUrl, [mixedExactUrl]))
+        .mockResolvedValueOnce(await stageNameless('Foo--Bar', '2.0.0', lowerExactUrl, [lowerPunctUrl]))
+        .mockResolvedValueOnce(await stageNameless('foo-bar', '4.0.0', lowerExactUrl))
+        .mockResolvedValueOnce(await stageNameless('Foo--Bar', '3.0.0', lowerPunctUrl, [lowerExactUrl]))
+
+      const first = await installRemoteSkill(manager, { installSource: 'skills.sh:Owner/Repo/foo-bar' })
+      const second = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      const third = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(second.sourcePluginId).toBe(first.sourcePluginId)
+      expect(third.sourcePluginId).toBe(first.sourcePluginId)
+      expect(third.version).toBe('3.0.0')
+
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+      expect(pluginInstallationService.getById(first.sourcePluginId!)).toMatchObject({
+        sourceUrl: mixedExactUrl,
+        version: '3.0.0'
+      })
+
+      await manager.uninstall(first.sourcePluginId!)
+
+      const punctFirst = await installRemoteSkill(manager, { installSource: 'skills.sh:Owner/Repo/Foo--Bar' })
+      const punctSecond = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })
+      expect(punctSecond.sourcePluginId).toBe(punctFirst.sourcePluginId)
+
+      await expect(installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/foo-bar' })).rejects.toThrow(
+        /already installed by a different package/i
+      )
+
+      const punctThird = await installRemoteSkill(manager, { installSource: 'skills.sh:owner/repo/Foo--Bar' })
+      expect(punctThird.sourcePluginId).toBe(punctFirst.sourcePluginId)
+      expect(punctThird.version).toBe('3.0.0')
+    })
   })
 
   describe('installSkillFromZip and installSkillFromDirectory', () => {
@@ -361,6 +777,56 @@ describe('PluginSkillDistribution (SQLite + PluginManagerService integration)', 
         expect(agentGlobalSkillService.getById(installed.id)).toBeNull()
       }
     )
+
+    it('round-trips an unnamed root skill from a long Unicode ZIP without changing its identity', async () => {
+      const stem = '𐐀'.repeat(62)
+      const zipPath = path.join(tempRoot, stem + '.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', '# Original')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+      const installed = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      expect(installed.name).toBe(stem)
+      expect(Buffer.byteLength(`.${installed.folderName}.cleanup`)).toBeLessThanOrEqual(255)
+      await fs.promises.writeFile(zipPath, await skillService.exportArchive(installed.id))
+      const reimported = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      expect(reimported).toMatchObject({
+        id: installed.id,
+        sourcePluginId: installed.sourcePluginId,
+        folderName: installed.folderName,
+        name: stem
+      })
+      expect(pluginInstallationService.listAll()).toHaveLength(1)
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(1)
+      expect(
+        await fs.promises.readFile(path.join(skillService.getInstalledSkillDirectory(reimported), 'SKILL.md'), 'utf8')
+      ).toBe('# Original')
+    })
+
+    it('rejects an external export collision without committing the ZIP install or touching user files', async () => {
+      externalExportEnabled = true
+      const zipPath = path.join(tempRoot, 'work.zip')
+      const zip = new JSZip()
+      zip.file('SKILL.md', '---\nname: planner\n---\n# Planner')
+      await fs.promises.writeFile(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+      const initial = await installSkillFromZip(manager, { zipFilePath: zipPath })
+      await manager.uninstall(initial.sourcePluginId!)
+      const target = application.getPath('external.agents.skills', initial.folderName)
+      await fs.promises.mkdir(target, { recursive: true })
+      const userFile = path.join(target, 'notes.txt')
+      await fs.promises.writeFile(userFile, 'keep')
+
+      await expect(installSkillFromZip(manager, { zipFilePath: zipPath })).rejects.toThrow(
+        /conflicts with an existing user entry/
+      )
+      expect(await fs.promises.readFile(userFile, 'utf8')).toBe('keep')
+      expect(pluginInstallationService.listAll()).toHaveLength(0)
+      expect(dbh.db.select().from(agentGlobalSkillTable).all()).toHaveLength(0)
+      expect(fs.existsSync(application.getPath('feature.plugins.packages', initial.sourcePluginId!))).toBe(false)
+      await expect(
+        fs.promises.lstat(application.getPath('feature.agents.claude.skills', initial.folderName))
+      ).rejects.toMatchObject({ code: 'ENOENT' })
+    })
 
     it('uses canonical ZIP path provenance for symlinks and installs repo zipballs within per-skill limits', async () => {
       const realZipPath = path.join(tempRoot, 'source.zip')

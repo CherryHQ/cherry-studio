@@ -71,8 +71,16 @@ describe('agent_delegate project and admission contract', () => {
       ])
       .run()
     dbh.db.transaction((tx) => {
-      agentProviderService.setBindingTx(tx, 'local-target', { presetId: 'codex', enabled: true })
-      agentProviderService.setBindingTx(tx, 'disabled', { presetId: 'opencode', enabled: false })
+      const codexRuntime = agentProviderService.createRuntimeTx(tx, {
+        name: 'Codex',
+        settings: { presetId: 'codex', enabled: true }
+      })
+      agentProviderService.setAgentBindingTx(tx, 'local-target', { runtimeId: codexRuntime.id, enabled: true })
+      const opencodeRuntime = agentProviderService.createRuntimeTx(tx, {
+        name: 'OpenCode',
+        settings: { presetId: 'opencode', enabled: true }
+      })
+      agentProviderService.setAgentBindingTx(tx, 'disabled', { runtimeId: opencodeRuntime.id, enabled: false })
     })
     const workspace = agentWorkspaceService.findOrCreateByPath('/tmp/delegate-caller-project')
     const session = agentSessionService.create({
@@ -155,7 +163,7 @@ describe('agent_delegate project and admission contract', () => {
 
   it('rechecks enablement after discovery and refuses nonlocal targets', async () => {
     await callBuiltinTool(createServer, 'agent_list', {})
-    dbh.db.transaction((tx) => agentProviderService.setBindingTx(tx, 'local-target', { enabled: false }))
+    dbh.db.transaction((tx) => agentProviderService.setAgentBindingTx(tx, 'local-target', { enabled: false }))
     const before = dbh.db.select().from(agentSessionTable).all().length
     expect((await delegate()).isError).toBe(true)
     expect((await delegate({ target_agent_id: 'caller' })).isError).toBe(true)

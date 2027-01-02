@@ -13,6 +13,7 @@ import {
 import { immutable, projectNestedTool, snapshotToolPart, type RuntimeMessage } from '@cherrystudio/agent-runtime'
 
 import { ENTRY_KINDS } from './behavior/core/facts'
+import { isRunLimitRefusal, PI_RUN_LIMIT_MESSAGE } from './behavior/runBudget'
 import { productInputId } from './inputLookup'
 import { hasOversizedPatchLine } from './tools'
 
@@ -129,11 +130,13 @@ export class ContentProjection {
       } else {
         if (responseIds && message.responseId) responseIds.set(message.responseId, id)
         if (message.stopReason === 'error')
-          metadata.error = {
-            operation: 'input',
-            code: 'model-error',
-            message: message.errorMessage ?? 'Durable response ended: error'
-          }
+          metadata.error = isRunLimitRefusal(message.errorMessage)
+            ? { operation: 'input', code: 'run-limit', message: PI_RUN_LIMIT_MESSAGE }
+            : {
+                operation: 'input',
+                code: 'model-error',
+                message: message.errorMessage ?? 'Durable response ended: error'
+              }
       }
       this.append(message, id, metadata)
     }

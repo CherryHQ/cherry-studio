@@ -11,6 +11,8 @@ import {
   type WorkspaceCreationTaskServiceDeps
 } from '../WorkspaceCreationTaskService'
 
+vi.mock('@renderer/utils/platform', () => ({ isLinux: true }))
+
 async function flushMicrotasks(ticks = 12) {
   for (let i = 0; i < ticks; i += 1) {
     await Promise.resolve()
@@ -221,7 +223,7 @@ describe('WorkspaceCreationTaskService', () => {
       isNameManuallyEdited: false,
       icon: null,
       isIconManuallyEdited: false,
-      targetPathPreview: '/TMP/repos/acme/demo/',
+      targetPathPreview: '/tmp/repos/acme/demo/',
       prepare
     })
 
@@ -233,6 +235,30 @@ describe('WorkspaceCreationTaskService', () => {
     await flushMicrotasks()
     expect(service.getSnapshot().tasks).toHaveLength(0)
     expect(registerWorkspace).not.toHaveBeenCalled()
+  })
+
+  it('creates both Linux workspaces when target directories differ only by case', async () => {
+    const start = (name: string) => {
+      const path = `/tmp/repos/team/${name}`
+      return service.startTask({
+        sourceKey: 'builtin.vcs:git-clone',
+        name,
+        trimmedName: name,
+        isNameManuallyEdited: false,
+        icon: null,
+        isIconManuallyEdited: false,
+        targetPathPreview: path,
+        prepare: async () => ({ path })
+      })
+    }
+    start('Atlas')
+    start('atlas')
+    await flushMicrotasks()
+
+    expect(registerWorkspace.mock.calls.map(([input]) => input.path)).toEqual([
+      '/tmp/repos/team/Atlas',
+      '/tmp/repos/team/atlas'
+    ])
   })
 
   it('classifies failures, retries with a new operationId, and emits pendingEdit draft replacing the failed task', async () => {

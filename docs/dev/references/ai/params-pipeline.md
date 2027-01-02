@@ -293,7 +293,8 @@ attempts for the same model call keep the corrected field.
 2. `model.customParameters.maxOutputTokens`
 3. the enabled assistant max-token setting
 4. `model.maxOutputTokens`, only for an `anthropic-messages` endpoint
-5. `undefined`
+5. `DEFAULT_MAX_TOKENS` (`8192`, bounded by `contextWindow`), only for normal chat (`contextOwner !== 'caller'`) on a non-official Anthropic-compatible provider with an undeclared non-legacy `claude-*` model ID
+6. `undefined`
 
 The resolved raw limit is also used to resolve the reasoning invocation;
 when it is undefined, `model.maxOutputTokens` remains a budget-sizing
@@ -302,10 +303,15 @@ fallback without being forced into `AgentOptions`. For an
 mode after per-call provider-option overrides. It subtracts an explicit additive
 budget exactly once before passing the non-thinking remainder to the SDK (with a
 minimum of one token). Adaptive or disabled thinking has no explicit budget and
-is not subtracted. An undefined raw limit remains omitted, so unknown
+is not subtracted. For normal chat targeting a non-official Anthropic-compatible
+provider (custom provider, `new-api`, or cloned Anthropic with a custom relay
+URL), an undeclared `claude-*` model (excluding legacy 4K `claude-instant`,
+`claude-2`, and `claude-3` models) uses `DEFAULT_MAX_TOKENS` (`8192`, bounded by
+`contextWindow`) instead of falling through to `@ai-sdk/anthropic`'s 128K
+fallback. Non-Claude models keep an undefined raw limit omitted so unknown
 Anthropic-compatible non-Claude models can defer to the endpoint instead of
-inheriting an SDK fallback; unrecognized Claude aliases retain the SDK's Claude
-fallback because Anthropic requires `max_tokens`.
+inheriting an SDK fallback; official Anthropic, Bedrock, Vertex, and
+caller-owned (`contextOwner: 'caller'`) requests preserve existing behavior.
 
 For LM Studio's Anthropic Messages endpoint, its transport wrapper
 (`src/main/ai/provider/lmstudio/`) resolves the active context window from

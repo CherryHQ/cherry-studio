@@ -9,7 +9,8 @@ import { PromptBuilder } from '@main/ai/agents/prompt/promptContext'
 import type { IssueSessionMcpGatewayInput, SessionMcpGatewayLease } from '@main/ai/mcp/gateway/types'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import { BaseService } from '@main/core/lifecycle'
-import { type LocalAgentConfiguration, resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
+import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
+import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
 import type { AgentPermissionMode } from '@shared/data/api/schemas/agents'
 import type { AgentSessionMessageEntity } from '@shared/data/api/schemas/agentSessionMessages'
 
@@ -36,18 +37,28 @@ export function isSessionMcpGatewayAvailable(): boolean {
   )
 }
 
-export function isHostBrowserControlAllowed(
-  config: Pick<LocalAgentConfiguration, 'presetId' | 'browserControl'>
-): boolean {
-  if (resolveLocalAgentBrowserControl(config) === 'disabled') return false
-  return Boolean(application.getExisting('PreferenceService')?.get('app.browser.agent_control.enabled'))
+export function isHostBrowserControlAllowed(agentId?: string): boolean {
+  if (!application.getExisting('PreferenceService')?.get('app.browser.agent_control.enabled')) return false
+  if (!agentId) return true
+  try {
+    return !agentService.getAgent(agentId)?.disabledTools?.includes(BROWSER_TOOL_GROUP)
+  } catch {
+    return true
+  }
 }
 
-export function isHostBrowserControlReadOnly(
-  config: Pick<LocalAgentConfiguration, 'presetId' | 'browserControl'>,
-  permissionMode: AgentPermissionMode | undefined
-): boolean {
-  return resolveLocalAgentBrowserControl(config) === 'readonly' || permissionMode === 'plan'
+export function isHostComputerUseAllowed(agentId?: string): boolean {
+  if (!application.getExisting('PreferenceService')?.get('app.computer_use.agent_control.enabled')) return false
+  if (!agentId) return true
+  try {
+    return !agentService.getAgent(agentId)?.disabledTools?.includes(COMPUTER_USE_TOOL_GROUP)
+  } catch {
+    return true
+  }
+}
+
+export function isHostBrowserControlReadOnly(permissionMode: AgentPermissionMode | undefined): boolean {
+  return permissionMode === 'plan'
 }
 
 /** Marker persisted when history reversion invalidates the tracked identity hash on an existing thread. */
@@ -205,6 +216,7 @@ export class LocalSessionCapabilityHost {
     const apiGateway = application.getExisting('ApiGatewayService')!
     const lease = await apiGateway.issueSessionMcpGateway({
       ...input,
+      isComputerAllowed: input.isComputerAllowed ?? (() => !input.headless && isHostComputerUseAllowed(input.agentId)),
       getSelectedKnowledgeBaseIds: input.getSelectedKnowledgeBaseIds ?? (() => this.selectedKnowledgeBaseIds),
       getAttachedSkills: input.getAttachedSkills ?? (() => this.attachedSkills ?? [])
     })

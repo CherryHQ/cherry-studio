@@ -22,10 +22,7 @@ import { findAllSkillDirectories, findSkillMdPath, parseSkillMetadata } from '@m
 import { getShellEnv } from '@main/utils/shellEnv'
 import { SkillRemoteUpdateError } from '@main/utils/skillErrors'
 import { normalizeFolderKey, resolvePluginSkillFolderName, sanitizeFolderName } from '@main/utils/skillNaming'
-import { resolveEffectiveLocalRuntimeCapabilities } from '@shared/ai/agentRuntimeCapabilities'
-import { BROWSER_TOOL_GROUP } from '@shared/ai/browserTools'
-import { COMPUTER_USE_TOOL_GROUP } from '@shared/ai/computerUseTools'
-import { resolveLocalAgentBrowserControl } from '@shared/ai/localAgent'
+import { resolveEffectiveSkillDisabledTools } from '@shared/ai/builtinPluginTools'
 import type { AgentEntity } from '@shared/data/api/schemas/agents'
 import type { InstalledSkill, ListSkillsQuery } from '@shared/data/api/schemas/skills'
 import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
@@ -129,18 +126,10 @@ export class SkillService {
     const agent = agentOverride ?? agentService.getAgent(query.agentId)
     if (!agent) return skills
     const hostTools = resolveAgentMcpToolExposure(agent, { channelLinked: false }).hostTools
-    const effectiveDisabledTools = [...(agent.disabledTools ?? [])]
-    if (agent.type === 'local') {
-      if (!effectiveDisabledTools.includes(COMPUTER_USE_TOOL_GROUP)) {
-        effectiveDisabledTools.push(COMPUTER_USE_TOOL_GROUP)
-      }
-      const localCaps = resolveEffectiveLocalRuntimeCapabilities(agent.localRuntime)
-      if (!localCaps.supportsBrowserMcp || resolveLocalAgentBrowserControl(agent.localRuntime ?? {}) === 'disabled') {
-        if (!effectiveDisabledTools.includes(BROWSER_TOOL_GROUP)) {
-          effectiveDisabledTools.push(BROWSER_TOOL_GROUP)
-        }
-      }
-    }
+    const effectiveDisabledTools = resolveEffectiveSkillDisabledTools(agent.type, agent.disabledTools, {
+      localRuntime: agent.localRuntime,
+      requireLocalRuntime: true
+    })
     return skills.filter((skill) => allowsBuiltinSkill(skill, effectiveDisabledTools, hostTools))
   }
 
@@ -299,6 +288,7 @@ export class SkillService {
       readonly sourceDir: string
       readonly sourceUrl: string | null
       readonly namespace?: string | null
+      readonly fallbackName?: string
       readonly existingSkillId?: string | null
       readonly matchByProvenance?: boolean
     }>,
@@ -420,7 +410,9 @@ export class SkillService {
         }
 
         await this.normalizeSkillMdCasing(skill.sourceDir)
-        const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills')
+        const metadata = await parseSkillMetadata(skill.sourceDir, skill.folderName, 'skills', {
+          fallbackName: skill.fallbackName
+        })
         const contentHash = await this.installer.computeContentHash(skill.sourceDir)
 
         plan.push({ skill, componentKey, normalizedRelativeDir, existing, destFolderName, metadata, contentHash })

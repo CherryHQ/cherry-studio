@@ -21,6 +21,7 @@
   "changes.commit.generating": "正在生成提交信息…",
   "changes.commit.manual": "未能生成提交信息，请手动填写。",
   "changes.commit.placeholder": "提交信息",
+  "changes.commit.replacement_conflict": "提交文件与目录替换时，请同时包含替换前后的路径",
   "changes.commit.review": "全部本地变更（{{count}} 个文件） · {{branch}}",
   "changes.commit.submit": "提交",
   "changes.commit.submit_push": "提交并推送",

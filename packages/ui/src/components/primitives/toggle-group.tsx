@@ -32,6 +32,8 @@ const toggleGroupItemVariants = cva(
   [
     'inline-flex shrink-0 cursor-pointer items-center justify-center font-medium whitespace-nowrap',
     'transition-colors',
+    'forced-colors:data-[state=on]:bg-[Highlight] forced-colors:data-[state=on]:text-[HighlightText] forced-colors:data-[state=on]:forced-color-adjust-none',
+    'forced-colors:data-[state=on]:focus-visible:outline-[CanvasText]',
     'disabled:pointer-events-none disabled:opacity-50',
     '[&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*="size-"])]:size-3.5'
   ],
@@ -53,7 +55,7 @@ const toggleGroupItemVariants = cva(
           'data-[state=off]:bg-foreground/[0.06] data-[state=off]:hover:bg-foreground/[0.11] data-[state=off]:hover:text-foreground',
           'dark:data-[state=off]:bg-foreground/[0.07] dark:data-[state=off]:hover:bg-foreground/[0.13]',
           'data-[state=on]:bg-foreground data-[state=on]:text-background',
-          'data-[state=on]:hover:bg-foreground/90 data-[state=on]:hover:text-background'
+          'not-forced-colors:data-[state=on]:hover:bg-foreground/90 not-forced-colors:data-[state=on]:hover:text-background'
         ]
       },
       size: {

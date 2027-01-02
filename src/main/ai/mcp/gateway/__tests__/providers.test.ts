@@ -41,26 +41,30 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     })
   })
 
-  it('gives blank Base Local Singletons 0 default domains and only adds knowledge when KBs exist', () => {
-    const base = makeAgent({ configuration: {} })
-    expect(resolveLocalBuiltinDomainScope(base, [], false, emptyNotification).size).toBe(0)
+  it('gives every local agent unified Cherry domains and honors disabledTools and headless filtering', () => {
+    const agent = makeAgent({ configuration: {} })
+    const scope = resolveLocalBuiltinDomainScope(agent, [], false, emptyNotification)
 
-    const withKb = resolveLocalBuiltinDomainScope(base, ['kb-1'], false, emptyNotification)
-    expect([...withKb.keys()]).toEqual([CHERRY_MCP_SERVER.KNOWLEDGE])
-  })
-
-  it('gives Custom Local Profiles only restrained non-overlapping Cherry domains by default', () => {
-    const custom = makeAgent({ configuration: { local_profile: true } })
-    const scope = resolveLocalBuiltinDomainScope(custom, [], false, emptyNotification)
-
-    expect(scope.has(CHERRY_MCP_SERVER.FILES)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.EXTENSIONS)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.WEB_SEARCH)).toBe(false)
-    expect(scope.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)).toBe(false)
+    expect(scope.has(CHERRY_MCP_SERVER.FILES)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.FILES)?.has('to_markdown')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.FILES)?.has('report_artifacts')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.WEB_SEARCH)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WEB_SEARCH)?.has('web_search')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.WEB_SEARCH)?.has('web_fetch')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.IMAGE_GENERATION)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.IMAGE_GENERATION)?.has('generate_image')).toBe(true)
+    expect(scope.has(CHERRY_MCP_SERVER.EXTENSIONS)).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('cli_list')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('search_skills')).toBe(true)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('install_skill')).toBe(true)
+    // Remote MCP skill tools remain owned exclusively by RemoteMcpSkillsProvider.
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('list_mcp_skills')).toBe(false)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('load_mcp_skill')).toBe(false)
+    expect(scope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('read_mcp_skill_file')).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(false)
     expect(scope.has(CHERRY_MCP_SERVER.WORKSPACE)).toBe(true)
     expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)).toEqual(
-      builtinMcpContext(custom, [], emptyNotification).toolsByServer.get(CHERRY_MCP_SERVER.WORKSPACE)
+      builtinMcpContext(agent, [], emptyNotification).toolsByServer.get(CHERRY_MCP_SERVER.WORKSPACE)
     )
     expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(AGENT_CREATE_TOOL_NAME)).toBe(true)
     expect(scope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(ASSISTANT_CREATE_TOOL_NAME)).toBe(true)
@@ -68,10 +72,30 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     expect(scope.has(CHERRY_MCP_SERVER.SCHEDULES)).toBe(true)
     expect(scope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(true)
 
-    const headlessScope = resolveLocalBuiltinDomainScope(custom, ['kb-1'], true, emptyNotification)
+    const withKb = resolveLocalBuiltinDomainScope(agent, ['kb-1'], false, emptyNotification)
+    expect(withKb.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(true)
+
+    const headlessScope = resolveLocalBuiltinDomainScope(agent, ['kb-1'], true, emptyNotification)
     expect(headlessScope.has(CHERRY_MCP_SERVER.GEN_UI)).toBe(false)
     expect(headlessScope.has(CHERRY_MCP_SERVER.KNOWLEDGE)).toBe(true)
+    expect(headlessScope.get(CHERRY_MCP_SERVER.FILES)?.has('to_markdown')).toBe(true)
     expect(headlessScope.get(CHERRY_MCP_SERVER.WORKSPACE)?.has(AGENT_CREATE_TOOL_NAME)).toBe(false)
+    expect(headlessScope.get(CHERRY_MCP_SERVER.EXTENSIONS)?.has('install_skill')).toBe(false)
+
+    // Disabling all exposed Cherry domains yields an empty scope (preserving zero-gateway behavior).
+    const allDisabled = makeAgent({
+      disabledTools: [
+        'mcp__workspace__*',
+        'mcp__schedules__*',
+        'mcp__files__*',
+        'mcp__web-search__*',
+        'mcp__image-generation__*',
+        'mcp__gen-ui__*',
+        'mcp__extensions__*'
+      ]
+    })
+    const disabledScope = resolveLocalBuiltinDomainScope(allDisabled, [], false, emptyNotification)
+    expect(disabledScope.size).toBe(0)
   })
 
   it('allows skills target in Plan and headless turns while honoring live disabledTools', async () => {
@@ -285,7 +309,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       type: 'stdio' as const,
       isActive: true
     }
-    let currentAgent = makeAgent({ id: 'agent-ext', mcps: [server.id], configuration: { local_profile: true } })
+    let currentAgent = makeAgent({ id: 'agent-ext', mcps: [server.id], configuration: {} })
     vi.spyOn(agentService, 'getAgent').mockImplementation(() => currentAgent)
     vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((idOrName) =>
       idOrName === server.id || idOrName === server.name ? server : undefined
@@ -389,12 +413,12 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     await vi.waitFor(() => expect(pendingApprovalId).toBeDefined())
 
     // Detach server from agent.mcps and fire update -> old approval must be permanently aborted.
-    currentAgent = makeAgent({ id: 'agent-ext', mcps: [], configuration: { local_profile: true } })
+    currentAgent = makeAgent({ id: 'agent-ext', mcps: [], configuration: {} })
     for (const listener of updateListeners) listener({ agentId: currentAgent.id, updates: {}, agent: currentAgent })
     await gateway.listApprovedToolNames()
 
     // Reselect same server ID -> old approval must still remain revoked.
-    currentAgent = makeAgent({ id: 'agent-ext', mcps: [server.id], configuration: { local_profile: true } })
+    currentAgent = makeAgent({ id: 'agent-ext', mcps: [server.id], configuration: {} })
     for (const listener of updateListeners) listener({ agentId: currentAgent.id, updates: {}, agent: currentAgent })
     expect(await gateway.listApprovedToolNames()).toEqual([wireName])
 
@@ -488,7 +512,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     const agentsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'builtin-provider-fix-'))
     let currentAgent = makeAgent({
       id: 'agent-struct',
-      configuration: { local_profile: true },
+      configuration: {},
       knowledgeBaseIds: [],
       disabledTools: ['mcp__workspace__memory']
     })
@@ -542,7 +566,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       // Re-enabling memory exposes it on the existing mount without creating a new provider.
       currentAgent = makeAgent({
         id: 'agent-struct',
-        configuration: { local_profile: true },
+        configuration: {},
         knowledgeBaseIds: [],
         disabledTools: []
       })
@@ -726,9 +750,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     const bindSpy = vi.spyOn(hostedMountModule, 'bindHostedMount')
     const getAgentSpy = vi
       .spyOn(agentService, 'getAgent')
-      .mockReturnValue(
-        makeAgent({ id: 'agent-stale', mcps: ['ext-hosted', 'ext-plain'], configuration: { local_profile: true } })
-      )
+      .mockReturnValue(makeAgent({ id: 'agent-stale', mcps: ['ext-hosted', 'ext-plain'], configuration: {} }))
     const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
       if (entry === 'ext-hosted') {
         return {
@@ -806,7 +828,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     const { ExternalMcpProvider } = await import('../providers/ExternalMcpProvider')
     const getAgentSpy = vi
       .spyOn(agentService, 'getAgent')
-      .mockReturnValue(makeAgent({ id: 'agent-timeout', mcps: ['srv-to'], configuration: { local_profile: true } }))
+      .mockReturnValue(makeAgent({ id: 'agent-timeout', mcps: ['srv-to'], configuration: {} }))
     const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockReturnValue({
       id: 'srv-to',
       name: 'Slow Server',
@@ -1212,7 +1234,7 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
     let longRunning = false
     const getAgentSpy = vi
       .spyOn(agentService, 'getAgent')
-      .mockReturnValue(makeAgent({ id: 'agent-lr', mcps: ['srv-lr'], configuration: { local_profile: true } }))
+      .mockReturnValue(makeAgent({ id: 'agent-lr', mcps: ['srv-lr'], configuration: {} }))
     const findServerSpy = vi.spyOn(mcpServerService, 'findByIdOrName').mockImplementation((entry) => {
       if (entry === 'srv-lr') {
         return {
@@ -1377,6 +1399,65 @@ describe('Session MCP Gateway D1 policy and real approval gate', () => {
       vi.useRealTimers()
       getAgentSpy.mockRestore()
       findServerSpy.mockRestore()
+    }
+  })
+
+  it('AutomationProvider exposes automation when either browser or computer use is enabled and blocks when both are disabled', async () => {
+    const { AutomationProvider } = await import('../providers/AutomationProvider')
+    const provider = new AutomationProvider({
+      sessionId: 's-auto',
+      agentId: 'agent-auto',
+      isBrowserAllowed: () => true,
+      isComputerAllowed: () => true
+    })
+    const dummyDescriptor = {
+      canonicalKey: 'automation/js',
+      wirePrefix: 'automation',
+      rawToolName: 'js',
+      target: { kind: 'builtin' as const, serverId: CHERRY_MCP_SERVER.AUTOMATION },
+      tool: { name: 'js', inputSchema: { type: 'object' as const } },
+      providerId: provider.id
+    }
+    try {
+      expect(provider.hasPotentialTools()).toBe(true)
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__browser']
+          }
+        )
+      ).toEqual({})
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__computer']
+          }
+        )
+      ).toEqual({})
+      expect(
+        provider.prepareCall(
+          dummyDescriptor,
+          {},
+          {
+            sessionId: 's-auto',
+            agentId: 'agent-auto',
+            headless: false,
+            disabledTools: ['mcp__browser', 'mcp__computer']
+          }
+        )
+      ).toEqual({ error: 'Automation control is disabled for this agent.' })
+    } finally {
+      await provider.dispose()
     }
   })
 })
