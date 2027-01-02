@@ -1,7 +1,7 @@
 import type { ImageModeDef } from '../schemas/model'
 import { defineCreator } from './types'
 
-/** qwen-image-3.0 / -pro serve text-to-image and editing off one model id, so both modes share a set. */
+/** Qwen Image 3.x models serve text-to-image and editing off one model id, so both modes share a set. */
 const qwenImage3Supports: ImageModeDef['supports'] = {
   negativePrompt: { multiline: true, type: 'text' },
   numImages: { default: 1, max: 6, min: 1, type: 'range' },
@@ -257,6 +257,20 @@ export default defineCreator({
     {
       id: 'qwen-image-3-0-pro',
       name: 'Qwen Image 3.0 Pro',
+      family: 'qwen',
+      capabilities: ['image-recognition', 'image-generation'],
+      inputModalities: ['text', 'image'],
+      outputModalities: ['image'],
+      imageGeneration: {
+        modes: {
+          edit: { supports: qwenImage3Supports },
+          generate: { supports: qwenImage3Supports }
+        }
+      }
+    },
+    {
+      id: 'qwen-image-3-5',
+      name: 'Qwen Image 3.5',
       family: 'qwen',
       capabilities: ['image-recognition', 'image-generation'],
       inputModalities: ['text', 'image'],

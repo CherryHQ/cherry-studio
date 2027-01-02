@@ -358,6 +358,7 @@ function buildRequestBody(
     case 'qwen-image-max':
     case 'qwen-image-3-0':
     case 'qwen-image-3-0-pro':
+    case 'qwen-image-3-5':
     case 'qwen-image-2-1-pro':
     case 'qwen-image-2-1-turbo':
     case 'qwen-image-2-0':

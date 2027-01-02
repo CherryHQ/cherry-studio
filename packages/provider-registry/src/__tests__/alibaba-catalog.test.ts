@@ -24,6 +24,18 @@ describe('Alibaba Qwen catalog', () => {
     expect(loader.findModel('Qwen/Qwen3-VL-8B-Instruct')?.capabilities).not.toContain('rerank')
   })
 
+  it('resolves the DashScope Qwen Image 3.5 API ID for generation and editing', () => {
+    const offer = loader.findOverride('dashscope', 'qwen-image-3.5')
+    expect(offer?.modelId).toBe('qwen-image-3-5')
+    expect(loader.findModel('qwen-image-3.5')?.capabilities).toContain('image-generation')
+    for (const mode of ['generate', 'edit'] as const) {
+      expect(offer?.imageGeneration?.modes[mode]?.vendorTransport).toEqual({
+        endpoint: '/api/v1/services/aigc/multimodal-generation/generation',
+        isSync: true
+      })
+    }
+  })
+
   it.each(['qwen-image-3.0-pro', 'qwen-image-2.0-pro', 'qwen-image-2.0', 'wan2.7-image', 'wan2.7-image-pro'])(
     'resolves the Token Plan generation transport for %s from the shipped catalog',
     (apiModelId) => {
