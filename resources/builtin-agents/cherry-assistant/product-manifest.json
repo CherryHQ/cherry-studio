@@ -998,8 +998,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "9201bf60d7bdcc35",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1084,6 +1084,10 @@
       {
         "id": "amd-tokenlab",
         "name": "AMD GPU Cloud (Global)"
+      },
+      {
+        "id": "worldrouter",
+        "name": "WorldRouter"
       },
       {
         "id": "tokendance",
