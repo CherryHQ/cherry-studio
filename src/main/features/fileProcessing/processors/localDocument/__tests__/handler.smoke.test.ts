@@ -1,6 +1,25 @@
-import { describe, expect, it } from 'vitest'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { describe, expect, it, vi } from 'vitest'
 
 import { isScannedPdfError } from '@main/utils/pdfText'
+import { FileProcessorMergedSchema, PRESETS_FILE_PROCESSORS } from '@shared/data/presets/fileProcessing'
+import { FileInfoSchema } from '@shared/types/file'
+
+vi.mock('@application', async () => {
+  const { mockApplicationFactory } = await import('@test-mocks/main/application')
+  const result = mockApplicationFactory()
+  const originalGet = result.application.get.getMockImplementation()!
+  result.application.get.mockImplementation((name: string) => {
+    if (name === 'LocalModelService') return { isDefaultModelReady: () => true }
+    return originalGet(name)
+  })
+  return result
+})
+
+import { localDocumentToMarkdownHandler } from '../documentToMarkdown/handler'
 
 const hasNativeBinding =
   ((process.platform === 'darwin' || process.platform === 'linux') &&
@@ -11,7 +30,7 @@ const hasNativeBinding =
  * Assemble a one-page PDF from raw objects, fixing up the xref offsets. Built in
  * code rather than committed as a binary so the fixture stays inspectable.
  */
-function buildPdf(objects: Buffer[]): Buffer {
+function buildPdf(objects: Buffer[], trailerEntries = ''): Buffer {
   const chunks: Buffer[] = [Buffer.from('%PDF-1.4\n')]
   const offsets: number[] = []
   let offset = chunks[0].length
@@ -27,7 +46,7 @@ function buildPdf(objects: Buffer[]): Buffer {
   for (const entry of offsets) {
     xref += `${entry.toString().padStart(10, '0')} 00000 n \n`
   }
-  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${offset}\n%%EOF\n`
+  xref += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${trailerEntries} >>\nstartxref\n${offset}\n%%EOF\n`
   chunks.push(Buffer.from(xref))
 
   return Buffer.concat(chunks)
@@ -71,17 +90,20 @@ function createScannedPdf(withPageNumber = false): Buffer {
 }
 
 /** The same page shape, but carrying a real text run. */
-function createTextPdf(): Buffer {
-  return buildPdf([
-    Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
-    Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
-    Buffer.from(
-      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ' +
-        '/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'
-    ),
-    Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'),
-    stream('', Buffer.from('BT /F1 24 Tf 72 700 Td (Smoke title) Tj ET\n'))
-  ])
+function createTextPdf(trailerEntries?: string): Buffer {
+  return buildPdf(
+    [
+      Buffer.from('<< /Type /Catalog /Pages 2 0 R >>'),
+      Buffer.from('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
+      Buffer.from(
+        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] ' +
+          '/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>'
+      ),
+      Buffer.from('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'),
+      stream('', Buffer.from('BT /F1 24 Tf 72 700 Td (Smoke title) Tj ET\n'))
+    ],
+    trailerEntries
+  )
 }
 
 async function convert(bytes: Buffer): Promise<Error | string> {
@@ -108,6 +130,36 @@ describe.skipIf(!hasNativeBinding)('anydoc scanned-PDF detection', () => {
 
     expect(result).not.toBeInstanceOf(Error)
     expect(result).toContain('Smoke title')
+  })
+
+  it('converts a readable PDF when anydoc cannot extract its text', async () => {
+    const bytes = createTextPdf(' /Encrypt null')
+    const directory = await mkdtemp(join(tmpdir(), 'cherry-local-document-'))
+    try {
+      const path = join(directory, 'text.pdf')
+      await writeFile(path, bytes)
+      const file = FileInfoSchema.parse({
+        path,
+        name: 'text',
+        ext: 'pdf',
+        mime: 'application/pdf',
+        type: 'document',
+        size: bytes.length,
+        createdAt: 1,
+        modifiedAt: 1
+      })
+      const config = FileProcessorMergedSchema.parse(
+        PRESETS_FILE_PROCESSORS.find((preset) => preset.id === 'local-document')
+      )
+      const prepared = await localDocumentToMarkdownHandler.prepare(file, config)
+      if (prepared.mode !== 'background') throw new Error('Expected a background job')
+
+      await expect(
+        prepared.execute({ signal: new AbortController().signal, reportProgress: () => {} })
+      ).resolves.toEqual({ kind: 'markdown', markdownContent: 'Smoke title' })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
   })
 
   it('routes a scanned page with a selectable page number to OCR', async () => {
