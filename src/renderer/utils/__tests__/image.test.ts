@@ -387,6 +387,22 @@ describe('utils/image', () => {
       expect(icon.style.getPropertyValue('background-image')).toBe('url("https://blocked.example/icon.png")')
     })
 
+    it('surfaces a capture failure when there is no remote resource to neutralize', async () => {
+      const div = document.createElement('div')
+      Object.defineProperty(div, 'scrollWidth', { value: 100, configurable: true })
+      Object.defineProperty(div, 'scrollHeight', { value: 100, configurable: true })
+
+      let attempts = 0
+      vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
+        attempts += 1
+        throw new Error('Canvas unavailable')
+      })
+
+      await expect(captureScrollable({ current: div })).rejects.toThrow('Canvas unavailable')
+      // Nothing in the subtree points outside the local-only policy, so the retry must not run.
+      expect(attempts).toBe(1)
+    })
+
     it('marks the capture root during capture and removes the marker afterward', async () => {
       const finalCanvas = { toDataURL: vi.fn(() => 'final') } as unknown as HTMLCanvasElement
       const div = document.createElement('div')

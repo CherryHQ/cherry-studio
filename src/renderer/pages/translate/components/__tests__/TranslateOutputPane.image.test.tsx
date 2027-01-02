@@ -166,10 +166,7 @@ describe('copy translated output as an image', () => {
   })
 
   it('reports rasterization failures without writing to the clipboard', async () => {
-    // The capture retries once with unresolvable resources neutralized, so both attempts must fail.
-    vi.mocked(toCanvas)
-      .mockRejectedValueOnce(new Error('Canvas unavailable'))
-      .mockRejectedValueOnce(new Error('Canvas unavailable'))
+    vi.mocked(toCanvas).mockRejectedValueOnce(new Error('Canvas unavailable'))
     render(<TranslateOutputPane {...props()} />)
     fireEvent.click(button())
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('common.copy_failed'))
