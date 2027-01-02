@@ -450,6 +450,46 @@ it('keeps space for the first local tool result and its answer in a 32K slot', a
   expect(available).toBeGreaterThan(policy!.keepRecentTokens!)
 })
 
+it('sizes compaction budgets from the model window for a non-local provider', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'window-fixture',
+    name: 'Window fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://upstream.invalid'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'window-fixture::small-window',
+    providerId: provider.id,
+    name: 'Small window',
+    apiModelId: 'wire-model',
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    capabilities: []
+  })
+  registerGatewayModels(provider, [model])
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  const policy = binding.compaction?.modelOverrides?.[binding.model.provider + '/' + binding.model.id]
+  // Sizing reaches every provider, not only the local slot: Pi's 16K plus 32K defaults do not fit a small window.
+  expect(policy).toBeDefined()
+  expect(policy!.reserveTokens).toBeGreaterThanOrEqual(8192)
+  expect(policy!.reserveTokens! + policy!.keepRecentTokens! + 8192).toBeLessThanOrEqual(binding.model.contextWindow)
+  // Only a local slot turns background compaction off.
+  expect(policy!.backgroundTokens).toBeUndefined()
+})
+
 it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModalities: ['image'] }])(
   'registers image and capacity facts used by native execution',
   async (imageSupport) => {
