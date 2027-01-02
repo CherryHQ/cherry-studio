@@ -3,16 +3,26 @@ import { describe, expect, it, vi } from 'vitest'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import type { Provider } from '@shared/data/types/provider'
 
-// Stub imported i18n and provider helpers so these tests stay focused on provider eligibility.
-vi.mock('@renderer/i18n', () => ({ default: { t: (k: string) => k } }))
-vi.mock('@renderer/i18n/label', () => ({ getProviderLabelKey: (id: string) => id }))
+// Stub imported i18n and provider helpers so these tests stay focused on provider search/eligibility.
+vi.mock('@renderer/i18n/resolver', () => ({
+  default: {
+    t: (key: string) =>
+      ({
+        'provider.dashscope': '千问 AI 平台',
+        'provider.new-api': 'New API',
+        'provider.openai': 'OpenAI'
+      })[key] ?? key
+  }
+}))
+vi.mock('@renderer/i18n/label', () => ({ getProviderLabelKey: (id: string) => `provider.${id}` }))
 vi.mock('@shared/utils/provider', () => ({
   isCherryAIProvider: (p: Provider) => p.id === 'cherryai',
   isLoginBasedProvider: (p: Provider) =>
     p.authMethods !== undefined && p.authMethods.length > 0 && !p.authMethods.includes('api-key')
 }))
 
-const { isProviderPresetInstanceSource } = await import('../providerDisplay')
+const { getProviderSearchString, isProviderPresetInstanceSource, matchKeywordsInProvider, matchPresetInstanceSearch } =
+  await import('../providerDisplay')
 const { isProviderSettingsListVisibleProvider } = await import('@renderer/utils/providerSettings')
 
 const provider = (id: string): Provider => ({ id }) as Provider
@@ -36,6 +46,42 @@ describe('isProviderSettingsListVisibleProvider', () => {
 
   it('keeps a normal provider visible', () => {
     expect(isProviderSettingsListVisibleProvider(provider('openai'))).toBe(true)
+  })
+})
+
+describe('provider search', () => {
+  const dashscope = presetSource({
+    id: 'dashscope',
+    name: 'Qianwen AI platform - CN',
+    presetProviderId: 'dashscope'
+  })
+
+  it('builds canonical search text from the localized label and id', () => {
+    expect(getProviderSearchString(dashscope)).toBe('千问 AI 平台 dashscope')
+  })
+
+  it('matches missing whitespace and punctuation via the provider search helper', () => {
+    expect(matchKeywordsInProvider(['千问AI平台'], dashscope)).toBe(true)
+    expect(matchKeywordsInProvider(['千问', '平台'], dashscope)).toBe(true)
+    expect(matchPresetInstanceSearch('千问AI平台', dashscope)).toBe(true)
+    expect(matchPresetInstanceSearch('qianwenaiplatform', dashscope)).toBe(true)
+    expect(matchPresetInstanceSearch('Qianwen AI platform - CN', dashscope)).toBe(true)
+    expect(matchKeywordsInProvider(['dashscope'], dashscope)).toBe(true)
+    expect(matchKeywordsInProvider(['openai'], dashscope)).toBe(false)
+  })
+
+  it('keeps non-canonical id/name matching and extra model-index text', () => {
+    const derived = presetSource({
+      id: 'dashscope-work',
+      name: 'My DashScope',
+      presetProviderId: 'dashscope'
+    })
+    expect(getProviderSearchString(derived)).toBe('dashscope-work My DashScope')
+    expect(matchKeywordsInProvider(['dashscopework'], derived)).toBe(true)
+    expect(matchKeywordsInProvider(['dashscopework', 'bailian'], derived, 'Bailian model')).toBe(true)
+
+    const openai = presetSource({ id: 'openai', name: 'OpenAI', presetProviderId: 'openai' })
+    expect(matchKeywordsInProvider(['gpt4o'], openai, 'GPT-4o')).toBe(true)
   })
 })
 
