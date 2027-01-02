@@ -9,8 +9,8 @@ import type { InterpretationListeningState, MicrophonePermission } from '@shared
 import type { InterpretationMicrophoneSensitivity } from '@shared/data/preference/preferenceTypes'
 import type { VoiceErrorReason } from '@shared/ipc/errors/voice'
 
+import { DeviceOption, type DeviceOptionProps } from './DeviceOption'
 import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
-import { RadioDot } from './RadioDot'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { Setting, SettingPanel } from './Setting'
 import { SHOWN_LEVELS, type SoundLevel, useMicrophones, useMicrophoneState, useSoundLevels } from './useMicrophone'
@@ -62,7 +62,7 @@ export function SoundTopic() {
           </p>
         )}
         <div role="radiogroup" aria-label={t('settings.voice.microphone.label')} className="-mx-1 mb-2">
-          <Device
+          <Microphone
             name={
               microphones?.systemDefault?.label
                 ? t('interpretation.settings.microphone_system', { name: microphones.systemDefault.label })
@@ -73,7 +73,7 @@ export function SoundTopic() {
             onChoose={() => save(saveDeviceId(null))}
           />
           {microphones?.devices.map((device, index) => (
-            <Device
+            <Microphone
               key={device.deviceId}
               name={device.label || t('settings.voice.microphone.unnamed', { number: index + 1 })}
               checked={deviceId === device.deviceId}
@@ -82,7 +82,7 @@ export function SoundTopic() {
             />
           ))}
           {deviceId !== null && microphones?.devices.every((device) => device.deviceId !== deviceId) && (
-            <Device name={t('interpretation.settings.microphone_missing')} checked />
+            <Microphone name={t('interpretation.settings.microphone_missing')} checked />
           )}
         </div>
         <Setting label={t('interpretation.settings.auto_gain')} hint={t('interpretation.settings.auto_gain_hint')}>
@@ -136,30 +136,16 @@ function Permission({ permission }: { readonly permission: MicrophonePermission 
   )
 }
 
-interface DeviceProps {
-  readonly name: string
-  readonly checked: boolean
+interface MicrophoneProps extends Omit<DeviceOptionProps, 'group' | 'children'> {
   /** Absent while the microphone is closed. Only the chosen one is ever open. */
   readonly level?: number
-  /** Absent for a microphone that is not there. */
-  readonly onChoose?: () => void
 }
 
-function Device({ name, checked, level, onChoose }: DeviceProps) {
+function Microphone({ level, ...option }: MicrophoneProps) {
   return (
-    <label className="group relative flex min-h-9 cursor-pointer items-center gap-3 rounded-lg px-2 has-checked:bg-accent has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50">
-      <input
-        type="radio"
-        name="interpreter-microphone"
-        className="sr-only"
-        aria-label={name}
-        checked={checked}
-        onChange={() => onChoose?.()}
-      />
-      <RadioDot />
-      <span className="min-w-0 flex-1 truncate text-sm">{name}</span>
-      {checked && level !== undefined && <LevelMeter level={level} />}
-    </label>
+    <DeviceOption group="interpreter-microphone" {...option}>
+      {option.checked && level !== undefined && <LevelMeter level={level} />}
+    </DeviceOption>
   )
 }
 

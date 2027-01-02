@@ -1,6 +1,12 @@
-import { listLocalVoices, resolveSpeechConfiguration } from '@main/ai/voice/localAdapters'
+import {
+  getLocalVoiceStatus,
+  listLocalVoices,
+  listVoiceModels,
+  resolveSpeechConfiguration
+} from '@main/ai/voice/localAdapters'
 import { VoiceRuntimeError } from '@main/ai/voice/VoiceRuntimeError'
-import { isSpeechModelId, type LocalSpeechModelId } from '@shared/ai/localVoice'
+import type { SpokenVoiceList, SpokenVoiceOption } from '@shared/ai/interpretation'
+import { isSpeechModelId, type LocalSpeechModelId, VoiceResourceOperation } from '@shared/ai/localVoice'
 import type { InterpretationVoice } from '@shared/data/preference/preferenceTypes'
 import { localeToRead, voiceLocale } from '@shared/utils/interpretationVoices'
 
@@ -29,7 +35,7 @@ async function chosenVoice(language: string, choice: InterpretationVoice, signal
   return { modelId, voice: voice.id, language: locale }
 }
 
-async function systemVoice(language: string, signal: AbortSignal): Promise<SpokenVoice> {
+async function systemVoice(language: string, signal?: AbortSignal): Promise<SpokenVoice> {
   const usual = await resolveSpeechConfiguration({ language: voiceLocale(language) }, signal)
   const { modelId } = usual
   if (!modelId) throw new VoiceRuntimeError('voice_unavailable')
@@ -40,4 +46,27 @@ async function systemVoice(language: string, signal: AbortSignal): Promise<Spoke
     if (other) return { modelId, voice: id, language: other }
   }
   throw new VoiceRuntimeError('voice_unavailable')
+}
+
+/** Every voice of this computer that can read a language. One that has to be downloaded first is left out. */
+export async function listSpokenVoices(language: string, signal?: AbortSignal): Promise<SpokenVoiceList> {
+  const { models, defaultSpeechModelId } = listVoiceModels()
+  const voices: SpokenVoiceOption[] = []
+  for (const { id: modelId, resourceOperations } of models) {
+    if (!isSpeechModelId(modelId)) continue
+    if (resourceOperations.includes(VoiceResourceOperation.Download)) {
+      const { status } = await getLocalVoiceStatus(modelId, {}, signal)
+      if (status !== 'ready') continue
+    }
+    for (const { id: voice, name, locale: own, languages } of await listLocalVoices(modelId, signal)) {
+      const locale = localeToRead(language, languages ?? [own])
+      if (locale) voices.push({ modelId, voice, name, locale })
+    }
+  }
+  const usual = await systemVoice(language, signal).catch((error: unknown) => {
+    if (error instanceof VoiceRuntimeError && error.reason === 'voice_unavailable') return undefined
+    throw error
+  })
+  const standard = voices.find(({ modelId, voice }) => modelId === usual?.modelId && voice === usual.voice)
+  return { defaultSpeechModelId, voices, ...(standard && { standard }) }
 }

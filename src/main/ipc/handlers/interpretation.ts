@@ -2,6 +2,7 @@ import { application } from '@application'
 import { interpretationIpcError } from '@main/ai/interpretation/InterpretationRuntimeError'
 import type { InterpretationSessionService } from '@main/ai/interpretation/InterpretationSessionService'
 import type { InterpretationMicrophoneService } from '@main/ai/interpretation/microphone/InterpretationMicrophoneService'
+import { listSpokenVoices } from '@main/ai/interpretation/spokenTranslation/spokenVoices'
 import type { interpretationRequestSchemas } from '@shared/ipc/schemas/interpretation'
 import type { IpcHandlersFor } from '@shared/ipc/types'
 
@@ -53,6 +54,13 @@ export const interpretationHandlers: IpcHandlersFor<typeof interpretationRequest
   'ai.interpretation.capture.write': (input, { senderId }) =>
     callMicrophone((service) => service.write(senderId, input)),
   'ai.interpretation.spoken.get_state': async () => application.get('SpokenTranslationService').getState(),
+  'ai.interpretation.spoken.list_voices': async ({ language }) => {
+    try {
+      return await listSpokenVoices(language)
+    } catch (error) {
+      throw interpretationIpcError(error)
+    }
+  },
   'ai.interpretation.spoken.sample': async (input) => {
     try {
       return await application.get('SpokenTranslationService').sample(input)

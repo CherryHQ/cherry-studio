@@ -12,7 +12,8 @@ import type {
   InterpretationSnapshot,
   SpokenReadingRequest,
   SpokenSample,
-  SpokenTranslationState
+  SpokenTranslationState,
+  SpokenVoiceList
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -145,6 +146,10 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.spoken.get_state': defineRoute({
     input: z.void(),
     output: z.custom<SpokenTranslationState>()
+  }),
+  'ai.interpretation.spoken.list_voices': defineRoute({
+    input: z.strictObject({ language: languageTag }),
+    output: z.custom<SpokenVoiceList>()
   }),
   /** With the saved voice and speed. Refused as busy while a session or a dictation would hear it. */
   'ai.interpretation.spoken.sample': defineRoute({
