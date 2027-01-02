@@ -100,6 +100,144 @@ describe('patched @ai-sdk/openai Responses model capabilities', () => {
 // Without the patch, the SDK accepts the event as an unknown chunk and silently
 // drops the reasoning text before it reaches Cherry Studio's stream pipeline.
 describe('patched @ai-sdk/openai Responses reasoning parser', () => {
+  it.each([false, true])(
+    'drops empty-ciphertext reasoning items without raw content when store is false (useInternal=%s)',
+    async (useInternal) => {
+      let requestBody: { input: Array<Record<string, unknown>> } | undefined
+      const customFetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBody = JSON.parse(init?.body as string)
+        if (requestBody!.input.some((item) => item.type === 'reasoning' && !Array.isArray(item.content))) {
+          return Response.json(
+            { error: { message: "Invalid input: item['content'] is not an array" } },
+            { status: 400 }
+          )
+        }
+        return Response.json({
+          id: 'resp_2',
+          created_at: 0,
+          model: 'qwen4-35b-a3b',
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+      const model = useInternal
+        ? new OpenAIResponsesLanguageModel('qwen4-35b-a3b', {
+            provider: 'openai.responses',
+            url: () => 'https://example.com/v1/responses',
+            headers: () => ({}),
+            fetch: customFetch,
+            generateId: () => 'id'
+          })
+        : createOpenAI({
+            apiKey: 'sk-test',
+            baseURL: 'https://example.com/v1',
+            fetch: customFetch
+          }).responses('qwen4-35b-a3b')
+
+      const result = await model.doGenerate({
+        prompt: [
+          {
+            role: 'assistant',
+            content: [
+              {
+                type: 'reasoning',
+                text: '',
+                providerOptions: {
+                  openai: { itemId: 'rs_31296_0002', rawReasoningContent: false, reasoningEncryptedContent: '' }
+                }
+              },
+              { type: 'text', text: 'Turn 1 answer' }
+            ]
+          },
+          { role: 'user', content: [{ type: 'text', text: 'Turn 2 follow-up' }] }
+        ],
+        providerOptions: { openai: { store: false } }
+      })
+
+      expect(requestBody?.input.filter((item) => item.type === 'reasoning')).toEqual([])
+      expect(result.warnings).toContainEqual(
+        expect.objectContaining({ type: 'other', message: expect.stringContaining('without encrypted content') })
+      )
+      expect(requestBody?.input).toContainEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          content: [{ type: 'output_text', text: 'Turn 1 answer' }]
+        })
+      )
+      expect(requestBody?.input).toContainEqual(
+        expect.objectContaining({
+          role: 'user',
+          content: [{ type: 'input_text', text: 'Turn 2 follow-up' }]
+        })
+      )
+    }
+  )
+
+  it('omits empty encrypted_content while preserving raw reasoning_text and non-empty ciphertext when store is false', async () => {
+    let requestBody: { input: Array<Record<string, unknown>> } | undefined
+    const model = createOpenAI({
+      apiKey: 'sk-test',
+      baseURL: 'https://example.com/v1',
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        requestBody = JSON.parse(init?.body as string)
+        return Response.json({
+          id: 'resp_3',
+          created_at: 0,
+          model: 'qwen4-35b-a3b',
+          status: 'completed',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    }).responses('qwen4-35b-a3b')
+
+    await model.doGenerate({
+      prompt: [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'reasoning',
+              text: 'chain of thought',
+              providerOptions: {
+                openai: { itemId: 'rs_raw', rawReasoningContent: true, reasoningEncryptedContent: '' }
+              }
+            },
+            {
+              type: 'reasoning',
+              text: 'brief summary',
+              providerOptions: {
+                openai: { itemId: 'rs_enc', rawReasoningContent: false, reasoningEncryptedContent: 'enc-real' }
+              }
+            },
+            {
+              type: 'reasoning',
+              text: '',
+              providerOptions: { openai: { rawReasoningContent: false, reasoningEncryptedContent: '' } }
+            },
+            { type: 'text', text: 'Done' }
+          ]
+        },
+        { role: 'user', content: [{ type: 'text', text: 'Next' }] }
+      ],
+      providerOptions: { openai: { store: false } }
+    })
+
+    const reasoningItems = requestBody!.input.filter((item) => item.type === 'reasoning')
+    expect(reasoningItems).toEqual([
+      { type: 'reasoning', summary: [], content: [{ type: 'reasoning_text', text: 'chain of thought' }] },
+      {
+        type: 'reasoning',
+        id: 'rs_enc',
+        encrypted_content: 'enc-real',
+        summary: [{ type: 'summary_text', text: 'brief summary' }]
+      }
+    ])
+    expect('encrypted_content' in reasoningItems[0]).toBe(false)
+    expect('content' in reasoningItems[1]).toBe(false)
+  })
+
   it.each([{ itemId: 'reasoning-item' }, { reasoningEncryptedContent: 'opaque' }])(
     'replays raw reasoning content when store is false (%j)',
     async (metadata) => {

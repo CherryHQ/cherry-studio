@@ -203,6 +203,57 @@ describe('patched @ai-sdk/open-responses', () => {
     ])
   })
 
+  it('drops empty reasoning items with empty encrypted_content and omits empty encrypted_content on raw reasoning replay', async () => {
+    let body: { input: Array<Record<string, unknown>> } | undefined
+    const model = createOpenResponses({
+      url: 'https://example.com/v1/responses',
+      name: 'openai',
+      apiKey: 'sk-test',
+      fetch: async (_input: RequestInfo | URL, init?: RequestInit) => {
+        body = JSON.parse(init?.body as string)
+        return Response.json({
+          id: 'resp_2',
+          created_at: 0,
+          model: 'm',
+          output: [],
+          usage: { input_tokens: 1, output_tokens: 1 }
+        })
+      }
+    })('subset-thinking-model')
+
+    await model.doGenerate({
+      prompt: [
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'reasoning',
+              text: '',
+              providerOptions: {
+                openai: { itemId: 'rs_empty', rawReasoningContent: false, reasoningEncryptedContent: '' }
+              }
+            },
+            {
+              type: 'reasoning',
+              text: 'real thought',
+              providerOptions: {
+                openai: { itemId: 'rs_raw', rawReasoningContent: true, reasoningEncryptedContent: '' }
+              }
+            },
+            { type: 'text', text: 'answer' }
+          ]
+        },
+        { role: 'user', content: [{ type: 'text', text: 'next' }] }
+      ]
+    })
+
+    const reasoningItems = body!.input.filter((item) => item.type === 'reasoning')
+    expect(reasoningItems).toEqual([
+      { type: 'reasoning', summary: [], content: [{ type: 'reasoning_text', text: 'real thought' }] }
+    ])
+    expect('encrypted_content' in reasoningItems[0]).toBe(false)
+  })
+
   it('closes an unterminated reasoning item with its real id on stream end', async () => {
     // Upstream flush() hardcodes id 'reasoning-0'; ai's step assembler only knows the
     // real item id and fails the whole stream with "reasoning part … not found"

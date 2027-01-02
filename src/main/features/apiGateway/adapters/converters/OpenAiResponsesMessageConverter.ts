@@ -283,11 +283,15 @@ export class OpenAiResponsesMessageConverter implements IMessageConverter<Respon
             .map((part) => part.text)
             .join('') ?? ''
         const summary = item.summary?.map((part) => part.text).join('') ?? ''
-        if (raw || summary || item.id || item.encrypted_content) {
+        const encryptedContent =
+          typeof item.encrypted_content === 'string' && item.encrypted_content.length > 0
+            ? item.encrypted_content
+            : undefined
+        if (raw || summary || item.id || encryptedContent) {
           const metadata = {
             itemId: item.id,
             rawReasoningContent: false,
-            ...(item.encrypted_content != null && { reasoningEncryptedContent: item.encrypted_content })
+            ...(encryptedContent && { reasoningEncryptedContent: encryptedContent })
           }
           const parts: ReasoningUIPart[] = []
           if (raw) {
