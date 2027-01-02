@@ -106,7 +106,7 @@ function CloudTranslationModel() {
       providers.find((provider) => candidate.providerId === provider.id)
     )
   return (
-    <Setting label={t('settings.models.translate_model')}>
+    <Setting label={t('interpretation.settings.app_translation_model')}>
       {models.some(canChoose) ? (
         <DefaultModelSelector
           model={model && canChoose(model) ? model : undefined}

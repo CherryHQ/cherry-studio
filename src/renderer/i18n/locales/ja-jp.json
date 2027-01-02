@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "翻訳モデルのプロバイダーがリクエストを拒否しました。API キー、残高、モデルを確認してください。",
   "interpretation.error.translation_unavailable": "1 分間何も翻訳できなかったため、通訳を停止しました。",
   "interpretation.error.unsupported": "この通訳エンジンはこのコンピューターでは動作しません。",
+  "interpretation.settings.app_translation_model": "アプリの既定の翻訳モデル",
   "interpretation.settings.auto_gain": "自動ゲイン",
   "interpretation.settings.auto_gain_hint": "マイクから離れた人など、小さな声を大きくします。",
   "interpretation.settings.background_color": "背景の色",

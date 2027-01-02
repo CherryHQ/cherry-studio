@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "翻譯模型的供應商拒絕了請求。請檢查它的 API 金鑰、餘額和模型。",
   "interpretation.error.translation_unavailable": "已經有一分鐘無法翻譯任何內容，同步口譯已停止。",
   "interpretation.error.unsupported": "這台電腦無法使用這個同步口譯引擎。",
+  "interpretation.settings.app_translation_model": "應用程式預設翻譯模型",
   "interpretation.settings.auto_gain": "自動增益",
   "interpretation.settings.auto_gain_hint": "調高較輕的聲音，例如坐得離麥克風較遠的人。",
   "interpretation.settings.background_color": "背景顏色",

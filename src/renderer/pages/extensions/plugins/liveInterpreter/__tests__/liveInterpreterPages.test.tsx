@@ -598,6 +598,7 @@ describe('engines in the cloud', () => {
       }
       openAt(RECOGNITION)
       expect(await screen.findByText('qwen-asr')).toBeVisible()
+      expect(screen.getByText('App default translation model')).toBeVisible()
       const model = await screen.findByRole('combobox', { name: 'Translation model' })
       expect(model).toHaveValue('')
       expect(

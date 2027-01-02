@@ -2739,6 +2739,7 @@
   "interpretation.error.translation_refused": "Furnizorul modelului de traducere a refuzat cererea. Verifică cheia API, creditul și modelul.",
   "interpretation.error.translation_unavailable": "Timp de un minut nu s-a putut traduce nimic, așa că interpretarea s-a oprit.",
   "interpretation.error.unsupported": "Acest motor de interpretare nu funcționează pe acest computer.",
+  "interpretation.settings.app_translation_model": "Modelul de traducere implicit al aplicației",
   "interpretation.settings.auto_gain": "Amplificare automată",
   "interpretation.settings.auto_gain_hint": "Amplifică vocile slabe, de exemplu ale persoanelor așezate departe de microfon.",
   "interpretation.settings.background_color": "Culoarea fundalului",

@@ -2776,6 +2776,7 @@
   "interpretation.error.translation_refused": "Провайдер модели перевода отклонил запрос. Проверьте его API-ключ, баланс и модель.",
   "interpretation.error.translation_unavailable": "Целую минуту ничего не удавалось перевести, поэтому синхронный перевод остановлен.",
   "interpretation.error.unsupported": "Этот движок перевода не работает на этом компьютере.",
+  "interpretation.settings.app_translation_model": "Модель перевода приложения по умолчанию",
   "interpretation.settings.auto_gain": "Автоматическое усиление",
   "interpretation.settings.auto_gain_hint": "Усиливает тихие голоса, например тех, кто сидит далеко от микрофона.",
   "interpretation.settings.background_color": "Цвет фона",

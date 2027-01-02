@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "The provider of the translation model refused the request. Check its API key, its credit and the model.",
   "interpretation.error.translation_unavailable": "Nothing could be translated for a minute, so interpretation has stopped.",
   "interpretation.error.unsupported": "This interpretation engine does not work on this computer.",
+  "interpretation.settings.app_translation_model": "App default translation model",
   "interpretation.settings.auto_gain": "Automatic gain",
   "interpretation.settings.auto_gain_hint": "Raises quiet voices, for example of people who sit far from the microphone.",
   "interpretation.settings.background_color": "Background color",

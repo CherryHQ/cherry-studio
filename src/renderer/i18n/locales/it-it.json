@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "Il fornitore del modello di traduzione ha rifiutato la richiesta. Controlla la chiave API, il credito e il modello.",
   "interpretation.error.translation_unavailable": "Per un minuto non è stato possibile tradurre nulla, quindi l’interpretazione si è fermata.",
   "interpretation.error.unsupported": "Questo motore di interpretazione non funziona su questo computer.",
+  "interpretation.settings.app_translation_model": "Modello di traduzione predefinito dell’app",
   "interpretation.settings.auto_gain": "Guadagno automatico",
   "interpretation.settings.auto_gain_hint": "Alza le voci deboli, ad esempio di chi siede lontano dal microfono.",
   "interpretation.settings.background_color": "Colore dello sfondo",

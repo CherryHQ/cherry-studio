@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "Der Anbieter des Übersetzungsmodells hat die Anfrage abgelehnt. Prüfe seinen API-Schlüssel, das Guthaben und das Modell.",
   "interpretation.error.translation_unavailable": "Eine Minute lang konnte nichts übersetzt werden. Das Dolmetschen wurde deshalb beendet.",
   "interpretation.error.unsupported": "Diese Dolmetsch-Engine funktioniert auf diesem Computer nicht.",
+  "interpretation.settings.app_translation_model": "Standard-Übersetzungsmodell der App",
   "interpretation.settings.auto_gain": "Automatische Verstärkung",
   "interpretation.settings.auto_gain_hint": "Hebt leise Stimmen an, zum Beispiel von Personen, die weit vom Mikrofon entfernt sitzen.",
   "interpretation.settings.background_color": "Hintergrundfarbe",

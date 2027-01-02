@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "翻译模型的服务商拒绝了请求。请检查它的 API 密钥、余额和模型。",
   "interpretation.error.translation_unavailable": "已经有一分钟没能翻译任何内容，同传已停止。",
   "interpretation.error.unsupported": "这台电脑不能使用这个同传引擎。",
+  "interpretation.settings.app_translation_model": "应用默认翻译模型",
   "interpretation.settings.auto_gain": "自动增益",
   "interpretation.settings.auto_gain_hint": "调高较轻的声音，例如坐得离麦克风较远的人。",
   "interpretation.settings.background_color": "背景颜色",

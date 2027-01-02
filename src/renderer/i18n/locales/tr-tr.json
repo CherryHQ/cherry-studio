@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "Çeviri modelinin sağlayıcısı isteği reddetti. API anahtarını, bakiyesini ve modeli kontrol edin.",
   "interpretation.error.translation_unavailable": "Bir dakika boyunca hiçbir şey çevrilemediği için canlı çeviri durdu.",
   "interpretation.error.unsupported": "Bu çeviri motoru bu bilgisayarda çalışmıyor.",
+  "interpretation.settings.app_translation_model": "Uygulamanın varsayılan çeviri modeli",
   "interpretation.settings.auto_gain": "Otomatik kazanç",
   "interpretation.settings.auto_gain_hint": "Mikrofondan uzakta oturan kişiler gibi kısık sesleri yükseltir.",
   "interpretation.settings.background_color": "Arka plan rengi",

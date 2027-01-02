@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "Nhà cung cấp mô hình dịch đã từ chối yêu cầu. Hãy kiểm tra khóa API, số dư và mô hình.",
   "interpretation.error.translation_unavailable": "Suốt một phút không dịch được gì nên phiên dịch đã dừng.",
   "interpretation.error.unsupported": "Công cụ phiên dịch này không hoạt động trên máy tính này.",
+  "interpretation.settings.app_translation_model": "Mô hình dịch mặc định của ứng dụng",
   "interpretation.settings.auto_gain": "Tự động khuếch đại",
   "interpretation.settings.auto_gain_hint": "Tăng các giọng nói nhỏ, ví dụ của người ngồi xa micrô.",
   "interpretation.settings.background_color": "Màu nền",

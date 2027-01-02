@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "Ο πάροχος του μοντέλου μετάφρασης απέρριψε το αίτημα. Ελέγξτε το κλειδί API, το υπόλοιπο και το μοντέλο.",
   "interpretation.error.translation_unavailable": "Για ένα λεπτό δεν μεταφράστηκε τίποτα, οπότε η διερμηνεία σταμάτησε.",
   "interpretation.error.unsupported": "Αυτή η μηχανή διερμηνείας δεν λειτουργεί σε αυτόν τον υπολογιστή.",
+  "interpretation.settings.app_translation_model": "Προεπιλεγμένο μοντέλο μετάφρασης της εφαρμογής",
   "interpretation.settings.auto_gain": "Αυτόματη ενίσχυση",
   "interpretation.settings.auto_gain_hint": "Ενισχύει τις χαμηλές φωνές, για παράδειγμα όσων κάθονται μακριά από το μικρόφωνο.",
   "interpretation.settings.background_color": "Χρώμα φόντου",

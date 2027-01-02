@@ -2776,6 +2776,7 @@
   "interpretation.error.translation_refused": "Dostawca modelu tłumaczenia odrzucił żądanie. Sprawdź jego klucz API, środki i model.",
   "interpretation.error.translation_unavailable": "Przez minutę nie udało się nic przetłumaczyć, więc tłumaczenie na żywo zostało zatrzymane.",
   "interpretation.error.unsupported": "Ten silnik tłumaczenia nie działa na tym komputerze.",
+  "interpretation.settings.app_translation_model": "Domyślny model tłumaczenia aplikacji",
   "interpretation.settings.auto_gain": "Automatyczne wzmocnienie",
   "interpretation.settings.auto_gain_hint": "Wzmacnia ciche głosy, na przykład osób siedzących daleko od mikrofonu.",
   "interpretation.settings.background_color": "Kolor tła",

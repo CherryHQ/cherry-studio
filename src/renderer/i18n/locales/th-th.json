@@ -2736,6 +2736,7 @@
   "interpretation.error.translation_refused": "ผู้ให้บริการโมเดลแปลภาษาปฏิเสธคำขอ โปรดตรวจสอบคีย์ API ยอดเงิน และโมเดล",
   "interpretation.error.translation_unavailable": "แปลอะไรไม่ได้เลยเป็นเวลาหนึ่งนาที การล่ามจึงหยุดลง",
   "interpretation.error.unsupported": "เครื่องมือล่ามนี้ใช้กับคอมพิวเตอร์เครื่องนี้ไม่ได้",
+  "interpretation.settings.app_translation_model": "โมเดลแปลภาษาเริ่มต้นของแอป",
   "interpretation.settings.auto_gain": "ปรับเสียงอัตโนมัติ",
   "interpretation.settings.auto_gain_hint": "เพิ่มเสียงพูดที่เบา เช่น คนที่นั่งไกลจากไมโครโฟน",
   "interpretation.settings.background_color": "สีพื้นหลัง",
