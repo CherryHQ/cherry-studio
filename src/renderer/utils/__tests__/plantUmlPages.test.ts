@@ -89,6 +89,28 @@ describe('splitPlantUmlPages', () => {
     ])
   })
 
+  it('starts a backslash continuation from a quote comment ending in a single backslash', () => {
+    const withBackslash = [
+      '@startuml',
+      'Alice -> Bob: first',
+      "' comment \\",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(splitPlantUmlPages(withBackslash)).toEqual([
+      "@startuml\nAlice -> Bob: first\n' comment \\\n@pause\n@enduml",
+      '@startuml\nBob -> Alice: second\n@enduml'
+    ])
+
+    const withoutBackslash = withBackslash.replace("' comment \\", "' comment")
+    expect(splitPlantUmlPages(withoutBackslash)).toEqual([withoutBackslash])
+
+    const withDoubleBackslash = withBackslash.replace("' comment \\", "' comment \\\\")
+    expect(splitPlantUmlPages(withDoubleBackslash)).toEqual([withDoubleBackslash])
+  })
+
   it('does not treat non-breaking-space-prefixed directives as structural pause directives', () => {
     const source = [
       '@startuml',

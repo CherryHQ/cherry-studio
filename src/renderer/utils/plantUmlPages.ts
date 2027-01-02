@@ -196,7 +196,8 @@ export function splitPlantUmlPageSources(source: string): PlantUmlPage[] {
       }
       continue
     }
-    // PlantUML skips quote comments while resolving backslash continuations, so they neither start nor end one.
+    // PlantUML skips quote comments while resolving an active continuation,
+    // but a quote comment ending in a single backslash still initiates one.
     if (isQuoteCommentLine(effective)) {
       if (continued) {
         const prev = lines[lines.length - 1]
@@ -204,6 +205,7 @@ export function splitPlantUmlPageSources(source: string): PlantUmlPage[] {
         prev.effective += `\n${effective}`
       } else {
         lines.push({ raw: line, effective, startLine: lineNumber })
+        continued = /(?<!\\)\\\r?\n$/.test(line)
       }
       continue
     }

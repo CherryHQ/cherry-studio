@@ -102,6 +102,26 @@ ${tail}`)
     })
   })
 
+  it('starts a continuation from a quote comment ending in a single backslash', async () => {
+    const withBackslash = [
+      '@startuml',
+      'Alice -> Bob: first',
+      "' comment \\",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(withBackslash)).toEqual({
+      svgs: [expect.stringContaining('first'), expect.stringContaining('second')]
+    })
+
+    const withoutBackslash = withBackslash.replace("' comment \\", "' comment")
+    expect(await renderInWorker(withoutBackslash)).toEqual({
+      svgs: [expect.stringContaining('first')]
+    })
+  })
+
   it.each(["/' comment '/", "  /' comment '/   "])(
     'keeps block comment line %j from ending a continuation before @pause',
     async (commentLine) => {
