@@ -1,6 +1,7 @@
 import { MockMainPreferenceServiceUtils } from '@test-mocks/main/PreferenceService'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import type { TranslationSession } from '@main/ai/localModel'
 import { startSpeech } from '@main/ai/voice/execution'
 import { listLocalVoices, resolveSpeechConfiguration } from '@main/ai/voice/localAdapters'
 import { VoiceRuntimeError } from '@main/ai/voice/VoiceRuntimeError'
@@ -10,6 +11,8 @@ import { APPLE_TTS_MODEL_ID, KOKORO_TTS_MODEL_ID } from '@shared/ai/localVoice'
 
 import { EN_ZH, installRuntime, ManualEngine, switchPlugin, ZH_EN } from '../../__tests__/interpretationHarness'
 import { InterpretationSessionService } from '../../InterpretationSessionService'
+import { FakeStream } from '../../localEngine/__tests__/localEngineHarness'
+import { LocalEngineRun } from '../../localEngine/LocalEngineRun'
 import { InterpretationMicrophoneService } from '../../microphone/InterpretationMicrophoneService'
 import { SpokenTranslationService } from '../SpokenTranslationService'
 import { CAPTION_WINDOW, FakeVoices, installWindows } from './spokenHarness'
@@ -69,8 +72,8 @@ describe('SpokenTranslationService', () => {
     vi.restoreAllMocks()
   })
 
-  async function start() {
-    const state = await sessions.start({ engineId: 'engine', directions: [EN_ZH, ZH_EN] })
+  async function start(engineId = 'engine') {
+    const state = await sessions.start({ engineId, directions: [EN_ZH, ZH_EN] })
     if (state.phase === 'idle') throw new Error('Expected an active session')
     await pass(0)
     return state.sessionId
@@ -181,6 +184,26 @@ describe('SpokenTranslationService', () => {
       expect(made()).toEqual(['long', 'newest'])
     })
 
+    it('skips to the newest sentence if synthesis takes the oldest past eight seconds', async () => {
+      voices.durationMs = 20_000
+      await say('first')
+      await say('old', { startMs: 1_000 })
+      await pass(4_000)
+      await say('newest', { startMs: 2_000 })
+      await pass(2_600)
+      voices.preparationMs = 1_800
+      await finishReading()
+      expect(made()).toEqual(['first', 'old'])
+
+      await pass(1_800)
+      expect(windows.sent).toHaveLength(1)
+      expect(made()).toEqual(['first', 'old', 'newest'])
+      await pass(1_800)
+      expect(reading()?.segmentId).toBe('newest')
+      expect(windows.sent).toHaveLength(2)
+      expect(sessions.getSnapshot().segments.map(({ id }) => id)).toEqual(['first', 'old', 'newest'])
+    })
+
     it('reads every sentence at the chosen speed when catching up is switched off', async () => {
       setPreference('feature.interpretation.spoken.catch_up', false)
       voices.durationMs = 20_000
@@ -244,6 +267,54 @@ describe('SpokenTranslationService', () => {
       await say('cut corrected', { revision: 2 })
       await say('next', { startMs: 1_000 })
       expect(made()).toEqual(['next'])
+    })
+
+    it('keeps a late local translation of a removed direction in the captions only', async () => {
+      await sessions.stop(sessionId)
+      const late = Promise.withResolvers<string>()
+      const translate = vi
+        .fn<TranslationSession['translate']>()
+        .mockReturnValueOnce(late.promise)
+        .mockResolvedValue('See you tomorrow.')
+      let stream!: FakeStream
+      sessions.registerEngine({
+        id: 'test-local',
+        getInfo: () => engine.getInfo(),
+        async start(request) {
+          const run = new LocalEngineRun(
+            request,
+            async (signal) => (stream = new FakeStream(signal)),
+            Promise.resolve({ translate, close: async () => {} })
+          )
+          await run.start()
+          return run
+        }
+      })
+      sessionId = await start('test-local')
+
+      async function hear(startFrame: number, text: string) {
+        expect(sessions.writeAudio(sessionId, { startFrame, samples: new Float32Array(1_600) })).toBe(true)
+        await pass(0)
+        stream.hear(text)
+        stream.endStretch()
+        await pass(0)
+      }
+
+      await hear(0, 'The first sentence waits.')
+      expect(translate).toHaveBeenCalledWith(expect.objectContaining({ from: 'en', to: 'zh' }))
+      await sessions.setDirections(sessionId, [ZH_EN])
+      await pass(0)
+      expect(sessions.getSnapshot().state).toMatchObject({ phase: 'running', directions: [ZH_EN] })
+      late.resolve('第一句在等待。')
+      await pass(0)
+
+      expect(sessions.getSnapshot().segments).toMatchObject([
+        { final: true, translation: { settled: '第一句在等待。' } }
+      ])
+      expect(windows.sent).toHaveLength(0)
+      await hear(1_600, '大家明天见。')
+      expect(made()).toEqual(['See you tomorrow.'])
+      expect(windows.sent).toHaveLength(1)
     })
   })
 

@@ -61,14 +61,7 @@ type Playback = {
  */
 @Injectable('SpokenTranslationService')
 @ServicePhase(Phase.WhenReady)
-@DependsOn([
-  'InterpretationSessionService',
-  'InterpretationMicrophoneService',
-  'VoiceSessionService',
-  'WindowManager',
-  'PreferenceService',
-  'IpcApiService'
-])
+@DependsOn(['InterpretationSessionService', 'InterpretationMicrophoneService', 'VoiceSessionService', 'WindowManager'])
 export class SpokenTranslationService extends BaseService {
   private readonly queue = new ReadingQueue()
   private readonly voices = new Map<string, SpokenVoice>()
@@ -200,7 +193,7 @@ export class SpokenTranslationService extends BaseService {
       const problem = this.lastingProblem()
       this.publish(problem ? { problem } : {})
     }
-    if (!this.isListening()) this.silence()
+    if (!this.isListening(event.state)) this.silence()
     this.followSources()
   }
 
@@ -219,7 +212,9 @@ export class SpokenTranslationService extends BaseService {
     const language = translation.lang
     // Speech that was not translated comes as its own translation.
     if (!text || language === source.lang || this.choices()[language] === null) return
-    if (!this.isListening() || !this.output || this.unanswered || !this.isEnabled()) return
+    const { session } = this
+    if (!this.isListening(session) || !this.output || this.unanswered || !this.isEnabled()) return
+    if (!session.directions.some(({ source: from, target }) => from === source.lang && target === language)) return
     if (this.rule() === 'do-not-read') return
     this.queue.add({ segmentId: id, startMs, finishedAt: Date.now(), language, text })
     this.advance()
@@ -245,11 +240,14 @@ export class SpokenTranslationService extends BaseService {
       const { sentence, speedUp } = next
       const sound = await this.prepare(sentence, speedUp, work.signal)
       if (this.work !== work) return
-      if (sound && this.mustWait()) {
+      const waitingForPause = sound !== undefined && this.mustWait()
+      if (waitingForPause) {
         await this.nextPause(work.signal)
         if (this.work !== work) return
+      }
+      if (sound) {
         const now = this.next()
-        if (now?.sentence !== sentence || now.speedUp - speedUp >= NOTICEABLE_SPEED_UP) continue
+        if (now?.sentence !== sentence || (waitingForPause && now.speedUp - speedUp >= NOTICEABLE_SPEED_UP)) continue
       }
       this.queue.keep((waiting) => waiting !== sentence)
       if (sound) await this.play(sentence, sound)
@@ -424,8 +422,10 @@ export class SpokenTranslationService extends BaseService {
     return application.get('PreferenceService').get(ENABLED_KEY)
   }
 
-  private isListening(): boolean {
-    return this.session.phase === 'running' || this.session.phase === 'reconnecting'
+  private isListening(
+    session: InterpretationSessionState
+  ): session is InterpretationSessionState & { phase: 'running' | 'reconnecting' } {
+    return session.phase === 'running' || session.phase === 'reconnecting'
   }
 
   private elapsed(sessionId: string): number {
