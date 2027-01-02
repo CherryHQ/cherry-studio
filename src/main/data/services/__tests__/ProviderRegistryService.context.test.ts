@@ -121,7 +121,17 @@ describe('ProviderRegistryService explicit provider context', () => {
     // The creators' hosted APIs take about 1M tokens; AMD's deployments of these models take fewer.
     expect(resolveServed('Qwen3.8-27B').contextWindow).toBe(262144)
     expect(resolveServed('GLM-5.3-Flash').contextWindow).toBe(262144)
-    expect(resolveServed('Inkling-2-Mini')).toMatchObject({ contextWindow: 131072, maxOutputTokens: 32768 })
+
+    // Inkling-2-Mini is absent from Radeon Cloud's /models list (Dec-16 response in #28193), so the preset carries no override for it.
+    expect(providerRegistryService.resolveModel(context, 'Inkling-2-Mini').registryOverride).toBeNull()
+
+    const embedding = providerRegistryService.resolveModel(context, 'Qwen3-Embedding-8B')
+    expect(embedding.registryOverride).toMatchObject({
+      modelId: 'qwen3-embedding-8b',
+      apiModelId: 'Qwen3-Embedding-8B',
+      endpointTypes: ['openai-embeddings']
+    })
+    expect(resolveServed('Qwen3-Embedding-8B').capabilities).toContain('embedding')
 
     const flashNext = resolveServed('Qwen3.8-Flash-Next')
     expect(flashNext.contextWindow).toBe(262144)
