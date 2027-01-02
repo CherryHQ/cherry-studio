@@ -1121,11 +1121,7 @@ function partitionOpenAIModels(provider: Provider, entries: OpenAIModelResponseI
   return { supported, excluded }
 }
 
-async function listOpenAICompatibleModels(
-  provider: Provider,
-  baseUrl: string,
-  signal?: AbortSignal
-): Promise<ProviderModelListing> {
+async function fetchOpenAIModelEntries(provider: Provider, baseUrl: string, signal?: AbortSignal) {
   const response = await getFromApi({
     url: `${baseUrl}/models`,
     headers: defaultHeaders(provider),
@@ -1133,9 +1129,35 @@ async function listOpenAICompatibleModels(
     abortSignal: signal
   })
   warnSkippedOpenAIModelEntries(provider.id, response)
+  return response.data
+}
+
+const hostlinkuFetcher: ModelFetcher = {
+  match: (provider) => matchesPreset(provider, SystemProviderIds.hostlinku),
+  fetch: async (provider, signal) => {
+    const entries = await fetchOpenAIModelEntries(provider, formatApiHost(getBaseUrl(provider)), signal)
+    const priority = dedup(
+      entries.filter((entry) => entry.service_mode === 'priority'),
+      (entry) => entry.id
+    )
+    const hidden = new Set(entries.map((entry) => entry.id))
+    for (const entry of priority) hidden.delete(entry.id)
+    return {
+      models: priority.map((entry) => toModel(entry.id, provider, { name: entry.name, ownedBy: entry.owned_by })),
+      hiddenModelIds: [...hidden]
+    }
+  }
+}
+
+async function listOpenAICompatibleModels(
+  provider: Provider,
+  baseUrl: string,
+  signal?: AbortSignal
+): Promise<ProviderModelListing> {
+  const entries = await fetchOpenAIModelEntries(provider, baseUrl, signal)
   const { supported, excluded } = partitionOpenAIModels(
     provider,
-    dedup(response.data, (m) => m.id)
+    dedup(entries, (m) => m.id)
   )
   const isOpenRouterPreset = matchesPreset(provider, SystemProviderIds.openrouter)
   return listing(
@@ -1434,6 +1456,7 @@ export async function probeOllamaModel(
 // ── Registry (order matters: first match wins) ──
 
 const fetchers: ModelFetcher[] = [
+  hostlinkuFetcher,
   aiHubMixFetcher,
   ollamaFetcher,
   lmStudioFetcher,

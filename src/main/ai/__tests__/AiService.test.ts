@@ -5855,6 +5855,29 @@ describe('AiService.listModels', () => {
     })
   })
 
+  it('keeps non-Priority Hostlinku IDs out of automatic registry supplementation', async () => {
+    const providerId = 'hostlinku'
+    mockProviderGetByProviderId.mockReturnValue(
+      makeProvider({
+        id: providerId,
+        supplementModelsFromRegistry: true,
+        defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+        endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'http://127.0.0.1:8080/v1' } }
+      })
+    )
+    const apiModelId = 'gpt-6-3-astra'
+    mockListProviderRegistryModels.mockReturnValue([{ apiModelId }])
+    const { customFetch } = await import('../utils/customFetch')
+    mockListModelsFromProvider.mockImplementationOnce(listModelsFromProviderActual)
+    vi.mocked(customFetch).mockResolvedValueOnce(
+      Response.json({ data: [{ id: apiModelId, service_mode: 'performance' }] })
+    )
+    expect(await createService().listModels({ providerId, throwOnError: true })).toEqual({
+      models: [],
+      hiddenModelIds: [apiModelId]
+    })
+  })
+
   it('keeps the Fireworks Fast route unless its own ID is declared decision-only', async () => {
     const service = createService()
     const providerId = 'fireworks'

@@ -76,7 +76,8 @@ export function useProviderModelPullReconcile(providerId: string) {
   const [pullReconcileDrawerOpen, setPullReconcileDrawerOpen] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<Model[]>([])
   const [isLoadingModels, setIsLoadingModels] = useState(false)
-  const [hasLoadedCompleteRemoteModels, setHasLoadedCompleteRemoteModels] = useState(false)
+  // null until the latest listing completes, so stale cleanup is disabled during a refresh.
+  const [hiddenModelIds, setHiddenModelIds] = useState<Set<string> | null>(null)
   const [loadErrorMessage, setLoadErrorMessage] = useState<string | null>(null)
   const loadModelsSequenceRef = useRef(0)
   const { provider, enableProvider } = useProvider(providerId)
@@ -96,17 +97,18 @@ export function useProviderModelPullReconcile(providerId: string) {
     [defaultModelIds, models]
   )
   const staleModels = useMemo(() => {
-    if (!hasLoadedCompleteRemoteModels) {
+    if (!hiddenModelIds) {
       return []
     }
 
     return models.filter(
       (model) =>
         !remoteModelIds.has(model.id) &&
+        !hiddenModelIds.has(getRawModelId(model)) &&
         ((model.presetModelId != null && model.presetModelId !== '') ||
           (provider && !isSupportedOpenRouterChatModel(provider, getRawModelId(model))))
     )
-  }, [hasLoadedCompleteRemoteModels, models, provider, remoteModelIds])
+  }, [hiddenModelIds, models, provider, remoteModelIds])
   const defaultModelIdList = useMemo(() => [...defaultModelIds], [defaultModelIds])
   const staleModelIds = useMemo(() => staleModels.map((model) => model.id), [staleModels])
 
@@ -114,10 +116,10 @@ export function useProviderModelPullReconcile(providerId: string) {
     const sequence = ++loadModelsSequenceRef.current
     const isLatestLoad = () => sequence === loadModelsSequenceRef.current
     setIsLoadingModels(true)
-    setHasLoadedCompleteRemoteModels(false)
+    setHiddenModelIds(null)
     setLoadErrorMessage(null)
     try {
-      const { models, skippedModels = [] } = await fetchResolvedProviderModels(providerId)
+      const { models, skippedModels = [], hiddenModelIds: hiddenIds } = await fetchResolvedProviderModels(providerId)
       if (!isLatestLoad()) return null
 
       const fetched = models.filter((model) => model.name?.trim())
@@ -137,7 +139,7 @@ export function useProviderModelPullReconcile(providerId: string) {
         })
       }
       setFetchedModels(fetched)
-      setHasLoadedCompleteRemoteModels(true)
+      setHiddenModelIds(new Set(hiddenIds))
       return { models: uniqueById(fetched), error: null }
     } catch (error) {
       if (!isLatestLoad()) return null

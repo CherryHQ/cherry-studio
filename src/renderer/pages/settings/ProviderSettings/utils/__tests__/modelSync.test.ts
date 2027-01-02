@@ -37,6 +37,12 @@ beforeEach(() => {
 })
 
 describe('fetchResolvedProviderModels', () => {
+  it('preserves hidden IDs without enriching them as discovered models', async () => {
+    const listing = { models: [], hiddenModelIds: ['gpt-6-3-astra'] }
+    listModelsMock.mockResolvedValueOnce(listing)
+    expect(await fetchResolvedProviderModels('hostlinku')).toEqual(listing)
+  })
+
   it('prefers provider reasoning over an id-heuristic guess for an unregistered model', async () => {
     const providerReasoning = {
       controls: [{ kind: 'effort' as const, values: ['max', 'high'] as const }],

@@ -235,6 +235,12 @@ describe('model connectivity against an HTTP provider', () => {
     }
   )
 
+  it('recognizes a live Hostlinku model even when it has no Priority label', async () => {
+    dbh.db.update(userProviderTable).set({ presetProviderId: 'hostlinku' }).run()
+    const started = await start()
+    expect(result(started.report, 'provider-model-list')?.status).toBe('pass')
+  })
+
   it('uses the selected model endpoint for both the prompt and the actual request', async () => {
     const config = makeProvider({ endpointConfigs: { [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: url } } })
     config.defaultChatEndpoint = ENDPOINT_TYPE.ANTHROPIC_MESSAGES
