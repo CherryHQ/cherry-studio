@@ -28,10 +28,11 @@ export function useTranscriptKeeping(sessionId?: string) {
 
   return {
     on: keep === 'on',
-    /** Absent for the moment before the main process has stored it. `ask` until someone has answered. */
+    /**
+     * Absent for the moment before the main process has stored it. `ask` until someone has answered. Unless it is
+     * `kept`, the disk has at most an earlier save.
+     */
     status: own && !own.problem ? 'kept' : keep === 'on' ? own?.problem : keep === 'ask' ? 'ask' : 'not-kept',
-    /** At most an earlier save is on the disk then, whether or not someone has changed their mind since. */
-    saveFailed: own?.problem !== undefined,
     retrying,
     choose: (on: boolean) =>
       void saveKeep(on ? 'on' : 'off').catch((error: unknown) =>
