@@ -196,7 +196,7 @@ export default function ModelListSyncDrawer({
           </Button>
         </span>
       }
-      bodyClassName="flex flex-col space-y-0 overflow-hidden pt-0"
+      bodyClassName="flex h-full flex-col space-y-0 overflow-hidden pt-0"
       contentClassName="w-[min(calc(100vw-24px),620px)]">
       <ModelListSyncContent
         mode="manage"
