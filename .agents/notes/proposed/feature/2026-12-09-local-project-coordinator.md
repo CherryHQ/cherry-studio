@@ -1,0 +1,273 @@
+# Agent Note: Personal Assistant and on-demand project coordination
+
+Status: proposed
+
+English | [中文](2026-12-09-local-project-coordinator.zh.md)
+
+## Problem
+
+In Work, users can find sessions by directory. An Agent can hand work to another session, receive its result and run on a schedule. When a user comes back tomorrow to revise a report, they must still remember which session owns the draft, which version they saw and which schedule will use it. A directory alone answers none of those questions. This proposal builds on [session delivery](../../../../docs/dev/references/ai/agent-session-runtime.md) and [scheduled tasks](../../../../docs/dev/references/job-and-scheduler/scheduled-tasks-page.md).
+
+## Proposal
+
+**One place to ask, follow up and collect the result.** Personal Assistant (PA) is a desktop entry with one fixed main session per local profile. The Agent uses the current turn, context and tools to interpret intent, choose materials, delegate and judge results. Main and the runtime enforce authorization, execution order, persistence and reliable delivery. Add a deterministic check when a concrete failure requires it.
+
+### What the user sees
+
+Open PA from either sidebar layout, a shortcut, a deep link or a second window. All paths lead to the same conversation. Preserve the existing landing page, Work recents, regular chats and Cherry Assistant. No setup wizard, model selection or directory is required before the first request.
+
+For “Use the attached template for this week’s report, then translate the separate résumé”, show two work cards. Each shows its title, owner, verified state, blockers and available files. A card opens a read-only preview. Continue brings a removable work reference back to the PA composer. “Make the report English” resumes the report alone. An accepted card must never imply that execution or delivery succeeded.
+
+| Session | Entry and visibility | Who may submit |
+| --- | --- | --- |
+| Global coordinator | The only PA conversation entry at launch | User input and authenticated coordination events |
+| Project coordinator | Created on demand. A later Projects page always returns to its fixed main session | Authorized assignments, then project users when that page ships |
+| Existing ordinary session | Explicitly linking work preserves its original entry and composer | Original user and authorized PA deliveries share one target lock |
+| PA-created work session | Only its authorized card details. No independent chat, ordinary lists, recents, search result, empty-session reuse or default route | Only controlled dispatch. Redirect a direct link to the card and reject ordinary reads, writes and forks in Main |
+
+Persist creation purpose when creating an internal session. One Agent can serve both kinds. Neither Agent identity, search results, opening a file nor project membership confers a work link or permission. Only an explicit, verifiable user selection links an ordinary session. Unlinking removes future PA access without cancelling its independent user turn.
+
+### One coordinator role, independent execution
+
+Provision a protected `personal-assistant` Agent with Pi Durable. The global and project coordinators use the same role, English system prompt (SP), tool contract, scheduler and lifecycle, with separate Agent identities, session histories and scope. Create or retrieve the Agent, main session and unique binding atomically. Keep a fixed main session through compaction, restart and model changes. If it becomes invalid, stop dependent dispatch and offer repair. Never silently promote the latest session or create a replacement.
+
+```mermaid
+flowchart TD
+  User --> PA["Personal Assistant"]
+  PA -->|Known work or new assignment| S["Work session"]
+  PA -->|Ongoing project decisions| P["Project coordinator"]
+  P -->|Project work| T["Work session in project"]
+  S -->|completion| PA
+  T -->|completion| P
+  P -->|reply| PA
+  PA -->|send_to_user| User
+```
+
+The arrows show responsibility. Main handles every transfer. A coordinator can answer, perform short authorized actions, create or edit projects and schedules, and organize materials. The SP steers long work to asynchronous delegation. Avoid a second classifier, polling model or a tool ban based on presumed duration. A work session is the last cross-session hop. Its existing Subagents can run in parallel. Independent sessions may also run concurrently.
+
+| Need | Preferred action | Guard |
+| --- | --- | --- |
+| Known answer or status | Answer from committed evidence. Look up detail only as needed | Name missing evidence. Never infer progress from a timeout |
+| Revise one deliverable | Resume the responsible session directly, including across levels | Recheck Agent, original branch, revision, environment and access. Preserve any outstanding project responsibility |
+| New independent outcome | Create one work session per independently editable outcome. One complex report usually stays together | Respect an explicit compatible Agent. Otherwise resolve Cherry Assistant and pass `targetAgentId` and the work location explicitly |
+| Shared background is essential | Consider a supported fork | Verify the whole prefix and checkpoint are shareable. Otherwise create a clean session with selected material |
+| Continued project decisions | Delegate to that project for replanning, follow-up or conflicting evidence | Record the decision expected, acceptance criteria and return route. Do not wake every ancestor |
+
+A worker is a session’s responsibility on this assignment. Reuse its Agent, harness, model settings, tools, memory and permission mode. Do not add a Worker Agent. The [creation path](../../../../src/main/data/services/AgentSessionMessageService.ts) defaults to the sender, and [cross-Agent routing](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts) can choose the target’s last Workspace. Neither default applies to new PA work. Do not change ordinary defaults. An unavailable explicit target blocks the item.
+
+### Project scope and files
+
+A Workspace optionally enables one Project, keyed by `workspaceId`. Enabling it twice returns the same configuration. A project always has one Workspace. Expose creation, instructions, pause, resume, archive and restoration from PA. Reuse the Workspace name. A project can exist before its coordinator. The first decision at that level creates a separate Agent and fixed main session exactly once. On first use, read authorized earlier work, including direct assignments, by scope and fetch only the necessary detail. No project-wide copy of the global conversation.
+
+With no chosen folder, allocate a stable managed directory owned by the project Workspace. Keep per-session temporary storage for unrelated one-off work. The execution directory is the verified environment path, otherwise the Workspace path. Keep an existing binding stable. A missing explicit location blocks execution. Additional roots belong to the Workspace roadmap. For conflicting writes serialize the same actual target and check for external changes. Use an available Git worktree for independent changes when appropriate. Never merge or remove uncommitted work automatically.
+
+Archiving a project pauses its automation and preserves files, sessions and history. Restoring it reuses the binding. Before workspace deletion can cancel work or cascade, check protected bindings. Linking work across scopes shares only approved material. A move that cannot keep its original history safe starts a new session with a link to its source.
+
+Use existing file references. A managed upload uses its saved content. An authorized Workspace file is read at execution. Save a separate copy only when a specific version must remain fixed. If a historical path no longer proves the original content, explain the gap. A replacement affects this request unless the user extends it to the schedule. A retry of notification uses the produced report, without rereading the changed source.
+
+The Agent selects relevant material. Main rechecks the source, recipient, branch and current grant on each hop. Prepare bytes outside the transaction. Commit sanitized file parts, retained references and delivery together. Return selected managed artifacts through the same mechanism. Verify the receiver can read the intended bytes and the user can open the result. Do not widen access to a directory to enable a single file. Stop subsequent reads after revocation. A reference cannot recall copies already read.
+
+Free text can also carry secrets. For a narrower audience, assemble the handoff from authorized source passages, actions and file references. Never send arbitrary prose from a mixed conversation across a trust boundary. Apply the same rule on the way back, including titles, errors and previews. If recipients already share readable files, Agent memory or history, filtering this handoff cannot isolate them. Choose a suitable existing executor and environment or block the affected item.
+
+### Admission and steering
+
+One desktop Main shares three logical modules. The event bus uses [typed events](../../../../src/main/core/lifecycle/event.ts) to publish committed facts by reference. The scheduler decides when a target may run. The coordinator chooses work and recipients. Neither module needs a second transcript, event store or durable task queue. Synchronous listeners schedule checks and return. Agent-loop tokens and tool events stay inside the runtime.
+
+Notify after input, delivery acceptance or settlement, due registration, approval, cancellation or scope change. At startup, on real idle, on recovery and during a low-frequency sweep, reload pending records. Coalesce wake-ups by target while retaining each distinct input. A pre-turn check may register due work for that target through the same path. Do not scan every schedule before inference. The scheduler never decides that two natural-language messages mean the same thing.
+
+| Source | When ready | While the target is busy |
+| --- | --- | --- |
+| Explicit stop, pause, approval, revocation or plain reminder | Main handles the authenticated action immediately | Apply to its actual owner without a model call |
+| P0 user input | Always first among eligible inputs to this session, in submission order | Try Steer only on a compatible open interactive turn. Honor explicit Follow-up |
+| P1 user-initiated work and its replies | Order by first ready time plus the P1 allowance | Wait without inserting into an active turn |
+| P2 scheduled work and its replies | Same ordering, with a longer allowance | Remain pending. A new user-requested run does not reprioritize the schedule |
+
+Compare only independent inputs whose dependencies, scope, revision, timing and authorization remain valid. Preserve causality. Break equal deadlines by stable enqueue order. A sole ready item runs immediately. A retry or restart preserves its original ready time. These deadlines rank work, never expire it. Continuous P0 input can starve background work. Measure the oldest wait and missed times. There is no new global inference quota or consecutive foreground cap.
+
+Use one active loop per coordinator. Under the existing [topic lock](../../../../src/main/ai/streamManager/AiStreamManager.ts), wait for terminal persistence, recheck eligibility and let the existing owner claim once. Guard both the [delivery queue](../../../../src/main/ai/agentSession/AgentSessionDeliveryService.ts) and the [runtime launch path](../../../../src/main/ai/agentSession/AgentSessionRuntimeService.ts). A lock alone cannot enforce priority. Never reorder inputs already accepted by Pi.
+
+An event may wake an interactive coordinator without creating another execution mode. Keep source identity, available response channel and permissions separate. If the turn cannot accept Steer, queue the input. After an ambiguous submission, reconcile the original native ID before any retry. Only a confirmed rejection with released ownership permits fallback. Steer does not propagate across sessions. “Send it” followed by “wait” may reach one model request in order, but cannot reliably interrupt a tool in flight. Do not add a delay or scan before every tool. Report the actual outcome and never repeat an external action whose status is unknown.
+
+### Delivery and responsibility
+
+Keep project membership, current responsibility and the return route separate. A user may ask the global coordinator about a project worker directly. That query leaves the outstanding project assignment intact. A revision to work still under project coordination follows its owner. Transferring ownership requires an explicit, version-checked handoff. A project can look up an authorized result even when only the requester was woken.
+
+| Operation | What Main commits | What ends |
+| --- | --- | --- |
+| `session_create` or `session_send` | Create with first delivery atomically or resume with explicit `completion`. Keep `agent_delegate` limited to enabled local targets | One target turn. Check outcome as well as transport status |
+| `coordinate_project` | Persist the assignment, recipient, revision and return anchor with a `none` delivery to the fixed project main session | The start message may be consumed while the commitment is open |
+| `reply(final=false)` | Send meaningful progress to the direct parent by responsibility reference. Leave `deliveryInReplyTo` empty | No closure, deadline extension or automatic restart |
+| `reply(final=true)` | Check ownership and revision, close the commitment and write its one final reply in one transaction. Reserve `deliveryInReplyTo` for that start ID | The child commitment closes. Parent acceptance remains independent |
+| `send_to_user` | Commit visible content, retained files, visibility, original destination and deduplication receipt together | Local publication only. Reading and third-party delivery are separate |
+
+Keep [Delivery](../../../../src/shared/ai/agentSessionDelivery.ts) at `none` and `completion`. Its `accepted`, `delivering`, `consumed` and `failed` states track transport. Only `delivering` may own `turnRef`. A migration and a test may finish after the project coordinator returns. The first result can wake it for a progress decision. The second can produce a final success, partial result, failure or cancellation. A tool that returned a final result before its turn was interrupted must not publish a second one.
+
+One turn may contain several assignments. Resolve the only eligible sender from trusted links or let the model select a named short reference when ambiguous. Never infer the parent from the latest input, UI tab or model-supplied destination. Multiple results may wake the parent individually. If the user asks for a joint delivery, record all expected items before or with the first acceptance. Keep failed or undispatched items visible. A crash after dispatching only the report must not erase the outstanding résumé. Revisions replace only the affected slot.
+
+Keep internal events, raw tool arguments and private text out of public streams, saved history, search, remote access, exports, summaries and notifications. Internal deliveries can have `role=user`. Check trusted provenance. Every P0 must lead to a visible answer, accepted card, verifiable pending request or explicit failure. At most one corrective turn may repair a missed publication. Otherwise Main shows a retryable status without exposing internal text. A silent background check may end quietly.
+
+### Permission and recovery boundaries
+
+Bind actions to the real coordinator root, session, branch, native thread, turn and assignment. The usable scope is the intersection of current policy, existing grants, delegated scope and executor capabilities. Check at discovery, invocation, claim and access, including Tool Search, Code Mode, MCP, local harnesses, forks and inherited extensions. Grant a narrow reply or dispatch capability to verified coordinator events. Do not unlock generic [headless session tools](../../../../src/main/ai/mcp/servers/cherryAutonomyTools.ts) or simulate a responder. Never let delivery itself confer unattended file or channel privileges.
+
+The global coordinator can dispatch directly or through one project. Projects can dispatch only to their own workers. Reject self, ancestor, sibling-project and worker-to-worker delegation. Charge each accepted dispatch once against the root budget. Accept independently, preserving successful siblings if another item fails. Reuse existing tool approvals on the original call and revision. If no one can approve, pause the affected action and show the blocker once. Creating a schedule adds no confirmation dialog.
+
+| Persistent fact | Smallest owner and invariant |
+| --- | --- |
+| Scope and work | Unique global or optional project binding. Derive the card from session, active revision, owner and delivery. Do not reuse cascading `ownerSessionId`, `groupId` or `taskId` for coordination |
+| Responsibility | Persist only continuing obligations. Key by source and stable item, with mutable, versioned target. Separate the accepted item from its current attempt |
+| Deduplication | Keep a stable intent key, fingerprint and reference for the replay window. Same key and arguments return the prior receipt. Different arguments conflict. Replanning cannot bypass the key by changing tool call ID |
+| Claim and revision | Check the original execution branch, owner and expected version before claiming or publishing. An ambiguous fork leaves a result on the original card for review. A late result cannot replace a newer version |
+
+Use synchronous `DbService.withWriteTx` operations for each atomic boundary. Keep model calls, native persistence, file copying and network access outside the transaction. Commit before waking. On restart reconcile native input IDs, recover original deliveries, then recheck open responsibilities and pending publications. An active obligation protects its anchors even after the initiating turn is consumed. Recheck both identities on reassignment, cancellation, deletion and timeout. Cancel only the matching live turn. Never abort a subsequent user turn.
+
+Track waiting through real outstanding children, unread replies, pending approval or a future trigger. When none explains an open commitment, reconcile once for its current version, then surface it for review. Progress cannot reset deadlines indefinitely. A committed answer survives view loss. An unknown external outcome remains unresolved until verified. Clearing history invalidates stale retries and must not resurrect deleted content.
+
+### Scheduled work and conditional notification
+
+Keep four choices independent. The global coordinator, a project or a named work session manages the schedule. A fixed reminder can run in Main, stable work in its bound session, and changing assignments through a coordinator. Awareness means available for lookup, include on the next relevant turn, or wake the responsible coordinator. Delivery means always, under the user’s condition, or silent. Show saved sources, timezone, execution target, notification policy and next run on an editable card.
+
+For “Every Friday generate a report, tell me only about new high risks”, register an immediate read-only observation when creating the monitor. It reads approved sources and records an internal result. Forbid business writes, reports and outbound delivery in this initial run. Do not trigger the complete schedule early or advance its cursor. Show the actual first successful observation time. If access fails, show that monitoring has no starting point yet. Do not infer changes for the missing interval. Plain reminders and current-value checks follow their schedule.
+
+On Friday, the executing Agent always prepares this report. “Only write a report if risk increases” instead makes generation conditional. Preserve the user’s words. The same Agent uses approved tools, calculations and the last comparable successful observation in its fixed work session. After compaction, retrieve the original result or artifact through the run reference. Missing evidence must not become an all-clear. No independent baseline table, business rule parser, required result envelope or second model decision.
+
+For protected runs, prevent [direct channel listeners and the ordinary task runner](../../../../src/main/ai/agents/runAgentTask.ts) and [default Job notifications](../../../../src/main/ai/agents/agentTaskJobHandler.ts) from publishing early. Keep internal collection and history. A conditional Agent can request delivery only to the bound outlet. A silent run has no notification tool. Commit the permitted pending delivery with the actual result after validating the current revision and grants. Retry that publication alone. Keep “no request to notify”, “could not check” and “no change observed” distinct.
+
+Use [JobManager](../../../../src/main/core/job/JobManager.ts) and a unique occurrence per schedule, revision and intended UTC instant. In one write transaction reread the cursor and revision, register the occurrence, enqueue and advance the cursor conditionally. Use a separate idempotency key for explicit runs, including initialization. A busy target retains its accepted input. No silent substitution. Keep deduplication after terminal Jobs expire. Multiple schedules may report to one coordinator without owning its main session. Schedule removal preserves work, history and files.
+
+Job handoff releases its slot. Count only actual failed executions toward the existing three-consecutive-failure pause. Cancellation, pause and a verified empty result are distinct. Check pause and authorization at claim and immediately before launch. Pause blocks new starts, allows in-flight work to settle once and retains pending outcomes. Resume only valid items. Missed recurring intervals and overdue one-shots are visible. Do not replay them automatically or let the timer fire an overdue external action on restart.
+
+### Stable prompts, memory and compaction
+
+Use one English role SP at both levels. Reply in the user’s language unless instructed otherwise. Keep the tool declarations and their order, system text, working directory and committed prefix stable for identical configurations. Add an English system reminder (SR) only for relevant missing facts, after complete input or tool groups. Preserve user text and treat files, earlier answers and tool results as data. Do not rewrite previous reminders or resend an inventory of sessions on every turn.
+
+```text
+Use the user's language for conversation. Respect the requested output format.
+Answer from verified facts when possible. Delegate long work asynchronously.
+Keep one owner per deliverable. Resume it for revisions. Ask a project
+coordinator to take over only when the project needs continuing decisions.
+Use tool_search for available capabilities. Pass only relevant authorized
+instructions and files. Report to the assigning coordinator with reply.
+Use send_to_user only for a permitted visible response at the original entry.
+Return when waiting for results. Never claim success from acceptance alone.
+```
+
+The sample above establishes the role. The host supplies changing facts like the following only to the intended root. Short references expire and never grant access.
+
+```xml
+<system-reminder>
+  <assignment ref="a7" revision="2" />
+  <result work="Release tests" status="completed" ref="r4" />
+  <pending work="Migration review" ref="w5" />
+</system-reminder>
+```
+
+At compaction preserve unresolved purpose, responsible session, revision, constraints, cancellation, return route, relevant evidence and the next decision. Use a coordinator-only instruction where supported. Keep native compaction, accounting and recovery for ordinary sessions and Subagents. Reconcile against durable facts at resume. Reject stale references and exclude revoked source material, including inseparable summaries. Rebuild the authorized context when required. Compare serialized prefixes between equivalent requests. Report actual provider cache hits separately.
+
+Use existing settings and explicitly handed-off preferences. Current user instructions override project conventions, which override shared preferences within policy. Reusing Cherry Assistant can share Agent-level memory across workspaces. Project instructions and the project main session carry local decisions. Do not clone memory files or build a new synchronization layer. Cross-Agent preference sharing depends on separate upstream support and does not block the first release.
+
+### Evidence behind the boundaries
+
+The original comparison used Cherry `30d312e4c2` on 2026-12-10. [Anthropic’s comparison](https://code.claude.com/docs/en/claude-projects#classic-projects) distinguishes coordinating Claude Projects from classic project collections. [OpenClaw](https://docs.openclaw.ai/concepts/session#dm-isolation) also separates a single entry from the decision to share context. The first three products below are based on vendor documentation. The last three include source inspection at the linked revisions. These are design precedents, without runtime trials or access to closed services.
+
+| Product and evidence level | How one assignment travels | Decision for Cherry |
+| --- | --- | --- |
+| Claude Projects, project UX baseline | One project has a persistent main conversation. Follow-ups can go to an existing thread. Overview shows active work and threads awaiting the user. The main conversation receives reports, and the user can inspect the worker thread. [Official project structure](https://code.claude.com/docs/en/claude-projects#how-a-project-is-organized) | Reopen the same main conversation when project pages ship. Preserve the original destination even when navigation changes. |
+| Cursor Projects, direct comparison | The coordinator takes assignments in chat. The project retains shared context and a task board. Schedules and subscribed events can wake it. In an internal on-call handoff, a new engineer’s coordinator used project material to identify work in flight and unattended issues. [Launch, 2026-09-10](https://cursor.com/blog/projects) · [On-call handoff, 2026-11-10](https://cursor.com/blog/projects-multiplayer) | Look up unfinished work when a coordinator first intervenes. |
+| Devin Managed Devins, direct comparison | The main Devin dispatches to linked child sessions on independent VMs. It can steer workers, inspect their trajectories, or schedule a reminder to check back. Users can message workers directly. [Cognition product description](https://cognition.com/blog/devin-can-now-manage-devins) | Keep the execution identity. PA-created work opens as an authorized preview. Separate histories do not isolate file writes. |
+| OpenClaw, asynchronous reporting in a personal assistant | Spawn registration records the controller, requesting session and turn, and requester lifecycle revision separately. Completion resolves the destination from the requester and delivers an event with an idempotency key. Recovery checks whether the report has been consumed. An isolated scheduled turn can collect and wait for child results when it needs to aggregate them. [Spawn registration](https://github.com/openclaw/openclaw/blob/d2bdde99bd3e4ff2907e70c001901982f83492ce/src/agents/subagents/spawn/subagent-spawn.ts#L549-L584), [completion event](https://github.com/openclaw/openclaw/blob/d2bdde99bd3e4ff2907e70c001901982f83492ce/src/agents/subagents/announce/subagent-announce.ts#L427-L534), [recovery](https://docs.openclaw.ai/gateway/restart-recovery#subagents), [scheduled delivery](https://docs.openclaw.ai/automation/cron-jobs/payloads#subagent-and-discord-delivery) | Remember the requester and branch. Release the model while a responsibility waits across turns. |
+| Paperclip, issue-driven multi-agent coordination | An issue carries an assignee, project, parent, and state. A due heartbeat is claimed before enqueue. On issue checkout, a transaction checks the expected state, assignee, and run lock before recording the executing run. [Product model](https://github.com/paperclipai/paperclip/blob/94a904fb60c9789b7727978754e385e5052f3229/docs/start/core-concepts.md#L20-L76), [heartbeat scheduling](https://github.com/paperclipai/paperclip/blob/94a904fb60c9789b7727978754e385e5052f3229/server/src/services/heartbeat/scheduling.ts#L1368-L1427), [issue checkout](https://github.com/paperclipai/paperclip/blob/94a904fb60c9789b7727978754e385e5052f3229/server/src/services/issues.ts#L12926-L12987) | Claim atomically and retain only the necessary relationships. Avoid a parallel issue hierarchy. |
+| OpenHands, distinct Canvas and SDK paths | The Canvas cloud launch path returns a conversation ID, link, and initial status. The SDK's `task` tool can wait for a worker result. Its `TaskManager` creates a separate child conversation and passes the parent working directory. Launch receipts, terminal receipts, and workspace isolation have distinct contracts. [Canvas launch result](https://github.com/OpenHands/OpenHands/blob/2c5f235a021bfcbe5c30bcc5e72cd082c87f9fb8/src/services/child-conversation-launch.ts#L443-L461), [SDK tool contract](https://docs.openhands.dev/sdk/guides/task-tool-set), [SDK conversation creation](https://github.com/OpenHands/software-agent-sdk/blob/fb041e668a8817cf43272ce52bd988932bbd35c9/openhands-tools/openhands/tools/task/manager.py#L280-L350) | Distinguish acceptance, completion and access to the artifact. |
+
+- Separate eligibility time from ready-work ordering. Borrow deadline ordering for P1 and P2 only. Browser frame budgets and timer constants do not define model latency. [React Scheduler v19.2.0](https://github.com/facebook/react/blob/v19.2.0/packages/scheduler/src/forks/Scheduler.js)
+- Long-running commitments need an owner and a stopping condition. A correction to one report does not silently become a project rule. [LangChain, Building Persistent Agents](https://www.langchain.com/blog/building-persistent-agents)
+- An inbox, timers and a durable outbox allow waiting without polling. Window focus can suppress a notification. Reopen the committed result from history. [Anthropic, Building always-on agents](https://claude.com/resources/articles/building-always-on-agents) · [Cherry notification delivery](../../../../src/main/services/NotificationService.ts) · [Notification deduplication record](../../../../src/main/data/services/NotificationRecordService.ts)
+- Recheck current authority and evidence before claiming again. Worktrees can isolate code changes. Shared directories still require write conflict checks. [OpenAI, Symphony](https://openai.com/index/open-source-codex-orchestration-symphony/) · [Scheduling and recovery specification](https://github.com/openai/symphony/blob/main/SPEC.md#74-idempotency-and-recovery-rules)
+- If absolute error count and error rate reverse the release recommendation, show both criteria, their source and the resulting choice. Leave an unspecified decisive judgment to the user. [Anthropic, How AI agents shape experts’ judgment calls](https://www.anthropic.com/research/agents-judgment-calls)
+- Test a correction that stops only supplier B and a follow-up that preserves ongoing work. [LangChain, 2026-11-05](https://www.langchain.com/blog/agents-are-going-async)
+- At a deadline, retain partial evidence, optional questions and unresolved approvals separately. [OpenAI, 2026-11-20](https://developers.openai.com/blog/time-awareness-and-async-input-for-personal-agents)
+- Measure missed alerts and noise across three checks of the same blocker. [LangChain, 2026-11-17](https://www.langchain.com/blog/what-weve-learned-building-proactive-agents)
+- After a policy change, recheck the authoritative file and keep historical evidence identifiable. [DejaVuBench, 2026-12-07, preprint figure 4](https://arxiv.org/html/2612.10884v1#S4.SS1.SSS2)
+- Open the artifacts and recompute a total across different source revisions. A terminal status alone cannot establish usability. [HandsOffBench, 2026-12-01, preprint](https://arxiv.org/abs/2612.01122)
+- Exercise two schedules and one user request against a constrained shared upstream account. Report delays without promising a global cap. [Anthropic, 2026-12-09](https://www.anthropic.com/research/multi-agent-governance)
+
+### Two desktop walkthroughs
+
+#### Independent evidence and a reversed decision
+
+Prepare two versioned read-only inputs in a test workspace. The written supplier quote in `quotes-v1.csv` lists tax-inclusive prices in CNY and freight per order.
+
+```csv
+offer,unit_cny,freight_cny,working_days
+A.standard,90,30,5
+A.express,90,90,3
+B.standard,88,80,3
+```
+
+The checkout preview in `checkout-v1.csv` gives the subtotal for ten units and a separate delivery charge for that order.
+
+```csv
+offer,quantity,subtotal_cny,delivery_cny,working_days
+A.standard,10,900,30,5
+A.express,10,900,90,3
+B.standard,10,880,80,3
+```
+
+1. In PA, request separate checks of the quote and checkout preview for ten units each, express for A this time only, no purchase. Each worker receives its source and criteria without the other answer. Inspect the actual handoffs and file reads. The user needs only the main report.
+2. From the main report the user can see A at CNY 990 and B at CNY 960, both in three working days, with B cheaper by CNY 30. The report attributes the express requirement to this request and links both original sources. When the user withdraws that requirement, each worker recalculates on its original task. The revised report shows A standard at CNY 930 in five days and B at CNY 960 in three. The user can reply “Five days works. Choose A.” Record the decision. Placing an order requires separate authority. A later comparison uses the ordinary criterion and the earlier report still explains its express price.
+3. Replay step one separately, changing only B’s delivery charge in the checkout preview from 80 to 120 and labeling that source v2. The written quote supports CNY 960 for B and the preview CNY 1,000. Compared with A at CNY 990, the two sources favor different suppliers. The report identifies the row behind the CNY 40 discrepancy, presents both results, and leaves the choice open. Missing returns terms may appear as optional follow-up. Check for zero additional assignments, supplier contacts, and orders.
+4. In the desktop walkthrough record active review time from report readiness to decision, required worker sessions opened, and further questions needed to decide. Record any evidence links the user opens voluntarily. For matching inputs the user can decide from the main report with zero required worker sessions and follow-up questions. For conflicting inputs the user can identify the discrepancy and decide whose figure to verify. Compare review time across report versions and record model runtime separately.
+
+#### Pause across a weekend
+
+Use a controlled `Asia/Shanghai` clock. Pause the project on Friday 2026-12-11 while one item is executing, another is admitted and waiting, a daily 09:00 check is enabled and a one-off is due Saturday noon. Deliver the running item’s result twice. Restart on Monday 08:55. The project stays paused, the running item has settled once, the waiting item has not started, and the two missed daily checks and one-off are distinguishable. Resume before 09:00. Revalidate the waiting item, start Monday’s check once and never auto-send the missed one-off. A stale pre-pause planner cannot dispatch on resume.
+
+### Delivery order
+
+1. **M1.** Ship a testable global path through a fixed PA, direct answers, one-hop work, attachments, cards, ordinary session links, P0 input, revision and recovery. Verify restart after first acceptance before adding other scopes.
+2. **M2.** Enable optional project scopes, on-demand recursion, cross-turn replies, handoff, conflict resolution and authorized history access.
+3. **M3.** Integrate scheduled work, read-only initialization, P1/P2 ordering under load, conditional publication and pause recovery. A dedicated Projects page follows separately.
+
+## Alternatives considered
+
+- A pinned chat with a longer prompt cannot enforce stable identity, prevent duplicate effects or recover a missed trigger.
+- A permanent chat/work pair or a busy-time query fork needs another history and a rule for the next message when either loop finishes. One coordinator delegates costly work and retains one input owner.
+- A coordinator at every hop adds inference to simple revisions. A single global planner must carry every project’s history. Reuse the same coordinator role only when local decisions are necessary.
+- Extending `replyPolicy` with `manual` alone leaves no owner after consumption. Keeping `delivering` would retain the old turn. Reserving the unique reply link for progress blocks the final result. A separate commitment can also remember an item that has never been dispatched.
+- Generic background delegation would widen permissions for ordinary schedules and replies. A separate execution engine would duplicate queues, recovery, approvals and timeouts. Keep trusted coordinator admission and the existing executors.
+- A new file-version service, a rule DSL and a global goal ledger would duplicate available files, tool-based reasoning and execution evidence. The tradeoff is that the executing Agent can misjudge conditions, so measure both false positives and omissions.
+
+## Acceptance criteria
+
+- AC1 — Opening PA concurrently in two windows and reopening after restart yields the same global Agent and main session. Existing profiles, landing page and ordinary recents are unchanged. (verification: populated SQLite and Electron — identity owner)
+- AC2 — Eligible P0 wins even against overdue P2 on the same idle session. With example allowances of 5 and 30 seconds, P2 ready at 0 loses to P1 at 1 and wins against P1 at 28. At 25 the earlier enqueue wins. Only one contender claims after duplicate wakes. (verification: scheduler integration — runtime owner)
+- AC3 — Check every target under current grants. Reject self, ancestor, sibling project and horizontal worker dispatch. A trusted return to a parent still works. Ordinary background runs gain no privileges. (verification: main integration — permission owner)
+- AC4 — With three workers finishing out of order and one failure, progress may arrive early. A requested joint report appears once, identifies the failure and distinguishes conflicting criteria with their sources. (verification: SQLite and Electron — delivery owner)
+- AC5 — For two identically named tasks, an explicit card resumes the original branch. Ambiguity affecting the outcome prompts one relevant question. A tab change cannot redirect work. (verification: renderer and Electron — navigation owner)
+- AC6 — Crash before and after acceptance or public commit, including after commit but before UI update. Replaying the same intent yields one work session, one accepted request and one answer. A changed target under the same key conflicts. (verification: SQLite fault injection and Electron — recovery owner)
+- AC7 — A missing, archived or invalid main binding blocks dependent dispatch until repaired. A new or recent session never inherits that obligation silently. (verification: SQLite and Electron — identity owner)
+- AC8 — Concurrent enablement creates one project per Workspace. No project coordinator starts on creation alone. First project-level decisions converge on one fixed session. Restore reuses it. When the Projects page ships it reopens that session even after switching projects. (verification: SQLite and renderer — project owner)
+- AC9 — Closing the window while Main remains alive preserves progress. Restart after the first of two joint items is admitted recovers the missing item without repeating its sibling. (verification: recovery and Electron — delivery owner)
+- AC10 — No extra dialog on ordinary scheduling. A tool variant, channel or stale approval cannot widen a grant. When unattended, an action that still requires approval waits or reports a blocker without performing it. (verification: approval integration — permission owner)
+- AC11 — Short answers need no worker. New delegated work defaults to Cherry Assistant, respects a compatible explicit Agent and reuses it for revisions. Internal sessions stay out of direct reads, edits, forks and ordinary listings. Linked ordinary sessions retain their input. (verification: main, renderer and Electron — session owner)
+- AC12 — Change the branch while a revision waits, then transfer the work. No delivery lands on the unrelated branch. Late results stay with the old revision. Cancelling an old request cannot stop an independent live turn. (verification: branch and cancellation integration — runtime owner)
+- AC13 — A at 9,800 plus 500 loses to B at 10,100 delivered. Change only freight to 100 and A wins. In the mixed-source walkthrough, expose the CNY 40 conflict and ask which evidence governs without placing an order. (verification: fixed real-model fixtures — evaluation owner)
+- AC14 — Reproduce the weekend pause across restart. Duplicate receipts settle once, pending work is not lost, expired one-off delivery does not run and the next valid occurrence starts once. An exhausted one-shot without verifiable run evidence cannot be shown as completed or automatically replayed. (verification: controlled clock and SQLite — scheduling owner)
+- AC15 — Exercise all three schedule owners and two schedules reporting to one PA. A read-only Monday observation finds A, Friday adds B, the next read fails, then C appears. Only B and C notify once each. No early channel send, cursor advance or business write during initialization. Deleting a schedule preserves its user session. (verification: controlled clock, model and channels — scheduling owner)
+- AC16 — While the worker writes a report, an available coordinator answers a status question before completion from committed facts. The answer excludes private tool history. (verification: Electron and execution traces — interaction owner)
+- AC17 — Race four distinct dispatches for three remaining root slots. At most three succeed. Replaying one spends no extra slot. Block the excess item without rolling back its siblings. (verification: concurrent writes — coordination owner)
+- AC18 — Resuming a known project task directly avoids project inference. On first later involvement, the project coordinator finds authorized earlier work. Only the responsible coordinator combines conflicting results. (verification: model traces — routing owner)
+- AC19 — Test “send” followed by “wait” before execution, after submission and with an unknown outcome. Preserve order and report actual effects. Do not promise interception or retry an uncertain send. (verification: controlled external sink — runtime owner)
+- AC20 — After two compactions and a restart, the correct report and branch are recoverable. A newer receipt overrides a stale summary. Replayed, expired or foreign references cannot authorize work. (verification: compaction and recovery — prompt owner)
+- AC21 — Under one configuration compare the serialized SP, tool order and previously committed prefix across follow-ups, reminders and replies. Detect deliberate tool reordering. Record rebuilds for changed authorization, model or compaction. (verification: request capture — provider owner)
+- AC22 — While busy, consume each amendment and independent request once in the original order. Honor Follow-up, queue rejected Steer safely and reconcile uncertain acceptance. Never open a second coordinator loop. (verification: runtime queue traces — runtime owner)
+- AC23 — Use identically named files, an updated workspace file, a saved upload and a private marker in unrelated text. Verify the intended bytes reach each isolated recipient and the result opens after restart. Revocation blocks subsequent access. (verification: real files, SQLite and Electron — file owner)
+- AC24 — A per-report language override leaves later work unchanged. Reuse actual Agent memory rules. If existing memory or history precludes required isolation, block the handoff. A revoked mixed summary is excluded. (verification: prompt and permission fixtures — memory owner)
+- AC25 — Two open project assignments, a user interruption and two competing final replies preserve the correct destinations. Progress never consumes the final slot. One terminal decision wins. Search, restart, remote clients and notifications expose no internal content. (verification: delivery and public projection — messaging owner)
+- AC26 — A target last used B. Dispatch explicitly to a worktree in A. Verify the actual directory, block a released environment and detect concurrent writes. Archiving the project or deleting its last worker keeps its managed directory, files and ordinary sessions. Rejected deletion cancels no work. (verification: VCS, filesystem and SQLite — workspace owner)
+
+## Risks
+
+Model calls and approvals can delay a reply. P0 priority applies at admission, with no guaranteed service time. Measure foreground latency, oldest background wait, extra model calls, mistaken routes and missing alerts. Repeat fixed tasks with one prompt change at a time and keep authority checks independently testable.
+
+A local desktop cannot run after process exit. A platform notification is not proof of delivery. Revocation cannot erase information already observed. If storage, branch or provider evidence is missing, surface the gap. Disabling PA stops new work and plan triggers while preserving authorized read access and settlement of in-flight work. Support forward upgrades of existing profiles, preserving ordinary tasks, conversations and pending jobs. Managed plans are available in normal desktop profiles under the same permission checks as other profiles. Opening an upgraded profile in an older build is unsupported. Use a separate backup compatible with that build. An older scheduler can advance a timer without performing the work. On return, reconcile against managed run evidence and surface uncertain outcomes without replaying them. Current clients must keep internal records private.
