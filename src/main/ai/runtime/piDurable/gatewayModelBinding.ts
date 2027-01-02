@@ -33,6 +33,7 @@ import { resolveReplayRouteId } from '../../provider/sdkConfig'
 import { needsPlainToolReasoning, ToolContinuationRouteError } from '../../replay/routePolicy'
 import { resolveAgentContextWindow } from '../agentContextWindow'
 import type { AgentRuntimeConnectInput } from '../types'
+import { resolvePiCompactionSettings } from './piCompactionSettings'
 import { loadPiAi, loadPiApiStreamSimple, loadPiSdk } from './piSdk'
 import {
   getForeignPiToolOrdinals,
@@ -334,16 +335,20 @@ export async function createPiGatewayModelBinding(
   }
   const registered = modelRuntime.getModel(providerName, modelId)
   if (!registered) throw new Error(`Pi gateway model ${modelId} was not registered`)
-  // Pi normally reserves 16K plus 32K for background compaction. Even the first tool
-  // exchange can cross both thresholds in a local 32K slot.
-  const reserveTokens = Math.min(16384, Math.floor(registered.contextWindow / 8))
+  // Pi normally reserves 16K plus 32K for background compaction, which a small window cannot afford: even the
+  // first tool exchange crosses both thresholds in a local 32K slot. Size that slot's reserve and retained
+  // tail from the model itself.
+  // Only a local slot is Cherry's to size: it owns that model's window, and it schedules no background
+  // compaction of its own. A remote model keeps Pi's defaults, because overriding them would stack Cherry's
+  // reserve on top of Pi's background compaction and start summarizing mid-turn.
+  const { reserveTokens, keepRecentTokens } = resolvePiCompactionSettings(model)
   const compaction =
     provider.id === LOCAL_LLM_PROVIDER_ID
       ? {
           modelOverrides: {
             [registered.provider + '/' + registered.id]: {
               reserveTokens,
-              keepRecentTokens: reserveTokens,
+              keepRecentTokens,
               backgroundTokens: 0
             }
           }

@@ -443,9 +443,47 @@ it('keeps space for the first local tool result and its answer in a 32K slot', a
   const policy = binding.compaction?.modelOverrides?.[binding.model.provider + '/' + binding.model.id]
   expect(policy).toBeDefined()
   const available = binding.model.contextWindow - policy!.reserveTokens! - policy!.backgroundTokens!
-  expect(available).toBeGreaterThan(24576)
+  // A local slot runs no background compaction, and both budgets come from the model's window.
+  expect(policy!.backgroundTokens).toBe(0)
   expect(policy!.reserveTokens).toBeGreaterThanOrEqual(4096)
-  expect(policy!.keepRecentTokens).toBeLessThan(8192)
+  expect(policy!.keepRecentTokens).toBeGreaterThanOrEqual(4096)
+  expect(available).toBeGreaterThan(policy!.keepRecentTokens!)
+})
+
+it('leaves a non-local provider on the Pi compaction defaults', async () => {
+  const provider = ProviderSchema.parse({
+    isEnabled: true,
+    apiKeys: [],
+    authType: 'api-key',
+    settings: {},
+    id: 'window-fixture',
+    name: 'Window fixture',
+    reportsActualCost: false,
+    defaultChatEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+    endpointConfigs: {
+      [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: {
+        adapterFamily: 'openai-compatible',
+        baseUrl: 'https://upstream.invalid'
+      }
+    }
+  })
+  const model = ModelSchema.parse({
+    isEnabled: true,
+    isHidden: false,
+    supportsStreaming: true,
+    id: 'window-fixture::small-window',
+    providerId: provider.id,
+    name: 'Small window',
+    apiModelId: 'wire-model',
+    contextWindow: 32768,
+    maxOutputTokens: 8192,
+    capabilities: []
+  })
+  registerGatewayModels(provider, [model])
+  const binding = await createPiGatewayModelBinding({ sessionId: 'session-1' }, provider, model)
+  // Cherry sizes compaction only for the local slot. A remote model keeps Pi's budgets, because adding Cherry's
+  // reserve on top of Pi's background compaction makes it summarize mid-turn on a small window.
+  expect(binding.compaction).toBeUndefined()
 })
 
 it.each([{ capabilities: ['image-recognition'] }, { capabilities: [], inputModalities: ['image'] }])(
