@@ -259,4 +259,160 @@ describe('ChannelAdapterListener', () => {
     alive = false
     expect(listener.isAlive()).toBe(false)
   })
+
+  describe('partial replies', () => {
+    type PartialAdapter = ChannelAdapter & Required<Pick<ChannelAdapter, 'sendPartialReply'>>
+
+    function setup(overrides: Partial<ChannelAdapter> = {}) {
+      const adapter = makeAdapter({
+        onTextUpdate: undefined,
+        sendPartialReply: vi.fn().mockResolvedValue(true),
+        ...overrides
+      }) as unknown as PartialAdapter
+      const listener = new ChannelAdapterListener(
+        adapter,
+        'chat-1',
+        { replyToMessageId: 'in-1' },
+        { partialReplies: true }
+      )
+      const open = (partId: string, text: string, kind: 'text' | 'reasoning' = 'text') => {
+        listener.content.part({ type: 'part-open', messageId: 'reply', partId, pos: 1, kind })
+        listener.content.part({ type: 'part-append', partId, text })
+      }
+      const finish = (partId: string) => listener.content.part({ type: 'part-finish', partId })
+      const write = (partId: string, text: string) => {
+        open(partId, text)
+        finish(partId)
+      }
+      const partials = () => vi.mocked(adapter.sendPartialReply).mock.calls.map(([, text]) => text)
+      const finals = () => vi.mocked(adapter.sendMessage).mock.calls.map(([, text]) => text)
+      return { adapter, listener, open, finish, write, partials, finals }
+    }
+
+    it('sends each finished part while the turn runs and only the rest when it ends', async () => {
+      const { adapter, listener, open, finish, write, partials, finals } = setup()
+
+      open('a', 'Checking the logs')
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(partials()).toEqual([])
+
+      finish('a')
+      open('why', 'private reasoning', 'reasoning')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(adapter.sendPartialReply).toHaveBeenCalledWith('chat-1', 'Checking the logs', { replyToMessageId: 'in-1' })
+
+      write('b', 'Found it')
+      await vi.advanceTimersByTimeAsync(1000)
+      write('c', 'Fixed')
+      await listener.onDone({ status: 'success' })
+      await vi.runAllTimersAsync()
+
+      expect(partials()).toEqual(['Checking the logs', 'Found it'])
+      expect(finals()).toEqual(['Fixed'])
+    })
+
+    it('sends nothing at the end when every part was already delivered', async () => {
+      const { listener, write, partials, finals } = setup()
+      write('a', 'All of it')
+      await vi.advanceTimersByTimeAsync(1000)
+      await listener.onDone({ status: 'success' })
+      expect(partials()).toEqual(['All of it'])
+      expect(finals()).toEqual([])
+    })
+
+    it('still marks a stopped turn whose text was already delivered', async () => {
+      const { listener, write, finals } = setup()
+      write('a', 'Half done')
+      await vi.advanceTimersByTimeAsync(1000)
+      await listener.onPaused({ status: 'paused' })
+      expect(finals()).toHaveLength(1)
+      expect(finals()[0]).not.toContain('Half done')
+    })
+
+    it.each([
+      ['withholds', () => Promise.resolve(false)],
+      ['fails to send', () => Promise.reject(new Error('offline'))]
+    ])('keeps a part the adapter %s for the final message and stops trying', async (_name, send) => {
+      const { adapter, listener, write, finals } = setup({ sendPartialReply: vi.fn(send) })
+      write('a', 'First. ')
+      await vi.advanceTimersByTimeAsync(1000)
+      write('b', 'Second.')
+      await vi.advanceTimersByTimeAsync(5000)
+      await listener.onDone({ status: 'success' })
+      expect(adapter.sendPartialReply).toHaveBeenCalledOnce()
+      expect(finals()).toEqual(['First. Second.'])
+    })
+
+    it('waits for a partial still being sent, so the final message neither overtakes nor repeats it', async () => {
+      const sending = Promise.withResolvers<boolean>()
+      const { listener, write, finals } = setup({ sendPartialReply: vi.fn(() => sending.promise) })
+      write('a', 'First')
+      await vi.advanceTimersByTimeAsync(1000)
+      write('b', 'Second')
+      const done = listener.onDone({ status: 'success' })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(finals()).toEqual([])
+
+      sending.resolve(true)
+      await done
+      expect(finals()).toEqual(['Second'])
+    })
+
+    it('reports an error only after the partial being sent has landed', async () => {
+      const sending = Promise.withResolvers<boolean>()
+      const { adapter, listener, write } = setup({ sendPartialReply: vi.fn(() => sending.promise) })
+      write('a', 'First')
+      await vi.advanceTimersByTimeAsync(1000)
+      const failed = listener.onError({ status: 'error', error: { stack: '', name: 'Error', message: 'boom' } })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(adapter.onStreamError).not.toHaveBeenCalled()
+
+      sending.resolve(true)
+      await failed
+      expect(adapter.onStreamError).toHaveBeenCalledOnce()
+    })
+
+    it('delivers the whole reply when text it already sent is corrected', async () => {
+      const { listener, write, finals } = setup()
+      write('a', 'The answer is 41.')
+      await vi.advanceTimersByTimeAsync(1000)
+      listener.content.part({
+        type: 'part-correct',
+        partId: 'a',
+        part: { type: 'text', text: 'The answer is 42.', state: 'done' }
+      })
+      await listener.onDone({ status: 'success' })
+      expect(finals()).toEqual(['The answer is 42.'])
+    })
+
+    it('caps the messages of one turn and leaves the rest to the final message', async () => {
+      const { listener, write, partials, finals } = setup()
+      for (const id of ['1', '2', '3', '4', '5', '6']) {
+        write(id, `step ${id};`)
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      await listener.onDone({ status: 'success' })
+      expect(partials()).toEqual(['step 1;', 'step 2;', 'step 3;', 'step 4;'])
+      expect(finals()).toEqual(['step 5;step 6;'])
+    })
+
+    it('redacts secrets in partial replies', async () => {
+      const { write, partials } = setup()
+      write('a', `key ${SECRET}`)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(partials()).toEqual(['key [REDACTED]'])
+    })
+
+    it('sends no partial through a retired adapter or a listener that did not ask for them', async () => {
+      const retired = setup({ isStreamListenerAlive: () => false })
+      retired.write('a', 'text')
+      const plain = new ChannelAdapterListener(retired.adapter, 'chat-1')
+      plain.content.snapshot(
+        { id: 'reply', role: 'assistant', parts: [{ type: 'text', text: 'report', state: 'done' }] },
+        'messages'
+      )
+      await vi.runAllTimersAsync()
+      expect(retired.partials()).toEqual([])
+    })
+  })
 })

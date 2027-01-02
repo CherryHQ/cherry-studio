@@ -603,6 +603,38 @@ describe('ChannelMessageHandler', () => {
     expect(adapter.sendMessage).not.toHaveBeenCalled()
   })
 
+  it('delivers a finished part before the turn ends on a channel without live previews', async () => {
+    const adapter = createMockAdapter()
+    adapter.onTextUpdate = undefined
+    adapter.isStreamListenerAlive = () => true
+    adapter.sendPartialReply = vi.fn().mockResolvedValue(true)
+    let partialsBeforeEnd: unknown[] = []
+    vi.mocked(agentSessionService.create).mockReturnValueOnce({ id: 'session-1', agentId: 'agent-1' } as any)
+    const first = { type: 'text' as const, text: 'Looking. ', state: 'done' as const }
+    const reply = (...parts: CherryMessagePart[]) => ({ id: 'reply', role: 'assistant' as const, parts })
+    mockStartAgentSessionRun.mockImplementationOnce(async ({ listeners }: { listeners: StreamListener[] }) => {
+      for (const listener of listeners) listener.content?.snapshot(reply(first), 'messages')
+      setTimeout(() => {
+        partialsBeforeEnd = [...adapter.sendPartialReply.mock.calls]
+        const finalMessage = reply(first, { type: 'text', text: 'Done.', state: 'done' })
+        for (const listener of listeners) void listener.onDone({ status: 'success', finalMessage })
+      }, 2000)
+      return { mode: 'started' }
+    })
+
+    const handled = handleIncomingAndFlush(adapter, {
+      chatId: 'chat-1',
+      userId: 'user-1',
+      userName: 'User',
+      text: 'Hi'
+    })
+    await vi.advanceTimersByTimeAsync(5000)
+    await handled
+
+    expect(partialsBeforeEnd).toEqual([['chat-1', 'Looking.', undefined]])
+    expect(adapter.sendMessage.mock.calls).toEqual([['chat-1', 'Done.', undefined]])
+  })
+
   it('delivers a long response in a single send (platform splitting is the adapter concern)', async () => {
     const adapter = createMockAdapter()
     const session = {
