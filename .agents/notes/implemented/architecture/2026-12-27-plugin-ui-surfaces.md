@@ -95,7 +95,7 @@ The [official platform](2026-12-18-official-plugin-distribution-and-server.md) r
 
 The interaction owner determines presentation. The host renders compact values and GenUI documents inside its slots. An isolated WebView owns a complete page. Both consume the same scoped facts.
 
-An approved plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. Approval for a server or page alone gives no permission to run a Worker.
+An enabled, verified official plugin can also update a dynamic header or summary after a local gesture through a [Web Worker](2026-12-27-plugin-slot-web-worker.md). The host still owns slot registration, rendering and action checks. The host loads only the Worker entries declared in the signed package.
 
 ```mermaid
 flowchart TD
@@ -104,14 +104,16 @@ flowchart TD
   Snapshot --> Header[GenUI header]
   Snapshot --> Summary[GenUI summary]
   Header --> Gate[Host action check]
+  Badge -->|page only| Gate
   Summary --> Gate
   Gate -->|page| Page[WebView detail]
+  Snapshot -->|selected action tab| Tab[Host panel tab]
   Gate -->|command| Operation[Bound Server operation]
   Gate -->|host| Diff[Native diff]
   Gate -->|stale| Refresh[Refresh snapshot]
-  Page -->|proposed action| Confirm[Host preview and confirmation]
-  Confirm -->|approved excerpt| Draft[Host draft]
-  Confirm -->|approved creation| Create[Revalidate and create once]
+  Page -->|gesture-gated action| PageGate[Host gesture and model revalidation]
+  PageGate -->|validated excerpt| Draft[Host draft]
+  PageGate -->|validated command| Create[Revalidate and run once]
   Draft -->|user sends| Agent[Agent session]
 ```
 
@@ -119,9 +121,13 @@ flowchart TD
 
 **Pages.** [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) gives each open page exclusive use of an in-memory partition and a fresh origin. Electron retains each partition for the life of the process. To bound allocation by peak demand, the host waits for the previous guest to close and clears the partition before reuse. Guests have no preload or direct external network access. Each guest reads its model from its own origin and controls styling and selection. Inbox, Issues, diff and creation use WebViews. The host renders settings, header commands and the conversation. Launchpad pages send search text to the provider before it limits results. Refresh and retry read the model again without navigating.
 
-**Review and approval.** [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each proposal to the displayed model. The page counts the source attribution toward the preview limit supplied by the host. The host checks the full preview. Each confirmation authorizes a single creation command or a single versioned excerpt. Creation requires a synchronized upstream in the approved repository on the same branch. The command uses the exact approved base name and rejects an existing matching PR. Only complete source lines can be quoted, with the original path on the selected side. The host appends the excerpt only while online and only to the original composer. Suspending the page discards its pending preview. Only the latest decision can update the displayed result. Sending the draft is a separate user action.
+**Gesture-gated page actions.** [PageActions](../../../../src/main/services/plugins/PageActions.ts) binds each action to the displayed model and executes it without a secondary host confirmation bar once [PluginPageService](../../../../src/main/services/plugins/PluginPageService.ts) consumes a fresh single-use user gesture (left mouse-up, `Enter` key-down, or `Space` key-up) from that guest. The Server still validates the account, route, target, and inputs before execution, and the host revalidates identity and permissions before forwarding window actions. Validated `https:` external links open directly in main via `MainWindowService.openWebsite(url, true)`. Creation requires a synchronized upstream in the repository on the same branch, uses the exact target base name, and rejects an existing matching PR. Only complete source lines within the host preview limit can be quoted, with the original path on the selected side; the host appends the excerpt directly to the original live composer only while online, and sending the draft remains a separate user action. Destructive in-page actions (such as PR merge, close, revert, or branch deletion) keep their own in-page confirmation controls, and host-owned dialogs (directory picker, permanent session deletion) continue to run outside the guest. Suspending or closing the page cancels any in-flight host action.
 
 **Workspace.** [WorkspaceChoices](../../../../src/main/services/plugins/WorkspaceChoices.ts) keeps one opaque handle per repository choice in a window and login. A failed task can restore its selection when a later page loads. A different host or login invalidates the handle, even for an identical label. The provider uses the verified host for both preflight and clone. Progress and cancellation belong to a window and operation ID. Closing a page leaves accepted work with its owner.
+
+**Panel tabs.** A provider can attach an optional `tab` label and icon to each page `SurfaceAction` in `read`. The host validates them, applies the projected tab immediately on selection, and refreshes it on subsequent surface reads even while the panel is inactive. Re-activating the same authorized target within the same scope and identity reuses the existing selection token so the live guest keeps unsent edits. A full reset clears the selection and tab metadata across both active and inactive tabs. GitHub shows the PR number and state in the tab and reports checks separately.
+
+**Badge navigation.** The [badge contract](../../../../packages/plugin-sdk/README.md#publish-a-standalone-badge) lets a plugin bind one page or the panel summary list (`opensSummary`) to a session badge. GitHub opens the numbered PR directly when one review is linked, and opens the panel's PR summary list when multiple reviews share the badge (falling back to the numbered PR on older hosts without `supportsBadgeSummary`). Activating a badge selects its session. If the user then changes sessions, a late result cannot open a panel in the new session.
 
 **Authoring.** Badges and fixed shortcuts use declared properties. Plugins compose dynamic headers and summaries in [GenUI TSX](2026-12-27-gen-ui-composition.md). The host maps the serialized nodes to themed Cherry components. GitHub chooses View or Create for the current branch and lists the session’s reviews independently. Pages bundle their own scripts and CSS separately. Page scripts cannot become slot callbacks.
 

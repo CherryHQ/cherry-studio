@@ -9,7 +9,7 @@ import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
 import { type ComponentProps, type ReactNode, useEffect, useRef, useState } from 'react'
 import type * as ReactI18nextModule from 'react-i18next'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { MODALITY } from '@cherrystudio/provider-registry'
 import * as ui from '@cherrystudio/ui'
@@ -33,6 +33,7 @@ import { composerDraftService } from '@renderer/services/ComposerDraftService'
 import { attachGeneratedText, EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
+import { dictationService, voiceTargetManager } from '@renderer/services/voice'
 import type { FileMetadata } from '@renderer/types/file'
 import { anyFileExt, excludeFileExt, isSupportedExtension } from '@renderer/utils/file'
 import type { ComposerAttachment } from '@renderer/utils/message/composerAttachment'
@@ -395,6 +396,18 @@ vi.mock('@renderer/components/composer/ComposerSurface', () => {
         }
       })
     }, [props])
+    const { targetId, sourceEntityId } = props.voiceTarget ?? {}
+    // Binds like the real surface: once per target, not again when another composer closes.
+    useEffect(() => {
+      if (!targetId || !sourceEntityId) return
+      return voiceTargetManager.bind({
+        targetId,
+        sourceEntityId,
+        owner: window,
+        captureReplaceRange: () => ({ from: 0, to: 0 }),
+        replaceRange: () => true
+      })
+    }, [targetId, sourceEntityId])
 
     mocks.surfaceProps = props
     const inputAdapter = {
@@ -1096,6 +1109,58 @@ describe('AgentComposer', () => {
     expect(mocks.surfaceProps?.placeholder).toBe(enUs[key])
   })
 
+  it.each([
+    ['', false],
+    [' after editing a message was cancelled', true]
+  ])('shows a failed dictation above the input and retries into the same composer%s', async (_, afterEditing) => {
+    mocks.optionalQuickPanel = { isVisible: false, symbol: '', updateList: vi.fn() }
+    const snapshot = vi.spyOn(dictationService, 'getSnapshot').mockReturnValue({
+      phase: 'failed',
+      error: 'locale_limit_reached',
+      elapsedMs: 0,
+      recoveryAvailable: false
+    })
+    const start = vi.spyOn(dictationService, 'startScoped').mockReturnValue({
+      result: Promise.resolve(),
+      stop: async () => {},
+      cancel: async () => {}
+    })
+    onTestFinished(() => [snapshot, start].forEach((spy) => spy.mockRestore()))
+    const composer = (launchOptions?: ComponentProps<typeof AgentComposer>['launchOptions']) => (
+      <AgentComposer
+        agentId="agent-1"
+        sessionId="session-1"
+        sendMessage={mocks.sendMessage}
+        stop={mocks.stop}
+        isStreaming={false}
+        launchOptions={launchOptions}
+      />
+    )
+    // The session composer stays mounted under the one that edits a message.
+    const view = render(<>{composer()}</>)
+    if (afterEditing) {
+      view.rerender(
+        <>
+          {composer()}
+          {composer({
+            initialDraft: { text: 'Earlier message', tokens: [] },
+            editing: { messageId: 'message-1', onCancel: vi.fn() }
+          })}
+        </>
+      )
+      view.rerender(<>{composer()}</>)
+    }
+
+    const { container } = render(<>{mocks.surfaceProps?.queueContent}</>)
+    const notice = within(container).getByRole('status')
+    expect(notice).toHaveTextContent('settings.voice.status.locale_limit_reached')
+
+    await userEvent.setup().click(within(notice).getByRole('button', { name: 'common.retry' }))
+
+    expect(start).toHaveBeenCalledOnce()
+    expect(voiceTargetManager.captureCurrent()).toMatchObject({ sourceEntityId: 'session-1' })
+  })
+
   it('blocks sending and shows the quota notice while the current model is out of quota', () => {
     mocks.quotaExhaustion = { reason: 'quota_exhausted', isFreeModel: true, isSubscribed: false }
 
@@ -1623,6 +1688,9 @@ describe('AgentComposer', () => {
     void act(() => mocks.setSelectedKnowledgeBases([knowledgeBaseTwo]))
     await act(async () => queued.props.onEdit(queued.props.items[0].id))
     expect(mocks.selectedKnowledgeBases).toEqual([knowledgeBaseOne])
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(true)
+    view.unmount()
+    expect(composerDraftService.hasEdit('agent.composer_draft.session_session-1')).toBe(false)
   })
 
   it('consumes queued items without swapping the edited message into the queue', async () => {

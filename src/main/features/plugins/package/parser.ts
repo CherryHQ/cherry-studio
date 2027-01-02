@@ -73,6 +73,7 @@ export interface PluginDisplayMetadata {
 export interface ParsedPluginSkill {
   readonly id: string
   readonly name: string
+  readonly declaredName?: string
   readonly description?: string
   readonly relativeDir: string
   readonly absoluteDir: string
@@ -1076,6 +1077,7 @@ export async function parsePluginPackage(
           {
             id,
             name: meta.name || displayName,
+            declaredName: meta.declaredName,
             ...(meta.description ? { description: meta.description } : {}),
             relativeDir,
             absoluteDir: skillDir

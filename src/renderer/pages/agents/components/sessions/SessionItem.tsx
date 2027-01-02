@@ -392,6 +392,7 @@ const SessionItem = ({
       }
     }
   })
+  const selectSession = useCallback(() => onPress(session.id), [onPress, session.id])
   const handlePress = useCallback(
     (event: MouseEvent) => {
       // ⌘/Ctrl-click opens the session in a new tab (browser-style), matching the hover action.
@@ -399,9 +400,9 @@ const SessionItem = ({
         handleOpenInNewTab()
         return
       }
-      onPress(session.id)
+      selectSession()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, onPress, session.id]
+    [active, handleOpenInNewTab, onOpenInNewTab, selectSession]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
@@ -627,7 +628,11 @@ const SessionItem = ({
               </OverflowTitle>
             )}
             {hasPluginBadges && pluginSessionScope && (
-              <AgentSessionSidebarBadgeSlots entries={sidebarBadgeEntries} scope={pluginSessionScope} />
+              <AgentSessionSidebarBadgeSlots
+                entries={sidebarBadgeEntries}
+                scope={pluginSessionScope}
+                onSelectSession={selectSession}
+              />
             )}
           </div>
         )}

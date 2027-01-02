@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 
-import type { SurfaceDeclaration, SurfaceProvider, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
-import { surfaceDeclaration, surfaceReading } from '@shared/utils/pluginSurfaces'
+import type { SurfaceDeclaration, SurfaceProvider, SurfaceSlot, SurfaceSnapshot } from '@cherrystudio/plugin-sdk/server'
+import { surfaceDeclaration, surfaceInvocation, surfaceReading } from '@shared/utils/pluginSurfaces'
 
 import { SurfacePublication } from '../SurfacePublication'
 
@@ -16,7 +16,7 @@ async function select(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: 'summary' | 'header' = 'summary'
+  slot: SurfaceSlot = 'summary'
 ) {
   const result = await publication.invoke(owner, { revision, ref, slot }, signal)
   if (result.kind !== 'page') throw new Error('Not a selection')
@@ -29,7 +29,7 @@ async function open(
   revision: number,
   ref: string,
   signal: AbortSignal,
-  slot: 'summary' | 'header' = 'summary'
+  slot: SurfaceSlot = 'summary'
 ) {
   const token = await select(publication, owner, revision, ref, signal, slot)
   return (await publication.openPage(owner.windowId, { kind: 'selection', token, scope }, signal)).request
@@ -76,7 +76,7 @@ function fixture(header?: SurfaceDeclaration['header']) {
 it('coalesces slot changes and releases observers on replacement, window close and disposal', async () => {
   const { provider, read } = fixture()
   const changed = vi.fn()
-  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, changed)
+  const publication = new SurfacePublication(provider, '<p>Page</p>', undefined, undefined, undefined, changed)
   await publication.read(windowA, scope, signal)
   const first = read.mock.calls[0][2]!
   first.changed()
@@ -419,26 +419,97 @@ it('keeps the last selection across locale changes even if an older request fini
   expect(page.request).toMatchObject({ locale: 'en-us', target: { number: 13 } })
 })
 
-it('limits display props to the approved contribution and requires a matching fallback in the same reading', async () => {
+it('reuses the selection token across slots for the same target, projects selectedTab on read, and resets on target or account change', async () => {
+  const { publication, read, account } = fixture()
+  let pr42Tab: { label: string; icon: { symbol: string; tone: 'success' | 'warning' } } = {
+    label: '#42 · Open',
+    icon: { symbol: 'git-pull-request', tone: 'success' }
+  }
+  const makeSnapshot = () => {
+    const base = snapshot(42, 13)
+    return {
+      ...base,
+      badge: { label: '#42', tone: 'neutral' as const, actionRef: 'pr-42' },
+      actions: [
+        { ...base.actions[0], tab: pr42Tab },
+        {
+          ...base.actions[1],
+          tab: { label: '#13 · Draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' as const } }
+        }
+      ]
+    }
+  }
+  read.mockImplementation(async () => makeSnapshot())
+
+  const firstRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  const firstResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: firstRead.revision, ref: 'pr-42' },
+    signal
+  )
+  expect(firstResult).toEqual({ kind: 'page', token: expect.any(String), tab: pr42Tab })
+  const firstToken = firstResult.kind === 'page' ? firstResult.token : ''
+
+  // Re-activating the same target via the sidebar badge (sharing the same page actionRef) reuses the token.
+  const badgeResult = await publication.invoke(
+    windowA,
+    { slot: 'badge', revision: firstRead.revision, ref: 'pr-42' },
+    signal
+  )
+  expect(badgeResult).toEqual({ kind: 'page', token: firstToken, tab: pr42Tab })
+
+  // A background badge-only read still projects updated selectedTab for the active selection.
+  pr42Tab = { label: '#42 · Queued', icon: { symbol: 'git-merge-queue', tone: 'warning' as const } }
+  const backgroundRead = await publication.read(windowA, scope, signal, ['badge'])
+  expect(backgroundRead.selectedTab).toEqual({ token: firstToken, tab: pr42Tab })
+
+  // Selecting a different target mints a fresh token and projects its tab.
+  const fullRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  const otherResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: fullRead.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(otherResult).toEqual({
+    kind: 'page',
+    token: expect.any(String),
+    tab: { label: '#13 · Draft', icon: { symbol: 'git-pull-request-draft', tone: 'muted' } }
+  })
+  const otherToken = otherResult.kind === 'page' ? otherResult.token : ''
+  expect(otherToken).not.toBe(firstToken)
+
+  // Account reset clears the selection so a subsequent invoke mints a fresh token.
+  account('bob')
+  const afterResetRead = await publication.read(windowA, scope, signal, ['badge', 'summary'])
+  expect(afterResetRead.selectedTab).toBeUndefined()
+  const afterResetResult = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: afterResetRead.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(afterResetResult.kind === 'page' ? afterResetResult.token : '').not.toBe(otherToken)
+})
+
+it('limits display props to the declared Worker contribution and requires a matching fallback in the same reading', async () => {
   const { provider, read } = fixture()
   const html = 'page'
   const declaration = { ...provider.declaration, header: { id: 'current', labelKey: 'Current' } }
   const workers = { protocol: 1 as const, digest: 'b'.repeat(128), header: { id: 'current', source: 'code' } }
-  const expiry = Date.now() + 60_000
-  const publication = new SurfacePublication({ ...provider, declaration }, html)
-  publication.setWorkers(workers, expiry)
-  expect(() => new SurfacePublication(provider, html).setWorkers(workers, expiry)).toThrow(/contribution/)
-  expect(() =>
-    new SurfacePublication(
-      {
-        ...provider,
-        declaration: {
-          ...declaration,
-          header: { ...declaration.header, route: 'detail' }
-        }
-      },
-      html
-    ).setWorkers(workers, expiry)
+  const publication = new SurfacePublication({ ...provider, declaration }, html, workers)
+  expect(() => new SurfacePublication(provider, html, workers)).toThrow(/contribution/)
+  expect(
+    () =>
+      new SurfacePublication(
+        {
+          ...provider,
+          declaration: {
+            ...declaration,
+            header: { ...declaration.header, route: 'detail' }
+          }
+        },
+        html,
+        workers
+      )
   ).toThrow(/contribution/)
   const viewProps = { header: { number: 42 }, summary: { number: 17 } }
   const source = { ...snapshot(17), header: snapshot(42).summary, actions: snapshot(42, 17).actions, viewProps }
@@ -501,6 +572,80 @@ it('publishes standalone contributions without HTML and refuses navigation outsi
   expect(summary.declaration.panel).toBeUndefined()
   expect(summary.declaration.launchpad).toEqual([])
   await expect(summary.read(windowA, scope, signal)).rejects.toThrow(/action/i)
+})
+
+it('allows a badge to select only its own page without mounting the summary', async () => {
+  const { publication, read } = fixture()
+  const badge = { label: '#42', tone: 'success', actionRef: 'pr-42' } as const
+  read.mockResolvedValueOnce({ ...snapshot(13), badge, actions: snapshot(13, 42).actions })
+  const reading = surfaceReading.parse(await publication.read(windowA, scope, signal, ['badge']))
+  expect(read.mock.calls[0][2]?.supportsBadgeAction).toBe(true)
+  expect(reading.summary).toBeUndefined()
+  expect(reading.bindings).toEqual([{ kind: 'page', slot: 'badge', ref: 'pr-42' }])
+  const gesture = surfaceInvocation.parse({ revision: reading.revision, slot: 'badge', ref: 'pr-42' })
+  await expect(publication.invoke(windowA, { ...gesture, ref: 'pr-13' }, signal)).rejects.toThrow()
+  await expect(open(publication, windowA, reading.revision, gesture.ref, signal, gesture.slot)).resolves.toMatchObject({
+    route: 'detail',
+    target: { number: 42 }
+  })
+  await publication.read(windowA, scope, signal, ['summary'])
+  expect(read.mock.calls[1][2]?.supportsBadgeAction).toBe(false)
+  await expect(publication.invoke(windowA, gesture, signal)).rejects.toThrow()
+  read.mockResolvedValueOnce({
+    badge,
+    actions: [{ kind: 'command', ref: 'pr-42', form: 'save', fields: [], prepare: vi.fn() }]
+  })
+  await expect(publication.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/page/i)
+})
+
+it('binds summary badges to clear the active selection and rejects ambiguous or undeclared summary badges', async () => {
+  const { provider, publication, read } = fixture()
+  const badge = { label: '#42 · +1', tone: 'neutral', opensSummary: true } as const
+  read.mockResolvedValueOnce({ ...snapshot(13), badge })
+  const initial = surfaceReading.parse(await publication.read(windowA, scope, signal, ['badge', 'summary']))
+  expect(read.mock.calls[0][2]?.supportsBadgeSummary).toBe(true)
+  expect(initial.bindings).toContainEqual({ kind: 'summary', slot: 'badge', ref: 'summary' })
+
+  // Select a PR detail first, then activate the summary badge to clear the selection.
+  const first = await publication.invoke(windowA, { slot: 'summary', revision: initial.revision, ref: 'pr-13' }, signal)
+  expect(first).toEqual({ kind: 'page', token: expect.any(String) })
+  const firstToken = first.kind === 'page' ? first.token : ''
+
+  await expect(
+    publication.invoke(windowA, { slot: 'badge', revision: initial.revision, ref: 'summary' }, signal)
+  ).resolves.toEqual({ kind: 'summary' })
+
+  // Re-selecting PR #13 mints a fresh token because the previous selection was cleared.
+  const second = await publication.invoke(
+    windowA,
+    { slot: 'summary', revision: initial.revision, ref: 'pr-13' },
+    signal
+  )
+  expect(second.kind === 'page' ? second.token : '').not.toBe(firstToken)
+
+  // Ambiguous badge declaring both actionRef and opensSummary is rejected.
+  read.mockResolvedValueOnce({ ...snapshot(13), badge: { ...badge, actionRef: 'pr-13' } })
+  await expect(publication.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/ambiguous/i)
+
+  // A plugin without a summary slot cannot advertise supportsBadgeSummary or bind opensSummary.
+  const noSummary = new SurfacePublication(
+    {
+      ...provider,
+      declaration: {
+        badge: { id: 'checks', labelKey: 'Checks' },
+        header: { id: 'new', labelKey: 'New', route: 'new' },
+        panel: { id: 'page', titleKey: 'Details' }
+      },
+      read: async (_scope, _signal, reader) => {
+        expect(reader?.supportsBadgeAction).toBe(true)
+        expect(reader?.supportsBadgeSummary).toBe(false)
+        return { badge, actions: [] }
+      }
+    },
+    '<p>Detail</p>'
+  )
+  await expect(noSummary.read(windowA, scope, signal, ['badge'])).rejects.toThrow(/summary/i)
+  noSummary.dispose()
 })
 
 it('keeps read-only slot text and drops unsupported controls without issuing action references', async () => {

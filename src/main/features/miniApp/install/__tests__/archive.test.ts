@@ -101,6 +101,68 @@ describe('archive', () => {
     expect(fs.existsSync(path.join(d, 'mygame'))).toBe(false)
   })
 
+  it('ignores macOS Finder metadata when previewing and extracting a folder-wrapped package', async () => {
+    const zipPath = await writeZip((z) => {
+      z.file('mygame/manifest.json', JSON.stringify(MANIFEST))
+      z.file('mygame/index.html', '<h1>hi</h1>')
+      z.file('mygame/.DS_Store', 'finder-state')
+      z.file('__MACOSX/._mygame', 'appledouble')
+      z.file('__MACOSX/mygame/._manifest.json', 'appledouble')
+      z.file('__MACOSX/mygame/._index.html', 'appledouble')
+      z.file('.DS_Store', 'root-finder-state')
+    })
+
+    const preview = await previewMiniAppArchive(zipPath)
+    expect(preview.manifest.id).toBe('com.example.mygame')
+
+    const d = dest()
+    expect((await extractMiniAppArchive(zipPath, d)).id).toBe('com.example.mygame')
+    expect(fs.readdirSync(d).sort()).toEqual(['index.html', 'manifest.json'])
+  })
+
+  it('skips macOS Finder metadata when extracting a root-level package', async () => {
+    const zipPath = await writeZip((z) => {
+      z.file('manifest.json', JSON.stringify(MANIFEST))
+      z.file('index.html', '<h1>hi</h1>')
+      z.file('__MACOSX/._manifest.json', 'appledouble')
+      z.file('__MACOSX/._index.html', 'appledouble')
+      z.file('.DS_Store', 'finder-state')
+    })
+
+    const preview = await previewMiniAppArchive(zipPath)
+    expect(preview.manifest.id).toBe('com.example.mygame')
+
+    const d = dest()
+    expect((await extractMiniAppArchive(zipPath, d)).id).toBe('com.example.mygame')
+    expect(fs.readdirSync(d).sort()).toEqual(['index.html', 'manifest.json'])
+  })
+
+  it('does not treat manifests or entry files inside macOS metadata as package files', async () => {
+    const onlyMetadataManifest = await writeZip((z) => {
+      z.file('__MACOSX/manifest.json', JSON.stringify(MANIFEST))
+      z.file('__MACOSX/index.html', '<h1>hi</h1>')
+    })
+    await expect(previewMiniAppArchive(onlyMetadataManifest)).rejects.toThrow(/manifest\.json/i)
+    await expect(extractMiniAppArchive(onlyMetadataManifest, dest())).rejects.toThrow(/manifest\.json/i)
+
+    const metadataEntry = await writeZip((z) => {
+      z.file('manifest.json', JSON.stringify({ ...MANIFEST, entry: '__MACOSX/index.html' }))
+      z.file('__MACOSX/index.html', '<h1>hi</h1>')
+    })
+    await expect(previewMiniAppArchive(metadataEntry)).rejects.toThrow(/__MACOSX\/index\.html/)
+    await expect(extractMiniAppArchive(metadataEntry, dest())).rejects.toThrow(/__MACOSX\/index\.html/)
+  })
+
+  it('still rejects symlinks hidden inside __MACOSX metadata', async () => {
+    const zipPath = await writeZip((z) => {
+      z.file('mygame/manifest.json', JSON.stringify(MANIFEST))
+      z.file('mygame/index.html', '<h1>hi</h1>')
+      z.file('__MACOSX/escape.txt', '/etc/hosts', { unixPermissions: 0o120777 })
+    })
+    await expect(previewMiniAppArchive(zipPath)).rejects.toThrow(/symlink/i)
+    await expect(extractMiniAppArchive(zipPath, dest())).rejects.toThrow(/symlink/i)
+  })
+
   it('rejects two top-level directories rather than guessing', async () => {
     const zipPath = await writeZip((z) => {
       z.file('a/manifest.json', JSON.stringify(MANIFEST))

@@ -977,7 +977,7 @@ describe('KnowledgeService', () => {
     })
 
     // The source base never received the bytes, so the original is what gets probed and copied.
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original)
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith(original, 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
     expect(copyFileIntoKnowledgeBaseAtMock.mock.calls).toEqual([['restored-kb', original, 'report.pdf']])
   })
@@ -1886,6 +1886,86 @@ describe('KnowledgeService', () => {
     // Copied-file cleanup is delegated to the best-effort variant, which swallows its
     // own failures (see pathStorage test), so it cannot mask the create error.
     expect(deleteKnowledgeItemFilesBestEffortMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects replace when a source file is unverifiable without cancelling jobs or purging existing items', async () => {
+    const service = new KnowledgeService()
+    const sourcePath = resolvePath('/docs/guide.md') as AbsoluteFilePath
+    const existing = createFileItem('file-existing', 'kb-1', sourcePath, 'completed')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([existing])
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([existing])
+    probeKnowledgeSourcePathMock.mockResolvedValueOnce('unverifiable')
+
+    await expect(
+      service.addItems('kb-1', [{ type: 'file', data: { source: sourcePath, path: sourcePath } }], 'replace')
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_ERROR,
+      message: expect.stringContaining('Could not verify the selected replacement source')
+    })
+
+    expect(listMock).not.toHaveBeenCalled()
+    expect(cancelMock).not.toHaveBeenCalled()
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(knowledgeItemCreateActiveMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps existing items intact if a replacement source disappears while active jobs are cancelling', async () => {
+    const service = new KnowledgeService()
+    const sourcePath = resolvePath('/docs/guide.md') as AbsoluteFilePath
+    const existing = createFileItem('file-existing', 'kb-1', sourcePath, 'processing')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([existing])
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([existing])
+    listMock.mockResolvedValueOnce([
+      { id: 'job-running', type: 'knowledge.index-documents', input: { baseId: 'kb-1', itemId: existing.id } }
+    ])
+    cancelMock.mockResolvedValueOnce({ outcome: 'cancelled' })
+    // Readable on admission, gone by the time the base lock is acquired after cancellation.
+    probeKnowledgeSourcePathMock.mockResolvedValueOnce('readable').mockResolvedValueOnce('missing')
+
+    await expect(
+      service.addItems('kb-1', [{ type: 'file', data: { source: sourcePath, path: sourcePath } }], 'replace')
+    ).rejects.toMatchObject({
+      code: ErrorCode.VALIDATION_ERROR,
+      message: expect.stringContaining('selected source file or folder no longer exists')
+    })
+
+    expect(cancelMock).toHaveBeenCalledWith('job-running', 'knowledge-add-replace')
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalledWith(
+      'kb-1',
+      expect.arrayContaining([existing]),
+      expect.anything()
+    )
+    expect(knowledgeItemCreateActiveMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
+  })
+
+  it('rejects replace before purging when another item in the batch has an unsupported extension', async () => {
+    const service = new KnowledgeService()
+    const validPath = resolvePath('/docs/guide.md') as AbsoluteFilePath
+    const invalidPath = resolvePath('/docs/installer.exe') as AbsoluteFilePath
+    const existing = createFileItem('file-existing', 'kb-1', validPath, 'completed')
+    knowledgeItemGetRootItemsByBaseIdMock.mockReturnValue([existing])
+    knowledgeItemGetSubtreeItemsMock.mockReturnValue([existing])
+
+    await expect(
+      service.addItems(
+        'kb-1',
+        [
+          { type: 'file', data: { source: validPath, path: validPath } },
+          { type: 'file', data: { source: invalidPath, path: invalidPath } }
+        ],
+        'replace'
+      )
+    ).rejects.toThrow('Unsupported knowledge file type')
+
+    expect(listMock).not.toHaveBeenCalled()
+    expect(deleteMaterialsMock).not.toHaveBeenCalled()
+    expect(deleteKnowledgeItemFilesBestEffortMock).not.toHaveBeenCalled()
+    expect(knowledgeItemCreateActiveMock).not.toHaveBeenCalled()
+    expect(enqueueMock).not.toHaveBeenCalled()
   })
 
   it('runs delete marking and enqueue inside one transaction', async () => {

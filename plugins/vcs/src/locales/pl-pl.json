@@ -21,6 +21,7 @@
   "changes.commit.generating": "Tworzenie wiadomości…",
   "changes.commit.manual": "Nie udało się utworzyć wiadomości. Wpisz ją ręcznie.",
   "changes.commit.placeholder": "Wiadomość zatwierdzenia",
+  "changes.commit.replacement_conflict": "Uwzględnij obie strony zamian plików i katalogów podczas zatwierdzania",
   "changes.commit.review": "Wszystkie zmiany lokalne (liczba plików {{count}}) · {{branch}}",
   "changes.commit.submit": "Zatwierdź",
   "changes.commit.submit_push": "Zatwierdź i wypchnij",

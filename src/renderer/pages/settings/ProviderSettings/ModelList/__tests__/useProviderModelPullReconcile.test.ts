@@ -130,6 +130,22 @@ describe('useProviderModelPullReconcile', () => {
     expect(fetchResolvedProviderModelsMock).toHaveBeenCalledWith('openai')
   })
 
+  it('keeps the conversation-compression model out of the removable set', async () => {
+    // The server guard rejects the whole batch when a default slips into it, so a compression model
+    // the renderer does not know about would block deletion of every ordinary model in the request.
+    MockUsePreferenceUtils.setPreferenceValue('chat.context_settings.compress.model_id', localModel.id)
+    useModelsMock.mockReturnValue({ models: [localModel, catalogModel] })
+
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai'))
+
+    // The compression model is a default, so it is never offered for removal; the ordinary model is.
+    await waitFor(() => {
+      expect(result.current.removableModelIds).toEqual([catalogModel.id])
+    })
+    // The compression model belongs to the default set, which is exactly why it is not removable.
+    expect(result.current.defaultModelIds).toContain(localModel.id)
+  })
+
   it('sends an Ollama vision discovery without writing back a stale capability list', async () => {
     const saved = {
       ...catalogModel,

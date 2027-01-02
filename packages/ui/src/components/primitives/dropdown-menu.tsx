@@ -72,7 +72,7 @@ function DropdownMenuContent({
         className={cn(
           // no-drag punches the popup's area out of any titlebar drag region it overlaps,
           // so hover/click reach the items instead of the window-drag hit test (Electron).
-          'z-[80] max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 outline-none [-webkit-app-region:no-drag]',
+          'z-[80] max-h-(--radix-dropdown-menu-content-available-height) min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-x-hidden overflow-y-auto overscroll-contain p-1 outline-none [-webkit-app-region:no-drag] data-[state=closed]:pointer-events-none',
           FLOATING_SURFACE_CLASS,
           FLOATING_MOTION_CLASS,
           className
@@ -258,7 +258,7 @@ function DropdownMenuSubContent({
       ref={ref}
       data-slot="dropdown-menu-sub-content"
       className={cn(
-        'z-[80] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden p-1 outline-none [-webkit-app-region:no-drag]',
+        'z-[80] min-w-[8rem] origin-(--radix-dropdown-menu-content-transform-origin) overflow-hidden p-1 outline-none [-webkit-app-region:no-drag] data-[state=closed]:pointer-events-none',
         FLOATING_SURFACE_CLASS,
         FLOATING_MOTION_CLASS,
         className

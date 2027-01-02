@@ -31,9 +31,10 @@ if (process.env.FIXTURE_LOG) {
   writeFileSync(`${process.env.FIXTURE_LOG}.pid`, String(process.pid))
   writeFileSync(`${process.env.FIXTURE_LOG}.argv.json`, JSON.stringify(process.argv))
 }
+const nativeSessionId = scenario === 'unique-session' ? `native-session-${process.pid}` : 'native-session'
 const emit = (message) => process.stdout.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
 const reply = (id, result) => emit({ id, result })
-const update = (value) => emit({ method: 'session/update', params: { sessionId: 'native-session', update: value } })
+const update = (value) => emit({ method: 'session/update', params: { sessionId: nativeSessionId, update: value } })
 const callbacks = new Map()
 let callbackId = 0
 const requestClient = (method, params) =>
@@ -331,7 +332,28 @@ const finish = (turnId = 'turn') => {
                   }
                 : { inputTokens: 3, outputTokens: 2, totalTokens: 5 }
           }
-        : {})
+        : scenario === 'usage-exclusive-input'
+          ? {
+              usage:
+                turn === 1
+                  ? {
+                      inputTokens: 99_125,
+                      outputTokens: 10_441,
+                      totalTokens: 991_777,
+                      thoughtTokens: 5_426,
+                      cachedReadTokens: 882_211,
+                      cachedWriteTokens: 0
+                    }
+                  : {
+                      inputTokens: 27_344,
+                      outputTokens: 1_045,
+                      totalTokens: 51_295,
+                      thoughtTokens: 783,
+                      cachedReadTokens: 22_906,
+                      cachedWriteTokens: 0
+                    }
+            }
+          : {})
     })
   else
     emit({
@@ -769,7 +791,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             }
           }
         : {}),
-      sessionId: 'native-session',
+      sessionId: nativeSessionId,
       ...(scenario.startsWith('pi-startup') && scenario !== 'pi-startup-missing' && method === 'session/new'
         ? { _meta: { piAcp: { startupInfo: piBanner } } }
         : {}),
@@ -1239,7 +1261,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
                   ? 'process.stdout.write(process.cwd())'
                   : 'process.stdout.write("prefix你好🌸")'
         const created = await requestClient('terminal/create', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           ...(scenario === 'terminal-relative-cwd' && { cwd: 'sub' }),
           command:
             scenario === 'terminal-command'
@@ -1382,7 +1404,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-yolo' || scenario === 'acp-policy-plan') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'yolo-perm', kind: 'execute', title: 'Run check' },
           options: [
             { optionId: 'always', name: 'Always', kind: 'allow_always' },
@@ -1391,12 +1413,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const writeRes = await requestClient('fs/write_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/yolo.txt`,
           content: 'yolo ok'
         })
         const created = await requestClient('terminal/create', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           command: process.execPath,
           args: ['-e', 'process.stdout.write("term-ok")']
         })
@@ -1417,7 +1439,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-auto') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'auto-edit', kind: 'edit', locations: [{ path: `${cwd}/auto.txt` }] },
           options: [
             { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1432,12 +1454,12 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-relative-paths') {
       void (async () => {
         const write = await requestClient('fs/write_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: 'acp-relative-write.txt',
           content: 'relative ok'
         })
         const read = await requestClient('fs/read_text_file', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: 'acp-relative-seed.txt'
         })
         text(JSON.stringify({ wrote: !write.error, read: read.result?.content ?? null }))
@@ -1449,7 +1471,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       void (async () => {
         if (turn === 1) {
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'exec-1', kind: 'execute', title: 'Run build' },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1458,7 +1480,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn1-term")']
           })
@@ -1468,7 +1490,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           text('turn1-done')
         } else if (turn === 2) {
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn2-term")']
           })
@@ -1476,7 +1498,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           await requestClient('terminal/wait_for_exit', { sessionId: 'native-session', terminalId: termId })
           await requestClient('terminal/release', { sessionId: 'native-session', terminalId: termId })
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'edit-1', kind: 'edit', locations: [{ path: `${cwd}/in.txt` }] },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -1485,19 +1507,19 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           await requestClient('fs/write_text_file', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             path: `${cwd}/in2.txt`,
             content: 'inside-ok'
           })
           const outside = await requestClient('fs/write_text_file', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             path: `${cwd}/../escape.txt`,
             content: 'outside'
           })
           text(JSON.stringify({ outsideRejected: Boolean(outside.error) }))
         } else {
           await requestClient('session/request_permission', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'exec-3', kind: 'execute', title: 'Run test' },
             options: [
               { optionId: 'always', name: 'Allow always', kind: 'allow_always' },
@@ -1506,7 +1528,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             ]
           })
           const created = await requestClient('terminal/create', {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             command: process.execPath,
             args: ['-e', 'process.stdout.write("turn3-term")']
           })
@@ -1522,7 +1544,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-policy-allow-once-only') {
       void (async () => {
         const w1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'w1', kind: 'edit', rawInput: { Path: `${cwd}/one.html` } },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1530,7 +1552,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const w2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'w2', kind: 'edit', rawInput: { Path: `${cwd}/two.html` } },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1538,7 +1560,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const e1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'e1', kind: 'execute', title: 'echo one' },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1546,7 +1568,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const e2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'e2', kind: 'execute', title: 'echo two' },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -1561,7 +1583,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-antigravity-warning-grant') {
       void (async () => {
         const p1 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'cmd1', kind: 'execute', title: 'echo one' },
           options: [
             { optionId: 'once', name: 'Allow', kind: 'allow_once' },
@@ -1575,7 +1597,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           ]
         })
         const p2 = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'cmd2', kind: 'execute', title: 'echo two' },
           options: [
             { optionId: 'once', name: 'Allow', kind: 'allow_once' },
@@ -1597,7 +1619,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-antigravity-interaction') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: {
             toolCallId: 'interaction_1',
             title: 'Select environment',
@@ -1616,7 +1638,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     if (scenario === 'acp-browser-permission') {
       void (async () => {
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: {
             toolCallId: 'auto-1',
             title: 'mcp__cherry_studio__automation__js',
@@ -1638,7 +1660,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         emit({
           method: 'session/update',
           params: {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             update: {
               sessionUpdate: 'tool_call',
               toolCallId: 'auto-copilot-1',
@@ -1649,7 +1671,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           }
         })
         const perm = await requestClient('session/request_permission', {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'auto-copilot-1', title: 'js', kind: 'other', status: 'pending' },
           options: [
             { optionId: 'allow', name: 'Allow once', kind: 'allow_once' },
@@ -2134,7 +2156,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         method: 'elicitation/create',
         params: {
           mode: 'url',
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           elicitationId,
           url,
           message: 'Authorize browser access'
@@ -2153,7 +2175,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         method: 'elicitation/create',
         params: {
           mode: 'form',
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           message: 'The agent has 2 questions.',
           requestedSchema: {
             type: 'object',
@@ -2231,7 +2253,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         method: 'elicitation/create',
         params: {
           mode: 'form',
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCallId: 'ask-elicit-1',
           message: 'Choose target',
           requestedSchema: {
@@ -2259,7 +2281,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         method: 'elicitation/create',
         params: {
           mode: 'form',
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCallId: 'deploy-tool-1',
           message: 'Enter release tag',
           requestedSchema: {
@@ -2283,7 +2305,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'approved-write',
         method: 'fs/write_text_file',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/approved.txt`,
           content: 'approved content'
         }
@@ -2304,7 +2326,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'write-permission',
         method: 'session/request_permission',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           toolCall: { toolCallId: 'write', kind: 'edit', content },
           options: [
             { optionId: 'allow', name: 'Allow', kind: 'allow_once' },
@@ -2386,7 +2408,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
           id: 'approval',
           method: 'session/request_permission',
           params: {
-            sessionId: 'native-session',
+            sessionId: nativeSessionId,
             toolCall: { toolCallId: 'tool', title: 'Write file' },
             options: [
               { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
@@ -2439,7 +2461,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       id: 'approved-write',
       method: 'fs/write_text_file',
       params: {
-        sessionId: 'native-session',
+        sessionId: nativeSessionId,
         path: `${cwd}/approved.txt`,
         content: scenario === 'approved-write-changed' ? 'different content' : 'approved content'
       }
@@ -2450,7 +2472,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         id: 'write-again',
         method: 'fs/write_text_file',
         params: {
-          sessionId: 'native-session',
+          sessionId: nativeSessionId,
           path: `${cwd}/approved.txt`,
           content: 'approved content'
         }
@@ -2474,7 +2496,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       id: 'terminal-create',
       method: 'terminal/create',
       params: {
-        sessionId: 'native-session',
+        sessionId: nativeSessionId,
         command: process.execPath,
         args: ['-e', 'process.stdout.write(process.env.APPROVAL_ENV)'],
         env: [{ name: 'APPROVAL_ENV', value: 'terminal-result' }],

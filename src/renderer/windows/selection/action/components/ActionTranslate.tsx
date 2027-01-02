@@ -211,16 +211,18 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     setIsPreparing(false)
   }, [cancelTranslate])
 
+  const requestIdRef = useRef(0)
   const fetchResult = useCallback(async () => {
     if (!selectedText || !initialized) return
+    const requestId = ++requestIdRef.current
     clear()
 
     setIsDetecting(true)
     const sourceLanguageCode = await detectLanguageOrUnknown(selectedText, detectLanguage, (error) => {
       logger.error('Error detecting language:', error as Error)
-    }).finally(() => {
-      setIsDetecting(false)
     })
+    if (requestId !== requestIdRef.current) return
+    setIsDetecting(false)
 
     const detectedLang = getLanguage(sourceLanguageCode) ?? null
     setDetectedLanguage(detectedLang)
@@ -240,10 +242,11 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     try {
       await runTranslate(selectedText, translateLang)
     } catch (err) {
+      if (requestId !== requestIdRef.current) return
       setContent('')
       setCompletionError(getSelectionActionErrorMessage(err, t))
     } finally {
-      setIsPreparing(false)
+      if (requestId === requestIdRef.current) setIsPreparing(false)
     }
   }, [selectedText, initialized, clear, detectLanguage, getLanguage, alterLanguage, targetLanguage, runTranslate, t])
 
@@ -255,11 +258,44 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
     })
   }, [])
 
+  const stoppedRef = useRef(false)
+  const lastTriggerRef = useRef<{
+    selectedText: string | undefined
+    initialized: boolean
+    targetLangCode: TranslateLangCode
+    alterLangCode: TranslateLangCode
+  } | null>(null)
+
   const translateSelection = useEffectEvent(() => {
     void fetchResult()
   })
   useEffect(() => {
-    translateSelection()
+    const prevTrigger = lastTriggerRef.current
+    const isPrimaryTriggerChange =
+      prevTrigger === null ||
+      prevTrigger.selectedText !== selectedText ||
+      prevTrigger.initialized !== initialized ||
+      prevTrigger.targetLangCode !== targetLanguage.langCode ||
+      prevTrigger.alterLangCode !== alterLanguage.langCode
+
+    lastTriggerRef.current = {
+      selectedText,
+      initialized,
+      targetLangCode: targetLanguage.langCode,
+      alterLangCode: alterLanguage.langCode
+    }
+
+    if (isPrimaryTriggerChange) {
+      stoppedRef.current = false
+    }
+
+    if (!stoppedRef.current) {
+      translateSelection()
+    }
+
+    return () => {
+      requestIdRef.current += 1
+    }
   }, [selectedText, initialized, targetLanguage.langCode, alterLanguage.langCode, detectionModelId])
 
   const handleChangeLanguage = useCallback(
@@ -341,12 +377,15 @@ const ActionTranslate: FC<Props> = ({ action, sourceEntityId }) => {
   )
 
   const handlePause = () => {
+    stoppedRef.current = true
+    requestIdRef.current += 1
     cancelTranslate()
     setIsDetecting(false)
     setIsPreparing(false)
   }
 
   const handleRegenerate = () => {
+    stoppedRef.current = false
     void fetchResult()
   }
 

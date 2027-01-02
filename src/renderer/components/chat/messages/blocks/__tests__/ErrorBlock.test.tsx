@@ -215,6 +215,26 @@ describe('ErrorBlock', () => {
     ).toBeInTheDocument()
   })
 
+  it.each([
+    ['a gateway HTML page', '<html><h1>403 Forbidden</h1></html>', 'error.diagnosis.gateway_rejected', false],
+    ['a provider JSON error', '{"error":{"message":"No access"}}', 'error.diagnosis.permission', true]
+  ])('matches the HTTP 403 guidance to %s', (_label, responseBody, heading, hasAdvice) => {
+    const failure = new APICallError({
+      message: 'Forbidden',
+      url: 'https://relay.example/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 403,
+      responseBody
+    })
+    const error = JSON.parse(JSON.stringify(serializeError(failure)))
+    render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
+
+    expect(screen.getByText(heading)).toBeInTheDocument()
+    expect(
+      screen.queryAllByText('HTTP 403', { exact: false }).some((node) => node.textContent.startsWith('HTTP 403 '))
+    ).toBe(hasAdvice)
+  })
+
   it('shows a Pi internal gateway routing refusal instead of stream interruption guidance', () => {
     const detail = 'Provider "deepseek" cannot be routed through the internal gateway for pi agents'
     const navigateErrorTarget = vi.fn()
@@ -431,13 +451,13 @@ describe('ErrorBlock', () => {
       mocks.translations.set('error.diagnosis.bad_request', enUS['error.diagnosis.bad_request'])
       mocks.translations.set('error.diagnosis.unknown', enUS['error.diagnosis.unknown'])
       mocks.translations.set('HTTP 400', enUS['error.http.400'])
+      // Build the fixture through the production serializer rather than inventing a shape: it is the
+      // code that decides what status a stream error carries, so a hand-built error can agree with the
+      // renderer while disagreeing with the app.
       const error: SerializedError = {
-        ...serializeError({ message: providerMessage }),
+        ...serializeError(new Error(providerMessage)),
         streamStage: 'response-stream'
       }
-      expect(error.statusCode).toBeUndefined()
-      expect(error.status).toBeUndefined()
-      expect(error.providerErrorCategory).toBeUndefined()
 
       render(<ErrorBlock partId="part-1" error={error} message={{ ...message, status: 'error' }} />)
 
@@ -754,6 +774,109 @@ required service tier.`
     expect(diagnostic).toHaveTextContent('49152')
     expect(diagnostic).toHaveTextContent('EACCES')
     expect(diagnostic).toHaveTextContent(copy.recovery)
+  })
+
+  it.each([
+    [400, '400 null', 'null', 'bad_request'],
+    [400, 'API Error: 400 null (request id: 20251128abc)', 'null', 'bad_request'],
+    [403, '[object Object]', '<html>error</html>', 'permission'],
+    [429, '429 null', 'null', 'rate_limit']
+  ])(
+    'shows HTTP %i guidance instead of an opaque provider message',
+    (statusCode, errorMessage, responseBody, category) => {
+      const { container } = render(
+        <ErrorBlock
+          partId="message-1-part-0"
+          error={{
+            name: 'AI_APICallError',
+            message: errorMessage,
+            stack: null,
+            statusCode,
+            responseBody
+          }}
+          message={message}
+        />
+      )
+
+      expect(container.textContent).toContain(`error.diagnosis.${category}`)
+      expect(container.textContent).toContain(`HTTP ${statusCode}`)
+      expect(container.textContent).not.toContain(errorMessage)
+    }
+  )
+
+  it('recovers the HTTP status of an older saved error part from its stored execution failure', () => {
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_APICallError',
+          message: '429 null',
+          stack: null,
+          responseBody: 'null',
+          executionFailure: {
+            message: 'rate limited',
+            retryable: true,
+            failure: {
+              version: 1,
+              reasonCode: 'rate_limit',
+              source: { layer: 'provider' },
+              context: { statusCode: 429 }
+            }
+          }
+        }}
+        message={message}
+      />
+    )
+
+    expect(container.textContent).toContain('HTTP 429')
+    expect(container.textContent).not.toContain('error.unknown')
+  })
+
+  it.each([
+    ['a 503 outage then an opaque 429', true],
+    ['two opaque 429s', false]
+  ])('shows terminal rate-limit guidance without stale or wrapper text for %s', (_label, withOutage) => {
+    const opaque = { name: 'AI_APICallError', statusCode: 429, message: '429 null', responseBody: 'null' }
+    const outage = {
+      name: 'AI_APICallError',
+      statusCode: 503,
+      message: 'Service Unavailable',
+      responseBody: '{"error":{"message":"upstream outage"}}'
+    }
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{
+          name: 'AI_RetryError',
+          message: 'Failed after 2 attempts. Last error: 429 null',
+          stack: null,
+          cause: null,
+          reason: 'maxRetriesExceeded',
+          lastError: opaque,
+          errors: [withOutage ? outage : opaque, opaque]
+        }}
+        message={message}
+      />
+    )
+
+    expect(container.textContent).toContain('error.diagnosis.rate_limit')
+    expect(container.textContent).toContain('HTTP 429')
+    expect(container.textContent).not.toContain('upstream outage')
+    expect(container.textContent).not.toContain('Failed after 2 attempts')
+    expect(container.textContent).not.toContain('error.unknown')
+  })
+
+  it('shows generic guidance when a provider error has no usable message or status', () => {
+    const { container } = render(
+      <ErrorBlock
+        partId="message-1-part-0"
+        error={{ name: 'AI_APICallError', message: '[object Object]', stack: null }}
+        message={message}
+      />
+    )
+
+    expect(container.textContent).toContain('error.unknown')
+    expect(container.textContent).not.toContain('[object Object]')
   })
 
   it.each([

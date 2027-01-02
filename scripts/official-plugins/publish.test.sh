@@ -31,6 +31,7 @@ case "$url" in
     if [[ -f $fixture/unavailable ]]; then exit 22; fi
     git -C "$fixture/remote" show "$(basename "$(dirname "$url")"):catalog.json" > "$2" ;;
   https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/*)
+    if [[ -f $fixture/unavailable ]]; then exit 22; fi
     resource=${url#https://raw.githubusercontent.com/CherryHQ/cherry-studio-plugins/}
     ref=${resource%%/*}
     if [[ $resource == refs/tags/* ]]; then
@@ -54,7 +55,7 @@ esac
 STUB
 chmod +x "$fixture/bin/"*
 export PATH="$fixture/bin:$PATH"
-unset GH_TOKEN GITHUB_TOKEN PLUGIN_APPROVALS
+unset GH_TOKEN GITHUB_TOKEN
 node <<'NODE'
 const {generateKeyPairSync}=require('node:crypto')
 const {writeFileSync}=require('node:fs')
@@ -155,22 +156,38 @@ test -z "$(git -C "$fixture/remote" ls-tree --name-only catalog)"
 snapshot recovered
 run_step schemas
 
-# The live repository already has independent main and catalog branches, but no schema tag.
+# A reviewed bump creates only a tag. Until then, recovery must still fail on the missing contract.
 git -C "$fixture/remote" update-ref -d "refs/tags/$tag" "$published"
 git -C "$fixture/remote" update-ref refs/heads/main "$published"
 branches=$(git -C "$fixture/remote" show-ref --heads)
 export BOOTSTRAP=false
 snapshot provisioned
+mv "$fixture/remote" "$fixture/offline"
+expect_failure run_step schema-state
+mv "$fixture/offline" "$fixture/remote"
+git -C "$fixture/remote" branch "$tag" main
+expect_failure run_step schema-state
+git -C "$fixture/remote" branch -D "$tag"
+expect_failure run_step verify-schemas
+test "$(run_step schema-state)" = missing
+BOOTSTRAP=true expect_failure run_step schemas
+test -z "$(git -C "$fixture/remote" tag)"
 run_step schemas
 test "$(git -C "$fixture/remote" show-ref --heads)" = "$branches"
 published=$(git -C "$fixture/remote" rev-parse --verify "refs/tags/$tag")
 snapshot next-version
 echo changed > "$RUNNER_TEMP/schemas/examples/github.json"
+touch "$fixture/unavailable"
+expect_failure run_step schema-state
+rm "$fixture/unavailable"
 run_step verify-schemas
+test "$(run_step schema-state)" = verified
+test "$(git -C "$fixture/remote" rev-parse "refs/tags/$tag")" = "$published"
 snapshot changed
 echo ' ' >> "$RUNNER_TEMP/schemas/extension.schema.json"
 expect_failure run_step schemas
 expect_failure run_step verify-schemas
+expect_failure run_step schema-state
 test "$(git -C "$fixture/remote" rev-parse "refs/tags/$tag")" = "$published"
 git -C "$fixture/remote" branch "$tag" main
 # Consumers follow the URL already published in the manifest, without a new publisher preflight.
@@ -179,6 +196,7 @@ curl -o "$fixture/extension.json" "$schema_url"
 cmp "$fixture/extension.json" "$fixture/generated/extension.schema.json"
 snapshot shadow
 expect_failure run_step verify-schemas
+expect_failure run_step schema-state
 expect_failure run_step schemas
 git -C "$fixture/remote" branch -D "$tag"
 echo 'Atomic bootstrap, anonymous schema readback and immutable retry checks passed'
@@ -203,7 +221,6 @@ touch "$fixture/unavailable"
 expect_failure run_step push
 rm "$fixture/unavailable"
 first=$(git -C "$fixture/remote" rev-parse refs/heads/catalog)
-git -C "$fixture/remote" cat-file -e "$first:approvals.json"
 
 stage bootstrap-retry
 run_step npm "$package"
@@ -211,7 +228,6 @@ sign_catalog
 run_step push
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
-cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 
 export BOOTSTRAP=false
 stage interrupted
@@ -225,13 +241,12 @@ stage retry
 run_step npm "$package"
 export PLUGIN_SOURCE_SHA=$merge GITHUB_SHA=1111111111111111111111111111111111111111
 run_step verify-npm "$package"
-sign_catalog
+PLUGINS=$(jq -cn '[env.PLUGIN_ID]') PLUGIN_ID="" sign_catalog
 run_step push
 export GITHUB_SHA=$merge
 unset PLUGIN_SOURCE_SHA
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$first"
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
-cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 
 export ACTION=renew
 stage delayed
@@ -250,28 +265,8 @@ stage revoke-retry
 sign_catalog
 run_step push
 cmp "$RUNNER_TEMP/published.json" "$RUNNER_TEMP/previous.json"
-cmp "$RUNNER_TEMP/published-approvals.json" "$RUNNER_TEMP/previous-approvals.json"
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$winner"
 export RUNNER_TEMP="$delayed"
 expect_failure run_step push
 test "$(git -C "$fixture/remote" rev-parse refs/heads/catalog)" = "$winner"
 echo 'Release, anonymous readback, retry and competing catalog checks passed'
-
-# A revert followed by an unrelated commit must not launder a revoked digest through renewal.
-remote_git() { git -C "$fixture/remote" "$@"; }
-export ACTION=renew
-stage after-revocation
-sign_catalog
-revert=$(remote_git commit-tree "$first^{tree}" -p "$winner" -m revert)
-tip=$(remote_git commit-tree "$first^{tree}" -p "$revert" -m unrelated)
-remote_git update-ref refs/heads/catalog "$tip" "$winner"
-expect_failure stage rolled-back
-
-# A merge can keep the empty parent's tree while the other parent contains a signed catalog.
-root=$(remote_git rev-parse "$first^")
-empty=$(remote_git commit-tree "$root^{tree}" -p "$root" -m empty)
-merge=$(remote_git commit-tree "$root^{tree}" -p "$empty" -p "$tip" -m merge)
-remote_git update-ref refs/heads/catalog "$merge" "$tip"
-export ACTION=append BOOTSTRAP=true
-expect_failure stage hidden-history
-echo 'Catalog rollback and hidden merge history rejected'

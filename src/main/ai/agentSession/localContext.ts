@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto'
-import fs from 'node:fs/promises'
-import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { application } from '@application'
@@ -12,7 +10,6 @@ import { agentSessionContextService as contexts } from '@data/services/AgentSess
 import { ensureAgentSessionRootTx, getAgentSessionHead } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { mcpServerService } from '@data/services/McpServerService'
-import { agentDataDirectoryPath } from '@main/ai/agents/agentDataDirectory'
 import { hostedRegistration } from '@main/ai/mcp/hostedMcp'
 import { skillService } from '@main/ai/skills/SkillService'
 import { getEffectiveAgentLanguage } from '@main/ai/utils/agentLanguage'
@@ -49,6 +46,8 @@ export type LocalLaunchTarget = {
       handoffCutoffMessageId?: string | null
       supersedesPriorSessionContexts?: boolean
       replaces?: AgentSessionContextRow
+      /** One-shot rollover exclusion: allocate a fresh context without detaching this context. */
+      excludeContextId?: string
     }
   | { kind: 'resume'; context: AgentSessionContextRow }
 )
@@ -77,7 +76,7 @@ export function resolveLocalLaunch(
   sessionId: string,
   agentId: string,
   head?: string,
-  options?: { headless?: boolean }
+  options?: { headless?: boolean; excludeContextId?: string }
 ) {
   const binding = agentProviderService.getProjection(agentId)
   if (!binding?.enabled) return
@@ -117,16 +116,26 @@ export function resolveLocalLaunch(
       )
     : undefined
   const plan = transition?.plan
+  const excluded =
+    options?.excludeContextId !== undefined &&
+    (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta') &&
+    plan.context.id === options.excludeContextId
   const target: LocalLaunchTarget =
-    plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta'
+    !excluded && (plan?.kind === 'reuse' || plan?.kind === 'resume_with_delta')
       ? { ...identity, kind: 'resume', context: contexts.context(plan.context.id) }
       : {
           ...identity,
           kind: 'new',
-          ...(plan?.kind === 'create_fresh' && {
-            handoffCutoffMessageId: plan.handoffCutoffMessageId,
-            supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
-          })
+          ...(excluded
+            ? {
+                handoffCutoffMessageId: transition?.hasVisibleHistory ? transition.preTurnBranchHead : null,
+                supersedesPriorSessionContexts: false,
+                excludeContextId: options.excludeContextId
+              }
+            : plan?.kind === 'create_fresh' && {
+                handoffCutoffMessageId: plan.handoffCutoffMessageId,
+                supersedesPriorSessionContexts: plan.supersedesPriorSessionContexts
+              })
         }
   return {
     target,
@@ -147,37 +156,8 @@ export function resolveLocalSessionBinding(sessionId: string, agentId: string, h
   return resolveLocalLaunch(sessionId, agentId, head)?.config
 }
 
-const LOCAL_PROFILE_PERSONA_FILES = ['SOUL.md', 'USER.md'] as const
-
-async function readPersonaRevisionsAsync(agentId: string): Promise<Record<string, string>> {
-  const revisions: Record<string, string> = {}
-  let dataRoot: string
-  try {
-    dataRoot = application.getPath('feature.agents.data')
-  } catch {
-    return revisions
-  }
-  const agentDir = agentDataDirectoryPath(dataRoot, agentId)
-  const entries = await Promise.all(
-    LOCAL_PROFILE_PERSONA_FILES.map(async (relativePath) => {
-      try {
-        const stat = await fs.stat(path.join(agentDir, relativePath))
-        if (stat.isFile()) return [relativePath, `${stat.size}:${stat.mtimeMs}`] as const
-      } catch {
-        // Missing or unreadable persona file contributes no revision.
-      }
-      return undefined
-    })
-  )
-  // Insert in fixed declaration order so JSON.stringify hashing never depends on fs.stat completion order.
-  for (const entry of entries) {
-    if (entry) revisions[entry[0]] = entry[1]
-  }
-  return revisions
-}
-
 export interface LocalAgentProfileSignatures {
-  /** Changes here require restarting the CLI process (`env_vars`, `instructions`, persona files, `language`). */
+  /** Changes here require restarting the CLI process (`env_vars`, `instructions`, `memoryOverride`, `language`). */
   readonly launchProfileSignature: string
   /** Persistent KB/MCP changes eligible for live `notifications/tools/list_changed` refresh when SSE is active (D2). */
   readonly gatewayCapabilitySignature: string
@@ -215,7 +195,8 @@ function computeGatewayCapabilityFromAgent(
 
 /**
  * Compute split launch, gateway-capability, and skill signatures asynchronously (D2).
- * Excludes `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections so they never restart the CLI.
+ * Excludes `SOUL.md`, `USER.md`, `memory/FACT.md`, `disabledTools`, and ephemeral turn-level KB selections
+ * so they hot-update without restarting the CLI.
  */
 export async function computeLocalAgentSignaturesAsync(
   agent: AgentEntity | null | undefined,
@@ -232,15 +213,13 @@ export async function computeLocalAgentSignaturesAsync(
   const language = application.getExisting('PreferenceService')
     ? getEffectiveAgentLanguage(agent)
     : (agent.configuration?.language ?? null)
-  const personaRevisions = await readPersonaRevisionsAsync(agent.id)
   const launchProfileSignature = createHash('sha256')
     .update(
       JSON.stringify({
         instructions: agent.instructions ?? '',
         memoryOverride,
         envVars,
-        language,
-        personaRevisions
+        language
       })
     )
     .digest('base64url')
@@ -327,7 +306,10 @@ export function localContext(
         sessionId,
         { kind: 'local', localProviderId: target.providerId },
         anchorMessageId,
-        { canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId }
+        {
+          excludeContextId: target.kind === 'new' ? target.excludeContextId : undefined,
+          canReuse: (row) => !nativeId || !row.nativeThreadId || row.nativeThreadId === nativeId
+        }
       )
       if (allocation.kind === 'reuse') {
         return allocation.context

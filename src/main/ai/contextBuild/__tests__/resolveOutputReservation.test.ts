@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Assistant } from '@shared/data/types/assistant'
 import { DEFAULT_ASSISTANT_SETTINGS } from '@shared/data/types/assistant'
 import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 
 const { mockGetAssistantById, mockGetProvider, mockResolveEndpoint } = vi.hoisted(() => ({
   mockGetAssistantById: vi.fn(),
@@ -23,6 +24,19 @@ function makeModel(overrides: Partial<Model> = {}): Model {
 
 function makeAssistant(settings: Partial<Assistant['settings']>): Assistant {
   return { id: 'a1', settings: { ...DEFAULT_ASSISTANT_SETTINGS, ...settings } } as Assistant
+}
+
+function makeProvider(overrides: Partial<Provider> = {}): Provider {
+  return {
+    id: 'custom-relay',
+    endpointConfigs: {
+      [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+        baseUrl: 'https://relay.example.com/v1',
+        adapterFamily: 'anthropic'
+      }
+    },
+    ...overrides
+  } as Provider
 }
 
 describe('resolveRequestedMaxOutputTokens', () => {
@@ -92,6 +106,226 @@ describe('resolveRequestedMaxOutputTokens', () => {
       resolveRequestedMaxOutputTokens(undefined, undefined, assistant, windowSized, ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
     ).toBe(16_000)
   })
+
+  it('falls back to 8192 for undeclared claude-* models on a custom Anthropic-compatible relay (#31738)', () => {
+    const relayModel = makeModel({
+      id: 'custom-relay::[ant]claude-opus-5-5',
+      providerId: 'custom-relay',
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+    const assistant = makeAssistant({ enableMaxTokens: false, maxTokens: 4_096 })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, relayModel, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider: makeProvider()
+      })
+    ).toBe(8_192)
+  })
+
+  it.each([
+    {
+      name: 'new-api preset',
+      provider: makeProvider({
+        id: 'new-api',
+        presetProviderId: 'new-api',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example.com/v1',
+            adapterFamily: 'newapi'
+          }
+        }
+      })
+    },
+    {
+      name: 'cloned anthropic preset pointing to custom relay URL',
+      provider: makeProvider({
+        id: 'anthropic-clone',
+        presetProviderId: 'anthropic',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: {
+            baseUrl: 'https://relay.example.com/v1#',
+            adapterFamily: 'anthropic'
+          }
+        }
+      })
+    }
+  ])('falls back to 8192 for undeclared claude-* models on $name (#31738)', ({ provider }) => {
+    const relayModel = makeModel({
+      id: `${provider.id}::[ant]claude-opus-5-5`,
+      providerId: provider.id,
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+    const assistant = makeAssistant({ enableMaxTokens: false })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, relayModel, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider
+      })
+    ).toBe(8_192)
+  })
+
+  it.each([8_192, 32_000])(
+    'keeps declared maxOutputTokens (%i) for claude-* models on a custom relay (#31738)',
+    (declared) => {
+      const relayModel = makeModel({
+        id: 'custom-relay::[ant]claude-opus-5-5',
+        providerId: 'custom-relay',
+        apiModelId: '[ant]claude-opus-5-5',
+        contextWindow: 200_000,
+        maxOutputTokens: declared
+      })
+      const assistant = makeAssistant({ enableMaxTokens: false })
+
+      expect(
+        resolveRequestedMaxOutputTokens(undefined, undefined, assistant, relayModel, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+          provider: makeProvider()
+        })
+      ).toBe(declared)
+    }
+  )
+
+  it('window-clamps the undeclared relay fallback when a small contextWindow is declared (#31738)', () => {
+    const relayModel = makeModel({
+      id: 'custom-relay::[ant]claude-opus-5-5',
+      providerId: 'custom-relay',
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: 4_096,
+      maxOutputTokens: undefined
+    })
+    const assistant = makeAssistant({ enableMaxTokens: false })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, relayModel, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider: makeProvider()
+      })
+    ).toBe(3_276)
+  })
+
+  it('leaves caller-owned (Work/Agent/Gateway) requests unset for undeclared relay claude-* models', () => {
+    const relayModel = makeModel({
+      id: 'custom-relay::[ant]claude-opus-5-5',
+      providerId: 'custom-relay',
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+    const assistant = makeAssistant({ enableMaxTokens: false })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, assistant, relayModel, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider: makeProvider(),
+        contextOwner: 'caller'
+      })
+    ).toBeUndefined()
+  })
+
+  it.each([
+    {
+      name: 'official anthropic with empty baseUrl',
+      provider: makeProvider({
+        id: 'anthropic',
+        presetProviderId: 'anthropic',
+        endpointConfigs: { [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: '', adapterFamily: 'anthropic' } }
+      })
+    },
+    {
+      name: 'official anthropic with https://api.anthropic.com',
+      provider: makeProvider({
+        id: 'anthropic',
+        presetProviderId: 'anthropic',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com', adapterFamily: 'anthropic' }
+        }
+      })
+    },
+    {
+      name: 'official anthropic with https://api.anthropic.com/v1#',
+      provider: makeProvider({
+        id: 'anthropic',
+        presetProviderId: 'anthropic',
+        endpointConfigs: {
+          [ENDPOINT_TYPE.ANTHROPIC_MESSAGES]: { baseUrl: 'https://api.anthropic.com/v1#', adapterFamily: 'anthropic' }
+        }
+      })
+    },
+    {
+      name: 'aws-bedrock preset',
+      provider: makeProvider({ id: 'aws-bedrock', presetProviderId: 'aws-bedrock' })
+    },
+    {
+      name: 'vertexai preset',
+      provider: makeProvider({ id: 'vertexai', presetProviderId: 'vertexai' })
+    }
+  ])('leaves undeclared claude-* models unset on $name', ({ provider }) => {
+    const model = makeModel({
+      id: `${provider.id}::[ant]claude-opus-5-5`,
+      providerId: provider.id,
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, undefined, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider
+      })
+    ).toBeUndefined()
+  })
+
+  it('leaves non-Claude models unset on a custom Anthropic relay', () => {
+    const model = makeModel({
+      id: 'custom-relay::qwen3.5-plus',
+      providerId: 'custom-relay',
+      apiModelId: 'qwen3.5-plus',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, undefined, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+        provider: makeProvider()
+      })
+    ).toBeUndefined()
+  })
+
+  it.each(['[ant]claude-3-haiku', 'claude-2.1', 'claude-instant-1.2'])(
+    'leaves legacy 4K Claude model %s unset on a custom Anthropic relay',
+    (apiModelId) => {
+      const model = makeModel({
+        id: `custom-relay::${apiModelId}`,
+        providerId: 'custom-relay',
+        apiModelId,
+        contextWindow: undefined,
+        maxOutputTokens: undefined
+      })
+
+      expect(
+        resolveRequestedMaxOutputTokens(undefined, undefined, undefined, model, ENDPOINT_TYPE.ANTHROPIC_MESSAGES, {
+          provider: makeProvider()
+        })
+      ).toBeUndefined()
+    }
+  )
+
+  it('leaves undeclared claude-* models unset on non-Anthropic endpoints', () => {
+    const model = makeModel({
+      id: 'custom-relay::[ant]claude-opus-5-5',
+      providerId: 'custom-relay',
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+
+    expect(
+      resolveRequestedMaxOutputTokens(undefined, undefined, undefined, model, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS, {
+        provider: makeProvider()
+      })
+    ).toBeUndefined()
+  })
 })
 
 describe('resolveOutputReservation', () => {
@@ -125,6 +359,22 @@ describe('resolveOutputReservation', () => {
       .mockReturnValueOnce({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES })
 
     expect(resolveOutputReservation('a1', [makeModel(), makeModel({ maxOutputTokens: 32_000 })])).toBe(32_000)
+  })
+
+  it('reserves 8192 for an undeclared claude-* model on a custom Anthropic relay (#31738)', () => {
+    mockGetAssistantById.mockReturnValue(makeAssistant({ enableMaxTokens: false }))
+    mockGetProvider.mockReturnValueOnce(makeProvider())
+    endpoint(ENDPOINT_TYPE.ANTHROPIC_MESSAGES)
+
+    const relayModel = makeModel({
+      id: 'custom-relay::[ant]claude-opus-5-5',
+      providerId: 'custom-relay',
+      apiModelId: '[ant]claude-opus-5-5',
+      contextWindow: undefined,
+      maxOutputTokens: undefined
+    })
+
+    expect(resolveOutputReservation('a1', [relayModel])).toBe(8_192)
   })
 
   // A deleted assistant or an unreachable provider row must not fail the turn —

@@ -1,5 +1,5 @@
 # Bilingual-pair consistency record (docs/dev/i18n/README.md).
 # After editing either side, update its counterpart and re-record with:
 #   pnpm docs:check-pairing --write .agents/notes/implemented/architecture/2026-11-05-remote-p2p.md
-2026-11-05-remote-p2p.md: 2c2ae1ff1105ae785a5640d2870604fafccab4d8
-2026-11-05-remote-p2p.zh.md: 6b2377ccfebc096ce1fd226b2897147991553071
+2026-11-05-remote-p2p.md: 72ec4cdbb1db083ea5cf8686e4b879b734c4f728
+2026-11-05-remote-p2p.zh.md: ad5296db0fcf0032ab41b2813b74198ecf9237ad

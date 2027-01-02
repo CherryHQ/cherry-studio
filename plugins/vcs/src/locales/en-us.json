@@ -21,6 +21,7 @@
   "changes.commit.generating": "Drafting a message…",
   "changes.commit.manual": "Couldn’t generate a message. Enter one to continue.",
   "changes.commit.placeholder": "Commit message",
+  "changes.commit.replacement_conflict": "Include both sides of file and directory replacements when committing",
   "changes.commit.review": "All local changes · {{branch}} · Files: {{count}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit & push",

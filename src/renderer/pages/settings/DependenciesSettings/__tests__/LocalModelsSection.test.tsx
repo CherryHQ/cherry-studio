@@ -821,7 +821,11 @@ describe('LocalModelsSection', () => {
       .click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.download' }))
     expect(mockRequest).toHaveBeenCalledWith('local_model.download', { id: asr })
     act(() => publishLocalModelStatus(asr, { status: 'ready', percent: 100 }))
-    expect(within(card).getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    const readyBadge = within(card).getByText('settings.dependencies.localModels.status.ready')
+    expect(readyBadge).toBeInTheDocument()
+    // The ready state stays in the success family: it must not fall back to the brand colour (#26612).
+    expect(readyBadge).not.toHaveClass('text-primary')
+    expect(card.querySelector('.text-primary')).toBeNull()
     expect(MockUsePreferenceUtils.getPreferenceValue('feature.voice.recognition.model_id')).toBe(
       'local-voice::apple-system-asr'
     )
@@ -957,6 +961,148 @@ describe('LocalModelsSection', () => {
     )
     expect(mockRequest).toHaveBeenCalledWith('local_model.clean_cache')
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.get_monitor')
+  })
+
+  it('rejects fractional idle unload minutes on blur and keeps the previous value across tab switches', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+
+    const advancedTab = await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    const discoverTab = screen.getByRole('tab', { name: 'extensions.nav.discover' })
+    await user.click(advancedTab)
+
+    const getIdleInput = () => screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    expect(getIdleInput()).toHaveValue(5)
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(queryNever()).not.toBeInTheDocument()
+
+    // Issue #31443: entering 0.5 and tabbing out twice must not truncate to 0 (Never).
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await user.clear(getIdleInput())
+      await user.type(getIdleInput(), '0.5')
+      await user.tab()
+
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(getIdleInput()).toHaveValue(5)
+      expect(queryNever()).not.toBeInTheDocument()
+
+      await user.click(discoverTab)
+      await user.click(advancedTab)
+
+      expect(getIdleInput()).toHaveValue(5)
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(queryNever()).not.toBeInTheDocument()
+    }
+  })
+
+  it('rejects non-integer, negative, empty, and out-of-range idle unload minutes on Enter', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+    await user.click(await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' }))
+
+    const idleInput = screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    for (const raw of ['0.5', '5.5', '-1', '', '35792']) {
+      await user.clear(idleInput)
+      if (raw) await user.type(idleInput, raw)
+      await user.keyboard('{Enter}')
+
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+      expect(idleInput).toHaveDisplayValue('5')
+      expect(idleInput).toHaveValue(5)
+      expect(queryNever()).not.toBeInTheDocument()
+    }
+  })
+
+  it('saves 0 as Never, restores positive integers, and normalizes leading zeros', async () => {
+    const id = 'qwen3.5-4b-q4_k_m'
+    mockRequest.mockImplementation(async (route) => {
+      if (route === 'local_model.list') return { host: HOST, models: [listedChat(id)] }
+      if (route === 'local_model.get_runtime_info') return { onnxProvider: 'cpu', runtimes: [] }
+      if (route === 'local_model.get_storage_info')
+        return { modelsDir: '/data/runtime/models', modelsBytes: 0, runtimesBytes: 0, cacheBytes: 0 }
+      return null
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    MockUsePreferenceUtils.setPreferenceValue('feature.local_model.idle_unload_minutes', 5)
+    const user = userEvent.setup()
+    renderSection()
+
+    const advancedTab = await screen.findByRole('tab', { name: 'settings.dependencies.localModels.machine.advanced' })
+    const discoverTab = screen.getByRole('tab', { name: 'extensions.nav.discover' })
+    const reopenAdvanced = async () => {
+      await user.click(discoverTab)
+      await user.click(advancedTab)
+    }
+    await user.click(advancedTab)
+
+    const getIdleInput = () => screen.getByLabelText('settings.dependencies.localModels.idleUnloadMinutes')
+    const queryNever = () => screen.queryByText('settings.dependencies.localModels.advanced.idleUnload.never')
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '0')
+    await user.tab()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await reopenAdvanced()
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '5')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(getIdleInput()).toHaveValue(5)
+    expect(queryNever()).not.toBeInTheDocument()
+
+    // Remount so the mocked preference store reflects 5 before the next clear.
+    await reopenAdvanced()
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '05')
+    await user.tab()
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(5)
+    expect(getIdleInput()).toHaveDisplayValue('5')
+    expect(queryNever()).not.toBeInTheDocument()
+
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '0')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveValue(0)
+    expect(queryNever()).toBeInTheDocument()
+
+    await reopenAdvanced()
+    await user.clear(getIdleInput())
+    await user.type(getIdleInput(), '00')
+    await user.keyboard('{Enter}')
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.local_model.idle_unload_minutes')).toBe(0)
+    expect(getIdleInput()).toHaveDisplayValue('0')
+    expect(queryNever()).toBeInTheDocument()
   })
 
   it('updates outdated shared runtimes and opens installed runtime and model folders', async () => {
@@ -2046,5 +2192,50 @@ describe('LocalModelsSection', () => {
     await user.type(await openSearch(user), 'Qwen3-4B-Instruct-2507')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
     expect(screen.getByText('Qwen3 4B Instruct 2507')).toBeVisible()
+  })
+
+  it('imports a runtime folder from the card instead of downloading', async () => {
+    mockRoutes((route) => (route === 'file.select_folder' ? '/offline/runtime' : undefined))
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    await waitFor(() =>
+      expect(mockRequest).toHaveBeenCalledWith('local_model.import_runtime', {
+        id: EMBEDDING,
+        sourcePath: '/offline/runtime'
+      })
+    )
+    expect(mockRequest).not.toHaveBeenCalledWith('local_model.download', expect.anything())
+  })
+
+  it('does not offer the offline import on a chat model whose first download failed', async () => {
+    const chat = 'qwen3.5-4b-q4_k_m'
+    publishLocalModelStatus(chat, { status: 'error', percent: 0, errorCode: 'download_failed' })
+    mockRequest.mockImplementation(async (route) =>
+      route === 'local_model.list' ? { host: HOST, models: [listedChat(chat)] } : null
+    )
+    renderSection()
+    const card = await openModel()
+    expect(
+      within(card).queryByRole('button', { name: 'settings.dependencies.localModels.importRuntime' })
+    ).not.toBeInTheDocument()
+  })
+
+  it('reports a failed import on the card', async () => {
+    mockRoutes((route) => {
+      if (route === 'file.select_folder') return '/offline/runtime'
+      if (route === 'local_model.import_runtime') return Promise.reject(new Error('bad runtime'))
+      return undefined
+    })
+    publishLocalModelStatus(EMBEDDING, { status: 'not_downloaded', percent: 0 })
+    renderSection()
+    const card = await openModel('Qwen3 Embedding 0.6B')
+
+    await userEvent.click(within(card).getByRole('button', { name: 'settings.dependencies.localModels.importRuntime' }))
+
+    expect(await screen.findByText('settings.dependencies.localModels.notice.short.importFailed')).toBeVisible()
   })
 })

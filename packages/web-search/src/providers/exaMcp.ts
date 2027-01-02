@@ -28,7 +28,16 @@ const responseSchema = z.object({
  */
 const KEYLESS_FREE_TIER_REJECTION = /rate limit|rate-limit|quota|too many requests|\b429\b/i
 
+/**
+ * Exa's content-policy refusal. Matched on its wording rather than on the 403 it carries, because
+ * a rejected API key can be a 403 as well.
+ */
+const CONTENT_POLICY_REJECTION = /detected unsafe content/i
+
 function providerFailure(context: ProtocolContext, message: string, providerCode?: string): WebSearchError {
+  if (CONTENT_POLICY_REJECTION.test(message)) {
+    return protocolError(context, 'content_rejected', message, providerCode)
+  }
   const error = protocolError(context, 'provider_error', message, providerCode)
   if (context.call.credentials?.apiKey || !KEYLESS_FREE_TIER_REJECTION.test(message)) return error
   return new WebSearchError({ ...error.toJSON(), kind: 'configuration', code: 'api_key_missing' })

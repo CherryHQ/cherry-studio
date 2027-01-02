@@ -1,7 +1,8 @@
 import * as z from 'zod'
 
 import { mapWorkerSlots, workerProtocol, workerSlots } from '@cherrystudio/agent-plugin-format/workerSlots'
-import { collectGenUiIssues, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import { collectGenUiIssues, type GenUiInput, genUiIconSymbol, genUiInputSchema } from '@cherrystudio/gen-ui-protocol'
+import type * as SurfaceProtocol from '@cherrystudio/protocol/plugin/surfaces'
 
 import { officialPackageDigestSchema } from './officialPluginModule'
 import { pluginResources, pluginSettings } from './pluginManifest'
@@ -16,6 +17,15 @@ const field = pluginSettings.shape.schema.element.extend({
 })
 const id = z.string().regex(/^[a-zA-Z][\w-]{0,95}$/)
 const label = z.string().trim().min(1).max(256)
+const surfaceIcon = z.strictObject({
+  symbol: genUiIconSymbol,
+  tone: z.enum(['muted', 'success', 'warning', 'error', 'done'])
+})
+export const surfacePageTab = z.strictObject({
+  label: z.string().trim().min(1).max(128),
+  icon: surfaceIcon.optional()
+})
+export type SurfacePageTab = z.infer<typeof surfacePageTab>
 const actionRef = z.string().min(1).max(256)
 const order = z.int().optional()
 const assetName = z
@@ -183,9 +193,10 @@ export const surfaceStatus = z.strictObject({
   content: statusContent(false).optional().catch(undefined)
 })
 
-const slot = z.enum(workerSlots)
+const workerSlot = z.enum(workerSlots)
+const surfaceSlot = z.enum(['badge', ...workerSlots])
 export const surfaceDemand = z
-  .array(z.enum(['badge', ...workerSlots]))
+  .array(surfaceSlot)
   .min(1)
   .max(3)
   .refine((items) => new Set(items).size === items.length)
@@ -233,14 +244,16 @@ const hostRequest = z.discriminatedUnion('type', [
       .optional()
   })
 ])
+export const badgeSummaryActionRef = 'summary'
 const binding = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot }),
-  host.extend({ slot }),
-  command.extend({ slot })
+  z.strictObject({ kind: z.literal('page'), ref: actionRef, slot: surfaceSlot }),
+  z.strictObject({ kind: z.literal('summary'), ref: actionRef, slot: z.literal('badge') }),
+  host.extend({ slot: workerSlot }),
+  command.extend({ slot: workerSlot })
 ])
 export type SurfaceBindingInfo = z.infer<typeof binding>
 export const surfaceInvocation = z.strictObject({
-  slot,
+  slot: surfaceSlot,
   revision: z.int().positive(),
   ref: actionRef,
   form: z.strictObject({ id: formId, values: surfaceValues }).optional()
@@ -253,7 +266,8 @@ export const commandResult = z.discriminatedUnion('status', [
 ])
 export type SurfaceCommandResult = z.infer<typeof commandResult>
 export const surfaceResult = z.union([
-  z.strictObject({ kind: z.literal('page'), token: z.uuid() }),
+  z.strictObject({ kind: z.literal('page'), token: z.uuid(), tab: surfacePageTab.optional() }),
+  z.strictObject({ kind: z.literal('summary') }),
   z.strictObject({ kind: z.literal('host'), request: hostRequest }),
   z.strictObject({ kind: z.literal('command'), result: commandResult })
 ])
@@ -265,7 +279,10 @@ export const surfaceReading = z.strictObject({
   badge: z
     .strictObject({
       label,
+      icon: surfaceIcon.optional(),
       content: statusContent(true).optional().catch(undefined),
+      actionRef: actionRef.optional(),
+      opensSummary: z.boolean().optional(),
       tone: z.enum(['success', 'warning', 'error', 'neutral'])
     })
     .optional(),
@@ -280,7 +297,8 @@ export const surfaceReading = z.strictObject({
         .catch(undefined)
     })
     .optional(),
-  bindings: z.array(binding).max(1024)
+  bindings: z.array(binding).max(1024),
+  selectedTab: z.strictObject({ token: z.uuid(), tab: surfacePageTab.nullable() }).optional()
 })
 
 const workerEntry = z.strictObject({
@@ -327,7 +345,8 @@ export const publishedSurfaces = z
 export const surfacePageAction = z.strictObject({
   ref: actionRef,
   route: id,
-  target: z.record(id, z.union([z.string().max(4096), z.number()]))
+  target: z.record(id, z.union([z.string().max(4096), z.number()])),
+  tab: surfacePageTab.optional()
 })
 export const surfaceHostAction = host.extend({ request: hostRequest })
 export const surfaceCommand = command.extend({ permission: controlEvent.optional() })
@@ -367,3 +386,92 @@ export const workspaceProgress = z.strictObject({
   percent: z.number().min(0).max(100).optional(),
   logLines: z.array(progressLine).max(256).optional()
 })
+
+// Compile-time bidirectional contract checks against @cherrystudio/protocol/plugin/surfaces.
+// Any field added, removed, or changed on either side fails typecheck (including optional fields).
+type JsonValue = z.infer<ReturnType<typeof z.json>>
+type HostIconSymbol = z.infer<typeof genUiIconSymbol>
+type DeepMutable<T> = T extends GenUiInput | ((...args: never[]) => unknown)
+  ? T
+  : T extends readonly (infer U)[]
+    ? DeepMutable<U>[]
+    : T extends object
+      ? { -readonly [K in keyof T]: DeepMutable<T[K]> }
+      : T
+type IsExact<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false
+type AssertTrue<T extends true> = T
+type AssertAssignable<Actual, Expected> = Actual extends Expected ? true : false
+
+type WithHostIcon<T> = Omit<T, 'icon'> & { icon?: HostIconSymbol }
+type WithJsonDefault<T> = Omit<T, 'defaultValue'> & { defaultValue: JsonValue }
+type HostSurfaceIcon = Omit<SurfaceProtocol.SurfaceIcon, 'symbol'> & { symbol: HostIconSymbol }
+type HostSurfacePageTab = Omit<SurfaceProtocol.SurfacePageTab, 'icon'> & { icon?: HostSurfaceIcon }
+type HostSurfaceAction = Omit<SurfaceProtocol.SurfaceAction, 'tab'> & { tab?: HostSurfacePageTab }
+type HostSurfaceSnapshotData = Omit<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>, 'badge'> & {
+  badge?: Omit<NonNullable<SurfaceProtocol.SurfaceSnapshotData<GenUiInput>['badge']>, 'icon'> & {
+    icon?: HostSurfaceIcon
+  }
+}
+type HostSurfaceDeclarationInput = DeepMutable<
+  Omit<
+    SurfaceProtocol.SurfaceDeclaration,
+    'versionControl' | 'launchpad' | 'panel' | 'settings' | 'badge' | 'summary' | 'workspace' | 'header'
+  > & {
+    versionControl?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>, 'clone'> & {
+      clone?: WithHostIcon<NonNullable<NonNullable<SurfaceProtocol.SurfaceDeclaration['versionControl']>['clone']>>
+    }
+    launchpad?: readonly WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['launchpad']>[number]>[]
+    panel?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['panel']>>
+    settings?: Omit<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>, 'schema'> & {
+      schema: readonly WithJsonDefault<NonNullable<SurfaceProtocol.SurfaceDeclaration['settings']>['schema'][number]>[]
+    }
+    badge?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['badge']>>
+    summary?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['summary']>>
+    workspace?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['workspace']>>
+    header?: WithHostIcon<NonNullable<SurfaceProtocol.SurfaceDeclaration['header']>>
+  }
+>
+
+export type SurfaceContractChecks = [
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceDeclaration>>, HostSurfaceDeclarationInput>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfaceDeclaration>, SurfaceProtocol.SurfaceDeclaration>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceIcon>>, DeepMutable<HostSurfaceIcon>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfaceIcon>, SurfaceProtocol.SurfaceIcon>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfacePageTab>>, DeepMutable<HostSurfacePageTab>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfacePageTab>, SurfaceProtocol.SurfacePageTab>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceScope>>, DeepMutable<SurfaceProtocol.SurfaceScope>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceScope>>, DeepMutable<SurfaceProtocol.SurfaceScope>>>,
+  AssertTrue<
+    IsExact<DeepMutable<z.output<typeof surfaceStatus>>, DeepMutable<SurfaceProtocol.SurfaceStatusData<GenUiInput>>>
+  >,
+  AssertTrue<IsExact<z.output<typeof surfaceDemand>[number], SurfaceProtocol.SurfaceSlot>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceValues>>, DeepMutable<SurfaceProtocol.SurfaceValues>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof commandResult>>, DeepMutable<SurfaceProtocol.SurfaceCommandResult>>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfacePageAction>>, DeepMutable<HostSurfaceAction>>>,
+  AssertTrue<AssertAssignable<z.output<typeof surfacePageAction>, SurfaceProtocol.SurfaceAction>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceHostAction>>, DeepMutable<SurfaceProtocol.SurfaceHostAction>>>,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof surfaceHostAction>>, DeepMutable<SurfaceProtocol.SurfaceHostAction>>>,
+  AssertTrue<IsExact<DeepMutable<z.input<typeof surfaceCommand>>, DeepMutable<SurfaceProtocol.SurfaceCommandMetadata>>>,
+  AssertTrue<
+    IsExact<DeepMutable<z.output<typeof surfaceCommand>>, DeepMutable<SurfaceProtocol.SurfaceCommandMetadata>>
+  >,
+  AssertTrue<
+    IsExact<
+      DeepMutable<Omit<z.output<typeof surfaceReading>, 'revision' | 'bindings' | 'selectedTab'>>,
+      DeepMutable<HostSurfaceSnapshotData>
+    >
+  >,
+  AssertTrue<
+    AssertAssignable<
+      Omit<z.output<typeof surfaceReading>, 'revision' | 'bindings' | 'selectedTab'>,
+      SurfaceProtocol.SurfaceSnapshotData<GenUiInput>
+    >
+  >,
+  AssertTrue<
+    IsExact<
+      DeepMutable<Omit<z.output<typeof workspaceChoice>, 'token'>>,
+      DeepMutable<SurfaceProtocol.SurfaceWorkspaceChoiceData>
+    >
+  >,
+  AssertTrue<IsExact<DeepMutable<z.output<typeof workspaceProgress>>, DeepMutable<SurfaceProtocol.WorkspaceProgress>>>
+]

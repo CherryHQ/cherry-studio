@@ -11,8 +11,9 @@ import { formKey, type SurfaceViews, type SurfaceGesture } from '@renderer/servi
 import { formatWorkspaceEnvironmentName } from '@renderer/utils/agentPluginSlots'
 import { getPluginI18nNamespace } from '@renderer/utils/pluginUi'
 import { cn } from '@renderer/utils/style'
-import type { PublishedDeclaration } from '@shared/utils/pluginSurfaces'
+import { badgeSummaryActionRef, type PublishedDeclaration } from '@shared/utils/pluginSurfaces'
 
+import { PluginStatusIcon } from './PluginIcon'
 import { SurfaceDocument, SurfaceGenUi } from './SurfaceDocument'
 
 interface Props {
@@ -69,7 +70,6 @@ export function useSurfaceSetup(
   useEffect(() => {
     if (!setup) return
     return ipcApi.on('plugin.surface.reset', (event) => {
-      if (event.documentsOnly) return
       if (event.pluginId === pluginId && event.generation === generation) void mutate(undefined, { revalidate: true })
     })
   }, [pluginId, generation, setup, mutate])
@@ -95,12 +95,29 @@ export function useSurfaceSetup(
   }
 }
 
-export function SurfaceBadge({ onActivate, ...props }: Props & { onActivate?: () => void }) {
-  const { reading, current } = useReading(props, 'badge')
+export function SurfaceBadge({
+  onActivate,
+  ...props
+}: Props & { onActivate?: (gesture: SurfaceGesture) => Promise<void> }) {
+  const { reading, current, source } = useReading(props, 'badge')
   const badge = reading?.badge
   if (!badge) return null
-  const activate = !reading.failed && onActivate
-  const content = <SurfaceGenUi input={badge.content} layout="badge" fallback={badge.label} />
+  const ref = badge.actionRef ?? (badge.opensSummary ? badgeSummaryActionRef : undefined)
+  const activate =
+    !reading.failed && ref && onActivate
+      ? () => {
+          void onActivate({ ...reading.owner, revision: reading.revision, slot: 'badge', ref }).catch(() =>
+            props.views.retry(source, reading)
+          )
+        }
+      : undefined
+  const isSecondarySurface = Boolean(badge.content) || badge.tone === 'neutral'
+  const content = (
+    <>
+      {badge.icon && <PluginStatusIcon icon={badge.icon} className="size-3" />}
+      <SurfaceGenUi input={badge.content} layout="badge" fallback={badge.label} />
+    </>
+  )
   // Short badges keep their intrinsic width. Long ones start with room for an icon and share the rest.
   return (
     <Badge
@@ -113,7 +130,13 @@ export function SurfaceBadge({ onActivate, ...props }: Props & { onActivate?: ()
         badge.content
           ? 'rounded border-0 font-normal tabular-nums'
           : badge.tone === 'success' && 'bg-success-subtle text-success-subtle-foreground',
-        activate && 'hover:bg-accent focus-visible:bg-accent'
+        activate &&
+          cn(
+            'group/badge cursor-pointer transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            isSecondarySurface
+              ? 'hover:bg-secondary-hover hover:text-foreground focus-visible:bg-secondary-hover focus-visible:text-foreground active:bg-secondary-active'
+              : 'hover:opacity-85 focus-visible:opacity-85 active:opacity-75'
+          )
       )}>
       {activate ? (
         <button
@@ -122,6 +145,7 @@ export function SurfaceBadge({ onActivate, ...props }: Props & { onActivate?: ()
             if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
           }}
           onClick={(event) => {
+            if (event.metaKey || event.ctrlKey) return
             event.stopPropagation()
             if (current() === reading) activate()
           }}>
@@ -139,11 +163,13 @@ export function SurfaceContent({
   scope,
   open,
   slot = 'summary',
-  renderSection
+  renderSection,
+  fallback
 }: Props & {
   open: (gesture: SurfaceGesture) => Promise<void>
   slot?: WorkerSlot
   renderSection?: (content: ReactNode, count?: ReactNode) => ReactNode
+  fallback?: ReactNode
 }) {
   const { reading, current, source } = useReading({ views, scope }, slot)
   const windowApi = useWindow()
@@ -155,7 +181,7 @@ export function SurfaceContent({
       active.current = undefined
     }
   }, [source])
-  if (!reading?.[slot]) return null
+  if (!reading?.[slot]) return fallback ?? null
   const body = (
     <SurfaceDocument
       key={JSON.stringify([reading.owner.instance, slot, formKey(reading, slot)])}

@@ -101,8 +101,14 @@ interface EnsureBuiltinAgentInput extends BuiltinAgentDefaults {
 export interface EnsureBuiltinAgentResult {
   agent: AgentEntity
   created: boolean
-  /** A soft-deleted builtin row was restored (deletedAt cleared) by this call. */
-  restored: boolean
+}
+
+/** Restoring this built-in Agent would leave its role with two active Agents. */
+export class BuiltinAgentAlreadyActiveError extends Error {
+  constructor(readonly activeAgentId: string) {
+    super(`Another Agent with this built-in role is already active: ${activeAgentId}`)
+    this.name = 'BuiltinAgentAlreadyActiveError'
+  }
 }
 
 function getAgentDescription(id: string, description: string, configuration: unknown): string {
@@ -574,7 +580,7 @@ export class AgentService {
    * Find a built-in Agent by its server-owned capability identity.
    *
    * Seeders use `includeDeleted` so a prior user deletion remains durable, while
-   * runtime restore flows look only for an active row.
+   * session commands and add back look only for an active row.
    */
   findBuiltinAgentByRoleTx(
     tx: DbOrTx,
@@ -589,6 +595,31 @@ export class AgentService {
       .limit(1)
       .all()
     return agent ?? null
+  }
+
+  findLatestArchivedBuiltinAgentIdTx(tx: DbOrTx, builtinRole: BuiltinAgentRole): string | null {
+    const [agent] = tx
+      .select({ id: agentsTable.id })
+      .from(agentsTable)
+      .where(and(isNotNull(agentsTable.deletedAt), builtinRolePredicate(builtinRole)))
+      .orderBy(desc(agentsTable.deletedAt), asc(agentsTable.id))
+      .limit(1)
+      .all()
+    return agent?.id ?? null
+  }
+
+  /** Refuse to activate Agent `id` while another Agent with its built-in role is active. */
+  assertBuiltinRoleAvailableTx(tx: DbOrTx, id: string): void {
+    const [row] = tx
+      .select({ configuration: agentsTable.configuration })
+      .from(agentsTable)
+      .where(eq(agentsTable.id, id))
+      .limit(1)
+      .all()
+    const role = row && getBuiltinRole(removeUntrustedSupportRole(id, row.configuration))
+    if (typeof role !== 'string') return
+    const active = this.findBuiltinAgentByRoleTx(tx, role)
+    if (active && active.id !== id) throw new BuiltinAgentAlreadyActiveError(active.id)
   }
 
   createBuiltinAgentTx(
@@ -634,32 +665,28 @@ export class AgentService {
   }
 
   /** Claim the reserved Support ID without replacing user-owned fields or relations. */
-  claimBuiltinSupportIdentityTx(tx: DbOrTx, options: { restoreDeleted?: boolean } = {}): AgentRow | null {
+  claimBuiltinSupportIdentityTx(tx: DbOrTx): AgentRow | null {
     const [existing] = tx.select().from(agentsTable).where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID)).limit(1).all()
     if (!existing) return null
 
-    const shouldRestore = options.restoreDeleted === true && existing.deletedAt !== null
-    if (getBuiltinRole(existing.configuration) === BUILTIN_AGENT_ROLE.SUPPORT && !shouldRestore) {
+    if (getBuiltinRole(existing.configuration) === BUILTIN_AGENT_ROLE.SUPPORT) {
       return existing
     }
     const configuration =
       existing.configuration && typeof existing.configuration === 'object' && !Array.isArray(existing.configuration)
         ? { ...existing.configuration, builtin_role: BUILTIN_AGENT_ROLE.SUPPORT }
         : { builtin_role: BUILTIN_AGENT_ROLE.SUPPORT }
-    tx.update(agentsTable)
-      .set({
-        configuration,
-        ...(shouldRestore ? { deletedAt: null } : {})
-      })
-      .where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID))
-      .run()
+    tx.update(agentsTable).set({ configuration }).where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID)).run()
 
     const [claimed] = tx.select().from(agentsTable).where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID)).limit(1).all()
     return claimed ?? null
   }
 
   /**
-   * Return the active built-in Agent or restore one inside the caller's transaction.
+   * Return the active built-in Agent or create one inside the caller's transaction.
+   *
+   * It ignores an archived row, so only a caller that has ruled one out may use it
+   * for an Agent that users can delete.
    *
    * The reserved role is injected here, inside the table-owning service, so no
    * renderer or generic Agent create path can forge the built-in identity. The
@@ -667,20 +694,6 @@ export class AgentService {
    * converge on one active system Agent.
    */
   ensureBuiltinAgentTx(tx: DbOrTx, input: EnsureBuiltinAgentInput): EnsureBuiltinAgentResult {
-    let restored = false
-    if (input.builtinRole === BUILTIN_AGENT_ROLE.SUPPORT) {
-      this.clearUntrustedBuiltinSupportRolesTx(tx)
-      // Detect the restore before claiming: claimBuiltinSupportIdentityTx
-      // clears deletedAt but does not report whether it did.
-      const [preClaim] = tx
-        .select({ deletedAt: agentsTable.deletedAt })
-        .from(agentsTable)
-        .where(eq(agentsTable.id, CHERRY_SUPPORT_AGENT_ID))
-        .limit(1)
-        .all()
-      this.claimBuiltinSupportIdentityTx(tx, { restoreDeleted: true })
-      restored = preClaim?.deletedAt != null
-    }
     const existing = this.findBuiltinAgentByRoleTx(tx, input.builtinRole)
 
     if (existing) {
@@ -697,8 +710,7 @@ export class AgentService {
           knowledgeBaseIds,
           this.avatarIds(tx, [existing.id]).get(existing.id)
         ),
-        created: false,
-        restored
+        created: false
       }
     }
 
@@ -708,22 +720,21 @@ export class AgentService {
 
     return {
       agent: rowToAgent(created.agent, created.modelName, [], []),
-      created: true,
-      restored: false
+      created: true
     }
   }
 
-  /** Publish an Agent creation/restore only after the caller-owned transaction commits. */
+  /** Publish an Agent creation only after the caller-owned transaction commits. */
   emitAgentCreated(agent: AgentEntity): void {
     notifyDataApiDataChange([{ endpoint: '/agents', kind: 'membership', entityIds: [agent.id] }])
     this._onCatalogChanged.fire({ kind: 'membership', agentIds: [agent.id] })
   }
 
-  /** Return the active built-in Agent or restore one from trusted package defaults. */
+  /** Return the active built-in Agent or create one from trusted package defaults. */
   ensureBuiltinAgent(input: EnsureBuiltinAgentInput): AgentEntity {
     const result = application.get('DbService').withWriteTx((tx) => this.ensureBuiltinAgentTx(tx, input))
 
-    if (result.created || result.restored) {
+    if (result.created) {
       this.emitAgentCreated(result.agent)
     }
     return result.agent
@@ -1585,6 +1596,8 @@ export class AgentService {
   /**
    * Restore a trashed agent together with the sessions trashed by the same
    * operation. Sessions archived on their own stay independently restorable.
+   *
+   * @throws BuiltinAgentAlreadyActiveError when another Agent holds the same built-in role.
    */
   restoreAgent(id: string): AgentEntity {
     const { agent, restoredSessionIds, cascadedAgentIds, cascadedScheduleIds } = application
@@ -1624,6 +1637,7 @@ export class AgentService {
       .limit(1)
       .all()
     if (!target || target.deletedAt === null) throw DataApiErrorFactory.notFound('Agent', id)
+    this.assertBuiltinRoleAvailableTx(tx, id)
 
     if (target.type === 'local' && target.configuration?.local_profile === true) {
       const runtime = agentProviderService.getProjectionTx(tx, id)
@@ -1738,6 +1752,23 @@ export class AgentService {
       .limit(1)
       .all()
     return row !== undefined
+  }
+
+  /**
+   * Refuse to archive or delete an active Agent whose built-in role is not deletable. An archived
+   * one passes, or a Cherry Doctor that is already in the archive could never expire.
+   */
+  assertDeletable(id: string): void {
+    const role = getBuiltinRole(this.findAgentRow(id)?.configuration)
+    if (
+      role === undefined ||
+      role === null ||
+      role === BUILTIN_AGENT_ROLE.ASSISTANT ||
+      role === BUILTIN_AGENT_ROLE.SUPPORT
+    ) {
+      return
+    }
+    throw DataApiErrorFactory.invalidOperation('delete agent', `Built-in role ${String(role)} cannot be deleted`)
   }
 
   getLifecycleState(id: string): AgentLifecycleState {

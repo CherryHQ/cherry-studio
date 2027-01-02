@@ -4,13 +4,15 @@ import {
   classifyErrorCategory,
   extractHttpStatus,
   extractProviderRequestStatus,
+  extractProviderServerStatus,
   isDashScopeModerationError,
   isIncompleteMaxOutputTokensError,
   isMcpErrorMessage,
   isProxyErrorMessage,
   isQuotaErrorMessage,
   isToolSchemaRejectionMessage,
-  parseInsufficientCreditMaxTokens
+  parseInsufficientCreditMaxTokens,
+  stripProviderServerStatusPrefix
 } from '../errorCategory'
 
 describe('Work incomplete output limits', () => {
@@ -175,6 +177,14 @@ describe('classifyErrorCategory Chinese quota failures (#23588)', () => {
 })
 
 describe('classifyErrorCategory HTTP 400', () => {
+  it.each([
+    ['Input exceeds the context limit (1048568 tokens)', 'context_length'],
+    ['Input is too long for this model context', 'context_length'],
+    ['Invalid request field', 'bad_request']
+  ] as const)('evaluates adjacent context checks without throwing: %s', (text, category) => {
+    expect(classifyErrorCategory({ status: 400, text })).toBe(category)
+  })
+
   it('identifies a provider request failure without guessing its cause', () => {
     expect(classifyErrorCategory({ status: 400, text: 'API Error: 400 Provider returned error' })).toBe('bad_request')
   })
@@ -1091,6 +1101,29 @@ describe('provider request status recovery', () => {
     expect(classifyErrorCategory({ text })).toBe('server')
     expect(classifyErrorCategory({ text: 'API Error: 503 Upstream timeout while queuing request' })).toBe('server')
     expect(classifyErrorCategory({ text: 'Error code: 503 - Processing timeout' })).toBe('server')
+  })
+
+  it('recognizes provider-prefixed 5xx responses and strips only their leading status prefix', () => {
+    const payload = '{"error":{"message":"Upstream timeout while queuing request"}}'
+    const texts = [
+      `OpenAI API error (503): ${payload}`,
+      `azure-openai API error (503): ${payload}`,
+      `cherry-gateway/f46839c3a316480712729d625325c26c508adab3f42d55f7ffb1a9422e298ebb API error (503): ${payload}`,
+      `cherry-gateway/session-1/00000000-0000-4000-8000-000000000000 API error (503): ${payload}`
+    ]
+    for (const text of texts) {
+      expect(extractProviderServerStatus(text)).toBe(503)
+      expect(stripProviderServerStatusPrefix(text)).toBe(payload)
+      expect(classifyErrorCategory({ text })).toBe('server')
+    }
+    for (const text of [
+      'Request failed: API error (503): timeout',
+      'The previous request returned an API error (503): timeout',
+      'We saw an API error (503): timeout'
+    ]) {
+      expect(extractProviderServerStatus(text)).toBeUndefined()
+      expect(stripProviderServerStatusPrefix(text)).toBe(text)
+    }
   })
 })
 

@@ -3,26 +3,17 @@
     @media (prefers-color-scheme: dark) { .icon-background { fill: #3A2C27; } }
   </style>
   <defs>
-    <linearGradient id="cord" x1="28" y1="10" x2="28" y2="46" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFAE68"/>
-      <stop offset=".5" stop-color="#FF8556"/>
-      <stop offset="1" stop-color="#F4615C"/>
+    <linearGradient id="plug" x1="0" y1="21" x2="0" y2="35" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB76E"/>
+      <stop offset=".5" stop-color="#FF9059"/>
+      <stop offset="1" stop-color="#F66A55"/>
     </linearGradient>
-    <linearGradient id="plug" x1="12" y1="15" x2="20" y2="26" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#FFC27A"/>
-      <stop offset=".55" stop-color="#FF925B"/>
-      <stop offset="1" stop-color="#F76B55"/>
-    </linearGradient>
-    <g id="connector">
-      <path d="M12.5 11.5V17m7-5.5V17" stroke="#FA8956" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M11.5 15h9a2.5 2.5 0 0 1 2.5 2.5V21a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5v-3.5a2.5 2.5 0 0 1 2.5-2.5Z" fill="url(#plug)"/>
-      <path d="M13 19.5h6" stroke="#FFF6E6" stroke-width="2.5" stroke-linecap="round"/>
-    </g>
   </defs>
   <path class="icon-background" fill="#FFF0E9" d="M0 0h56v56H0z"/>
-  <g transform="translate(2.8 2.8) scale(.9)">
-    <path d="M16 24v13.5a6 6 0 0 0 12 0v-19a6 6 0 0 1 12 0V32" fill="none" stroke="url(#cord)" stroke-width="4.5"/>
-    <use href="#connector"/>
-    <use href="#connector" transform="rotate(180 28 28)"/>
+  <g transform="rotate(-45 28 28)">
+    <path d="M6 28h8m28 0h8" fill="none" stroke="#F67555" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M22 25h6m-6 6h6" fill="none" stroke="#F98752" stroke-width="3" stroke-linecap="round"/>
+    <path d="M18 21h5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-5a5 5 0 0 1-5-5v-4a5 5 0 0 1 5-5Zm15 0h5a5 5 0 0 1 5 5v4a5 5 0 0 1-5 5h-5a1 1 0 0 1-1-1V22a1 1 0 0 1 1-1Z" fill="url(#plug)"/>
+    <path d="M18 24h3m14 0h3" fill="none" stroke="#FFF2DF" stroke-opacity=".7" stroke-width="1.5" stroke-linecap="round"/>
   </g>
 </svg>

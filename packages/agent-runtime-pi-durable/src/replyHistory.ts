@@ -5,7 +5,7 @@ import type { InputId, NativeInputId, Thread, ThreadId } from '@cherrystudio/age
 
 import { conversationId } from './behavior/history'
 import { ContentProjection } from './content'
-import { lookupSubmission, productInputId, submissionState } from './inputLookup'
+import { lookupSubmission, productInputId, runRefusalFor, submissionState } from './inputLookup'
 import { nonterminalTaskStates } from './recovery'
 
 /** Reads the committed response to one product Run without opening a Harness. */
@@ -27,7 +27,10 @@ export async function readDurableReply(
   const id = conversationId(thread.id)
   const answer = primary.answer && (await storage.entry(id, primary.answer, ctx))?.entry
   if (primary.answer && (!answer || answer.conversationId !== id)) return
-  const outcome = submissionState(thread, primary, answer || undefined)
+  // Recovery classifies the same persisted submission the input reader does, so it needs the same
+  // run-scoped refusal: otherwise a capped run reports the provider overflow that the cap caused.
+  const runRefusal = await runRefusalFor(storage, thread, primary)
+  const outcome = submissionState(thread, primary, answer || undefined, undefined, runRefusal)
   if (!outcome.outcome) return
   const anchors = new Set(records.flatMap((record) => (record.entry === undefined ? [] : [record.entry])))
   if (primary.status === 'done' && (!anchors.size || !answer)) return

@@ -42,6 +42,7 @@ sources:
   - src/main/services/plugins/SurfacePublication.ts
   - src/renderer/services/SurfaceWorker.ts
   - src/renderer/components/plugins/versionControl/addVersionControls.tsx
+  - src/main/features/plugins/package/official/legacyBuiltins.ts
   - plugins/vcs/plugin.json
   - plugins/vcs/src/server/surfaces.ts
   - plugins/vcs/vite.config.ts
@@ -83,9 +84,9 @@ Declare dependencies in `package.json`, entries and permissions in `plugin.json`
 
 ## What the host loads
 
-Git and GitHub install separately via the [signed catalog](publishing.md) with SDK `^1.0.0`. Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks with the same checks when Git activates. Reconfigure Git after installation.
+Git and GitHub install separately via the [signed catalog](publishing.md) with SDK `^1.0.0`. Profiles upgrading from `v2.2.12` with built-in Git or GitHub enabled auto-install and enable their official successors on startup (offline retries; uninstall stays settled). Remote PR pages work without Git. Enable Git for branches, changes, worktrees and diffs. The [upgrade](../../../../migrations/sqlite-drizzle/0068_official_git_worktrees.sql) preserves paths and sessions, transferring unambiguous worktree ownership to `cherry.git`. [Fork recovery](../ai/agent-session-fork.md#publication-and-failure-cleanup) retries pending rollbacks on activation. Reconfigure Git after installation.
 
-**Discover → Plugins** lists [compatible releases](../../../../src/main/features/plugins/PluginManagerService.ts). Plugin details include author, license, permission summary, **README** and **Release history**. Unknown permissions stay visible. **Technical details** shows version requirements and permission IDs. Before installing, check the name (or ID if unnamed), version and permissions. Plugins start disabled. Select **Check for updates** in settings. See [update recovery](publishing.md#verify-an-update).
+**Extensions → Plugins → Get More** lists [official releases](../../../../src/main/features/plugins/PluginManagerService.ts), prompting app upgrades for incompatible ones and **Update** for updates. Details preview local changelogs, metadata, and permissions (**Technical details** lists engine ranges and IDs). Check name, version, and permissions before installing; plugins start disabled. See [update recovery](publishing.md#verify-an-update).
 
 The [build](../../../../plugins/github/vite.config.ts) bundles private dependencies. Cherry supplies the SDK and GenUI JSX runtime. GitHub's sole [Server](../../../../plugins/github/src/server/official.ts) publishes settings, actions and summaries.
 
@@ -95,9 +96,9 @@ Server TSX shares one themed snapshot across mounted slots. Cherry validates `ac
 
 [`definePluginConfig`](../../../../plugins/github/vite.config.ts) requires `server`. `workers` and `page` are optional. The [CLI](../../../../packages/plugin-cli/src/vite.ts) validates Workers and inlines scripts, CSS and fonts in `com.cherryai.studio/apps/index.html`.
 
-`page: { react: 'src/ui/GitHubApp.tsx' }` mounts the [default export](../../../../plugins/github/src/ui/GitHubApp.tsx) by `route` inside the SDK error boundary. On failure, the [host](../../../../src/renderer/components/plugins/PluginPage.tsx) clears approvals and offers **Retry**. Scripts render themselves.
+`page: { react: 'src/ui/GitHubApp.tsx' }` mounts the [default export](../../../../plugins/github/src/ui/GitHubApp.tsx) by `route` inside the SDK error boundary. On failure, the [host](../../../../src/renderer/components/plugins/PluginPage.tsx) cancels actions and offers **Retry**. Scripts render themselves.
 
-WebViews and Servers share a [contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to the current model. The [Server](../../../../plugins/github/src/server/pages.ts) checks method, input, route and target before reads or approvals.
+WebViews and Servers share a [contract](../../../../plugins/github/src/server/pageContract.ts). The [SDK](../../../../packages/plugin-sdk/README.md#build-an-isolated-page) binds calls to one model. The [Server](../../../../plugins/github/src/server/pages.ts) validates method, input, route and target before reads or actions.
 
 Each [activation](../../../../packages/plugin-sdk/README.md#share-reads-and-save-snapshots) shares `ctx.query`. [GitHub](../../../../plugins/github/src/server/githubQueries.ts) invalidates affected queries after writes. Readers reload on revision changes. Use `usePageInvalidation` for manual refresh and [`shouldRefresh`](../../../../plugins/github/src/server/surfaces.tsx) for independent events. [Git](../../../../plugins/vcs/src/server/changesReader.ts) shares native status and file reads on summary demand.
 
@@ -117,13 +118,13 @@ Pair the fallback with `viewProps.summary` or `viewProps.header`. [Bundle](../..
 
 [Forms](../../../../packages/plugin-sdk/README.md#bind-a-slot-form-to-an-operation) work without Workers. Cherry submits declared fields with defaults and explicit clears. The Server rechecks write targets. For an inline row, bind `summaryInline.hint` to the primary `actionRef`. Hovering or focusing a sibling menu leaves that preview closed. Git opens the native comparison and uses a separate confirmation dialog for all local changes. A suggestion uses `ctx.model` only after the user chooses a commit action.
 
-`pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, request `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
+`pnpm plugin:schemas <directory>` covers static and interactive packages. Declare `native.server`. For a Worker, include the v1 marker `ui.worker` in `hostAccess`, set `workers.protocol` to `1` and declare each contribution ID with its standalone module at `./com.cherryai.studio/workers/summary.mjs` or `./com.cherryai.studio/workers/header.mjs`.
 
-Validation checks the [protocol](../../../../packages/agent-plugin-format/src/workerSlots.ts), paths and code without execution. Activation matches approved entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
+Validation checks the [protocol](../../../../packages/agent-plugin-format/src/workerSlots.ts), paths and code without execution. Activation matches verified entries to slots and IDs registered by `setup(ctx)`. Fixed-route headers cannot use Workers.
 
-The host requires both the user’s `ui.worker` grant and a [signed approval](publishing.md) matching the catalog sequence, plugin ID, version and archive integrity. Withdrawing either stops the Worker and restores the static document. Refreshing the catalog can restore an approved Worker in an open window. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
+Enabling a verified official package also enables its declared Workers. Cherry keeps the marker in the signed digest and excludes it from permission prompts. Each host action still requires its own grant. [Live update approval](publishing.md#approve-live-updates) only governs replacement of a running package. Workers lack DOM, Node, preload and plugin context. Review potential browser network and origin storage access.
 
-Allow 512 KiB per entry, 65,536 UTF-16 units per props payload and 262,144 units plus 1,024 elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) supports eight mounts at 60 fps each. Badges and fixed shortcuts skip Workers. Missing approval, crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
+Allow 512 KiB per entry, 65,536 UTF-16 units per props payload and 262,144 units plus 1,024 elements per frame. Each [renderer](../../../../src/renderer/services/SurfaceWorker.ts) supports eight mounts at 60 fps each. Badges and fixed shortcuts skip Workers. Crashes, invalid frames or three-second timeouts preserve the server document. Failed reads disable actions. Collapsing a section stops its Worker.
 
 ### Run the packaged GitHub trial
 

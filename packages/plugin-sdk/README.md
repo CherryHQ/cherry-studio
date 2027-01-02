@@ -82,8 +82,8 @@ Set `page: { react: 'src/ui/GitHubApp.tsx' }` in [the Vite config](../../plugins
 Use `definePage(setup)` from `@cherrystudio/plugin-sdk/page/react` for model loading, in-place retry, theme and cancellation. For a standalone script, set `page: 'src/index.ts'` and call `readPage` from `@cherrystudio/plugin-sdk/page`.
 
 1. Share a [model and RPC contract](../../plugins/github/src/server/pageContract.ts) between `SurfaceProvider<Model>` and the page. Import the contract as a type in the WebView.
-2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` for approval. A refresh invalidates requests from the previous model.
-3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before preparing the preview. Run only the validated command after confirmation. The client’s choice of transport grants no authority.
+2. Bind `page.client<Contract>(isQuery)` in [page setup](../../plugins/github/src/ui/pageApi.ts). Queries run through `queryPage`. Commands go to `preparePageAction` and execute after the host verifies a fresh single-use guest gesture and revalidates the active model and account. A refresh invalidates requests from the previous model.
+3. Enforce the [per-route policy](../../plugins/github/src/pageCalls.ts) on the Server. Call `parsePageCall` on untrusted input and check the account and target before returning the executable action. The client’s choice of transport grants no authority.
 
 The page receives a revision and rereads its current query. Keep drafts, filters and selection in the view. Use [`shouldRefresh`](../../plugins/github/src/server/surfaces.tsx) for independent events such as a session changing its target branch. An observed query already notifies its readers after a write.
 
@@ -171,6 +171,15 @@ Use literal labels when you omit `i18n`. Keep the ID stable across releases.
 The host reads saved visibility before applying `defaultVisible`. Optional `badge.content`
 can combine a horizontal `Stack`, `Icon`, `Text` and `Badge` in place of the visible label.
 Keep the label meaningful for screen readers and for hosts that discard unsupported layouts.
+
+When `reader?.supportsBadgeAction` is true, set `badge.actionRef` to a unique page action
+in the snapshot's `actions` to open your panel from the entire badge. When `reader?.supportsBadgeSummary`
+is also true, set `badge.opensSummary` instead of `badge.actionRef` to open the panel's summary list
+(for example when multiple items share one badge). Give the badge its own reference when needed;
+the content stays read-only. The optional leading `badge.icon` takes a semantic symbol and tone.
+Omit unsupported badge fields on older hosts, which reject unknown badge fields. Keep any fallback
+icon in `badge.content` on those hosts.
+
 The [slot contract](src/server/surfaces.ts) also accepts a read-only summary, settings section or
 workspace source by itself. Set `labelKey` to a translation key or a literal if there is no language bundle.
 
@@ -180,6 +189,12 @@ entry separately. The entry's `id` identifies the shortcut. Its `route` tells th
 view to show in the same document. For example, [GitHub](../../plugins/github/src/server/surfaces.tsx)
 opens `inbox` and `issues` from two shortcuts and `detail` from a selected review.
 The host supplies the destination in `readPage` and the guest's `/model` response.
+
+To identify a selected item in the panel tab, attach a localized plain-text `label` (1–128
+characters) and an optional `icon` on the page `SurfaceAction`'s `tab` field in `read`. The
+host validates `tab`, applies it immediately on selection, refreshes it on subsequent surface
+reads (even while the panel is inactive), and falls back to the declared panel title when
+absent or after a reset. Launchpad entries keep their declared titles.
 
 The catalog uses `displayName`, `description` and `com.cherryai.studio/assets/icon.svg` from the
 verified archive even when the plugin is disabled. Set `artwork` to an SVG filename from that directory

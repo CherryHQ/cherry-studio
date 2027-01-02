@@ -23,7 +23,7 @@ import {
   type StreamRestorerStats
 } from '@main/ai/redaction/streamRestorer'
 import type { RedactionDetector } from '@main/ai/redaction/types'
-import { isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
+import { extractAgentSessionId, isAgentSessionTopic } from '@shared/ai/agentSessionTopic'
 import type {
   RedactionDegradedReason,
   RedactionRequestSourceType,
@@ -40,6 +40,10 @@ export interface PrivacyRedactionContext {
   sessionId: string
   sourceType: RedactionRequestSourceType
   sourceName: string
+  sourceAgentId?: string
+  sourceAgentType?: string
+  sourceAgentPresetId?: string
+  sourceAgentAvatar?: string
   providerId: string
   providerName: string
   modelId: string
@@ -52,10 +56,32 @@ type RedactionScope = Pick<RequestScope, 'request' | 'assistant' | 'provider' | 
 function resolveSourceAttribution(
   scope: RedactionScope,
   agentSessionId: string | undefined
-): Pick<PrivacyRedactionContext, 'sourceType' | 'sourceName'> {
+): Pick<
+  PrivacyRedactionContext,
+  'sourceType' | 'sourceName' | 'sourceAgentId' | 'sourceAgentType' | 'sourceAgentPresetId' | 'sourceAgentAvatar'
+> {
   const conversation = scope.request.conversation
-  if (agentSessionId || isAgentSessionTopic(conversation.topicId ?? conversation.id)) {
-    return { sourceType: 'agent', sourceName: scope.assistant?.name || 'Agent' }
+  const topicId = conversation.topicId ?? conversation.id
+  if (agentSessionId || isAgentSessionTopic(topicId)) {
+    const rawSessionId = agentSessionId ?? extractAgentSessionId(topicId)
+    let agentInfo: ReturnType<typeof redactionAuditService.resolveAgentSourceAttribution> = null
+    try {
+      agentInfo = redactionAuditService.resolveAgentSourceAttribution(rawSessionId)
+    } catch {
+      agentInfo = null
+    }
+    return {
+      sourceType: 'agent',
+      sourceName: agentInfo?.name.trim() || scope.assistant?.name || 'Agent',
+      ...(agentInfo
+        ? {
+            sourceAgentId: agentInfo.agentId,
+            sourceAgentType: agentInfo.agentType,
+            ...(agentInfo.presetId ? { sourceAgentPresetId: agentInfo.presetId } : {}),
+            ...(agentInfo.avatar ? { sourceAgentAvatar: agentInfo.avatar } : {})
+          }
+        : {})
+    }
   }
   const plugin = scope.request.pluginSource
   if (plugin) return { sourceType: 'chat', sourceName: plugin.name || plugin.id }
@@ -260,6 +286,7 @@ function finalizeAudit(
     sessionId: ctx.sessionId,
     sourceType: ctx.sourceType,
     sourceName: ctx.sourceName,
+    ...(ctx.sourceAgentId ? { sourceAgentId: ctx.sourceAgentId } : {}),
     providerId: ctx.providerId,
     providerName: ctx.providerName,
     modelId: ctx.modelId,
@@ -280,6 +307,10 @@ function finalizeAudit(
       sessionId: ctx.sessionId,
       sourceType: ctx.sourceType,
       sourceName: ctx.sourceName,
+      ...(ctx.sourceAgentId ? { sourceAgentId: ctx.sourceAgentId } : {}),
+      ...(ctx.sourceAgentType ? { sourceAgentType: ctx.sourceAgentType } : {}),
+      ...(ctx.sourceAgentPresetId ? { sourceAgentPresetId: ctx.sourceAgentPresetId } : {}),
+      ...(ctx.sourceAgentAvatar ? { sourceAgentAvatar: ctx.sourceAgentAvatar } : {}),
       providerId: ctx.providerId,
       providerName: ctx.providerName,
       modelId: ctx.modelId,
@@ -544,13 +575,18 @@ function createPrivacyRedactionPlugin(scope: RedactionScope, options?: { repairI
   const requestId = `red-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const agentSessionId = scope.request.usageContext?.agentSessionId ?? scope.request.verifiedAgentSessionId
   const sessionId = agentSessionId ?? scope.request.conversation?.topicId ?? scope.request.conversation?.id ?? requestId
-  const { sourceType, sourceName } = resolveSourceAttribution(scope, agentSessionId)
+  const { sourceType, sourceName, sourceAgentId, sourceAgentType, sourceAgentPresetId, sourceAgentAvatar } =
+    resolveSourceAttribution(scope, agentSessionId)
   const ctx: PrivacyRedactionContext = {
     ...options,
     requestId,
     sessionId,
     sourceType,
     sourceName,
+    sourceAgentId,
+    sourceAgentType,
+    sourceAgentPresetId,
+    sourceAgentAvatar,
     providerId: scope.provider.id,
     providerName: scope.provider.name || scope.provider.id,
     modelId: formatAuditModelId(scope.model.id, scope.provider.id)

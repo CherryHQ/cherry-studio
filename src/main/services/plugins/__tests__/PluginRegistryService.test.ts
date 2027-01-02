@@ -121,6 +121,17 @@ describe('PluginRegistryService', () => {
     return { reset, pooled }
   }
 
+  it('disposes a package that declares a Worker but registers no surfaces', async () => {
+    const teardown = vi.fn()
+    const mod = defineServerPlugin({ id: 'cherry.example', setup: () => teardown })
+    const workers = { protocol: 1 as const, digest: 'b'.repeat(128), summary: { id: 'list', source: 'void 0' } }
+    await expect(service.preparePlugin(mod, 1, new AbortController().signal, undefined, workers)).rejects.toThrow(
+      'Missing Worker contribution'
+    )
+    expect(service.getSurfaces(mod.id, 1)).toBeUndefined()
+    expect(teardown).toHaveBeenCalledOnce()
+  })
+
   it('rejects version controls without a router and disposes the incomplete activation', async () => {
     mockSurfaceWindows()
     const teardown = vi.fn()

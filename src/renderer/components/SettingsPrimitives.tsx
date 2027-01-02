@@ -70,6 +70,8 @@ export const SettingsPageHeader = ({
   title,
   description,
   help,
+  leading,
+  tabs,
   action,
   actionLayout,
   inset = true,
@@ -78,6 +80,8 @@ export const SettingsPageHeader = ({
   title: React.ReactNode
   description?: React.ReactNode
   help?: React.ReactNode
+  leading?: React.ReactNode
+  tabs?: React.ReactNode
   action?: React.ReactNode
   actionLayout?: 'toolbar'
   inset?: boolean
@@ -85,25 +89,32 @@ export const SettingsPageHeader = ({
 }) => (
   <div
     className={cn(
-      'mb-5 flex min-h-8 flex-wrap items-start justify-between gap-x-4 gap-y-2 @2xl/settings:mb-6',
+      'mb-5 flex min-h-8 items-start justify-between gap-x-4 gap-y-2 @2xl/settings:mb-6',
+      tabs ? 'flex-nowrap' : 'flex-wrap',
       inset && 'px-4',
       actionLayout === 'toolbar' && 'items-center',
       className
     )}>
-    <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className={cn('min-w-0', Boolean(tabs) && 'flex-1')}>
+      <div className={cn('flex min-w-0 items-center', tabs ? 'gap-4' : 'gap-1.5')}>
+        {leading}
         <PageHeader
           title={title}
-          className="m-0 min-w-0 shrink p-0"
+          className={cn('m-0 min-w-0 p-0', tabs ? 'shrink-0' : 'shrink')}
           titleClassName="flex items-center gap-2 text-xl leading-7 font-semibold tracking-tight text-foreground"
         />
         {help && <HelpTooltip content={help} />}
+        {tabs}
       </div>
       {description && <p className="mt-1.5 text-[13px] leading-5 text-muted-foreground">{description}</p>}
     </div>
     {action && (
       <div
-        className={cn('flex max-w-full min-w-0 flex-wrap items-center gap-2', actionLayout === 'toolbar' && 'ml-auto')}>
+        className={cn(
+          'flex min-w-0 items-center gap-2',
+          tabs ? 'max-w-[65%] flex-nowrap' : 'max-w-full flex-wrap',
+          actionLayout === 'toolbar' && 'ml-auto'
+        )}>
         {action}
       </div>
     )}

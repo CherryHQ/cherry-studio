@@ -12,7 +12,7 @@ import { valid as semverValid } from 'semver'
 import { application } from '@application'
 import { loggerService } from '@logger'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
-import { isWin } from '@main/core/platform'
+import { isMac, isWin } from '@main/core/platform'
 import { t } from '@main/i18n'
 import { regionService } from '@main/services/RegionService'
 import {
@@ -99,7 +99,7 @@ const MISE_PASSTHROUGH_ENV = [
 
 // Backend → default runtime spec. The runtime name must be a registered
 // RuntimeInterpreter, so a new backend can't silently bypass isRuntimeDependency.
-const RUNTIME_DEPS: Record<string, `${RuntimeInterpreter}@${string}`> = { npm: 'node@22', pipx: 'python@3.12' }
+const RUNTIME_DEPS: Record<string, `${RuntimeInterpreter}@${string}`> = { npm: 'node@24', pipx: 'python@3.12' }
 
 // Query commands (which/ls/registry/latest) finish in seconds. Installs are a
 // different budget entirely: `use` may download a full runtime (node, python)
@@ -382,6 +382,7 @@ export class BinaryManager extends BaseService {
   private readonly activeMutations = new Map<
     string,
     | { action: 'installByName'; targetVersion?: string; promise: Promise<void> }
+    | { action: 'installManagedNpmCli'; targetVersion?: string; promise: Promise<void> }
     | { action: 'addCustom'; definition: CustomToolDefinition; promise: Promise<void> }
     | { action: 'remove'; definitionOnly: boolean; promise: Promise<BinaryRemoveResult> }
   >()
@@ -1407,10 +1408,14 @@ export class BinaryManager extends BaseService {
           error.message = `mise ${args[0]} timed out after ${Math.round(timeoutMs / 1000)}s — a slow network or a runtime download can exceed the budget; retry or configure a mirror in install settings`
         }
         const stderr = (error as { stderr?: unknown }).stderr
-        if (typeof stderr === 'string' && stderr.trim()) {
-          const detail = stderr.trim()
-          if (!error.message.includes(detail)) error.message = `${error.message}\n${detail}`
-        }
+        const stdout = (error as { stdout?: unknown }).stdout
+        const detail =
+          typeof stderr === 'string' && stderr.trim()
+            ? stderr.trim()
+            : typeof stdout === 'string' && stdout.trim()
+              ? stdout.trim()
+              : ''
+        if (detail && !error.message.includes(detail)) error.message = `${error.message}\n${detail}`
       }
       throw error
     }
@@ -1617,14 +1622,20 @@ export class BinaryManager extends BaseService {
     return runtimeBin
   }
 
-  private async installPipxTool(args: string[], pythonPath: string, includePrerelease: boolean): Promise<void> {
+  private async installPipxTool(
+    args: string[],
+    pythonPath: string,
+    includePrerelease: boolean,
+    noBuild = false
+  ): Promise<void> {
     // mise's pipx backend shells out to uv, which honours UV_PYTHON — so mise
     // never needs a Python of its own, and none is passed to `mise use`.
-    const pythonEnv = {
+    const pythonEnv: Record<string, string> = {
       UV_PYTHON: pythonPath,
       UV_PYTHON_DOWNLOADS: 'never',
       UV_HTTP_TIMEOUT: '30',
-      UV_HTTP_RETRIES: '2'
+      UV_HTTP_RETRIES: '2',
+      ...(noBuild ? { UV_NO_BUILD: '1' } : {})
     }
     // Every attempt runs against the snapshot the decision came from: an index
     // the user chose is used as-is, since retrying elsewhere would silently pull
@@ -1650,7 +1661,8 @@ export class BinaryManager extends BaseService {
 
   private async enforcePipDependencies(
     definition: InstallableToolDefinition,
-    dependencies: readonly string[]
+    dependencies: readonly string[],
+    noBuild = false
   ): Promise<void> {
     const { stdout } = await this.runMise(['ls', '--json', definition.tool])
     const entries = this.parseMiseEntries(stdout)
@@ -1659,14 +1671,19 @@ export class BinaryManager extends BaseService {
 
     const snapshot = await this.getIsolatedEnv()
     if (!snapshot.usesDefaultChinaPipIndex) {
-      await installToolDependencies({ installPath, dependencies, env: snapshot.env })
+      await installToolDependencies({ installPath, dependencies, env: snapshot.env, noBuild })
       return
     }
 
     const failures: string[] = []
     for (const index of [...CHINA_PIP_INDEXES, OFFICIAL_PIP_INDEX]) {
       try {
-        await installToolDependencies({ installPath, dependencies, env: { ...snapshot.env, ...pipIndexEnv(index) } })
+        await installToolDependencies({
+          installPath,
+          dependencies,
+          env: { ...snapshot.env, ...pipIndexEnv(index) },
+          noBuild
+        })
         return
       } catch (error) {
         failures.push(`${new URL(index).host}: ${this.errorMessage(error)}`)
@@ -1747,7 +1764,8 @@ export class BinaryManager extends BaseService {
       requested === 'latest' && definition.latestVersionPrefix ? definition.latestVersionPrefix : requested
     const toolSpec = `${addNpmAllowBuildsOption(definition.tool, definition.npmAllowBuilds)}@${resolvedRequest}`
     const includePrerelease = MISE_PRERELEASE_TOOLS.has(definition.tool)
-    const shellOutNpm = MISE_NPM_SHELL_OUT_TOOLS.has(definition.tool)
+    const engineStrict = backend === 'npm' && includePrerelease
+    const shellOutNpm = MISE_NPM_SHELL_OUT_TOOLS.has(definition.tool) || engineStrict
     const releaseAgeArgs = includePrerelease ? ['--minimum-release-age', '0s'] : []
 
     const runtimeBin = shellOutNpm && runtime ? await this.prepareNpmRuntime(runtime) : undefined
@@ -1766,17 +1784,25 @@ export class BinaryManager extends BaseService {
     ]
 
     if (pythonPath) {
-      await this.installPipxTool(useArgs, pythonPath, includePrerelease)
+      /**
+       * @quirk darwin-x64-babeldoc-no-build: Disallow sdist builds when installing BabelDOC on Intel macOS
+       * @why Latest cryptography (49+) and pymupdf (2+) dropped macOS x86_64 wheels; uv falls back to source builds that fail without OpenSSL/compilers
+       * @revisit Remove once Intel macOS support or BabelDOC's x86_64 dependency wheel compatibility is retired/resolved upstream
+       */
+      const noBuild =
+        isMac && process.arch === 'x64' && normalizeToolIdentity(definition.tool) === 'pipx:babeldoc-stream'
+      await this.installPipxTool(useArgs, pythonPath, includePrerelease, noBuild)
       await this.releaseMisePythonSelection()
       if (definition.pipDependencies?.length) {
-        await this.enforcePipDependencies(definition, definition.pipDependencies)
+        await this.enforcePipDependencies(definition, definition.pipDependencies, noBuild)
       }
     } else {
       await this.runMise(useArgs, {
         timeoutMs: MISE_INSTALL_TIMEOUT_MS,
         includePrerelease,
         shellOutNpm,
-        prependPath: runtimeBin
+        prependPath: runtimeBin,
+        ...(engineStrict ? { env: { NPM_CONFIG_ENGINE_STRICT: 'true' } } : {})
       })
     }
     await this.runMise(['reshim'])
@@ -2248,6 +2274,68 @@ export class BinaryManager extends BaseService {
       })
       .catch(() => undefined)
     return promise
+  }
+
+  /**
+   * Controlled managed-runtime fallback for npm-backed Code CLI presets when
+   * system npm is unavailable or rejects the package with EBADENGINE, or when
+   * upgrading an existing mise-managed npm Code CLI. Ignores custom Node pins
+   * so RUNTIME_DEPS.npm (node@24) governs engine compatibility.
+   */
+  installManagedNpmCli(name: string, targetVersion?: string): Promise<void> {
+    const preset = CODE_CLI_TOOL_PRESET_BY_EXECUTABLE[name]
+    if (!preset || preset.install !== 'npm') {
+      return Promise.reject(new Error(`Tool ${name} does not support managed npm installation`))
+    }
+    if (targetVersion && !TOOL_KEY_RE.test(targetVersion)) {
+      return Promise.reject(new Error(`Invalid tool version: ${targetVersion}`))
+    }
+    if (!this.resolveFixedDefinition(name)) {
+      return Promise.reject(new Error(`Unknown tool: ${name}`))
+    }
+    const active = this.activeMutations.get(name)
+    if (active) {
+      if (active.action === 'installManagedNpmCli' && active.targetVersion === targetVersion) return active.promise
+      return Promise.reject(
+        new Error(
+          active.action === 'remove' ? `Tool ${name} is already removing` : `Tool ${name} is already installing`
+        )
+      )
+    }
+    if (!this.miseBin) {
+      return Promise.reject(new Error('Binary backend not available'))
+    }
+
+    this.setOperation(name, { status: 'installing' })
+    const promise = this.installManagedNpmCliImpl(name, targetVersion)
+    this.activeMutations.set(name, { action: 'installManagedNpmCli', targetVersion, promise })
+    void promise
+      .finally(() => {
+        if (this.activeMutations.get(name)?.promise === promise) this.activeMutations.delete(name)
+      })
+      .catch(() => undefined)
+    return promise
+  }
+
+  private async installManagedNpmCliImpl(name: string, targetVersion: string | undefined): Promise<void> {
+    try {
+      await this.mutationMutex.runExclusive(async () => {
+        const definition = this.resolveFixedDefinition(name)
+        if (!definition) throw new Error(`Unknown tool: ${name}`)
+        await refreshShellEnv()
+        const snapshot = (await this.getToolSnapshots([name]))[name]
+        const status = snapshot.application?.status
+        if (status === 'conflict') throw new Error(`Tool ${name} resolves to a conflicting installation`)
+        if (status === 'unknown') {
+          const reason = snapshot.application?.status === 'unknown' ? snapshot.application.reason : 'query_failed'
+          throw new Error(`Cannot determine ${name} state: ${reason}`)
+        }
+        // Pass empty definitions so a stale custom node@22 pin cannot override RUNTIME_DEPS.npm.
+        await this.withMiseMutation(() => this.applyDefinition(definition, targetVersion, []))
+      })
+    } finally {
+      this.setOperation(name, null)
+    }
   }
 
   private async installByNameImpl(name: string, targetVersion: string | undefined): Promise<void> {

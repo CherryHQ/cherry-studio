@@ -131,3 +131,30 @@ it('generates a separate community editor schema without changing published offi
   expect(check(JSON.parse(example('cherry.notes')))).toBe(false)
   expect(generateSchemas().has('community.schema.json')).toBe(false)
 })
+
+it('rejects community packages whose engines.sdk is below the minimum SDK for requested hostAccess', () => {
+  const digest = (bytes: Uint8Array) => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  const manifest = JSON.parse(example('alice.notes'))
+  manifest.extensions['com.cherryai.studio'].hostAccess = ['model.generate']
+  manifest.extensions['com.cherryai.studio'].engines.sdk = '^1.0.0'
+  const underDeclared = npmFixture(
+    new Map([
+      ['plugin.json', Buffer.from(JSON.stringify(manifest))],
+      ['com.cherryai.studio/server/index.mjs', Buffer.from('export default {}')]
+    ]),
+    { name: '@alice/cherry-plugin-notes', version: '1.0.0' }
+  )
+  expect(() => inspectCommunityPackage(underDeclared, digest(underDeclared))).toThrow(
+    /\/engines\/sdk.*1\.1\.0.*model\.generate/
+  )
+
+  manifest.extensions['com.cherryai.studio'].engines.sdk = '^1.1.0'
+  const valid = npmFixture(
+    new Map([
+      ['plugin.json', Buffer.from(JSON.stringify(manifest))],
+      ['com.cherryai.studio/server/index.mjs', Buffer.from('export default {}')]
+    ]),
+    { name: '@alice/cherry-plugin-notes', version: '1.0.0' }
+  )
+  expect(inspectCommunityPackage(valid, digest(valid)).engines.sdk).toBe('^1.1.0')
+})

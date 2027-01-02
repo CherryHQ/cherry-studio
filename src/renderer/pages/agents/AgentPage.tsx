@@ -4,7 +4,7 @@ import type { PropsWithChildren } from 'react'
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { Button, Tooltip } from '@cherrystudio/ui'
+import { Button, EmptyState, Tooltip } from '@cherrystudio/ui'
 import { cacheService } from '@data/CacheService'
 import { dataApiService } from '@data/DataApiService'
 import { usePreference } from '@data/hooks/usePreference'
@@ -24,6 +24,7 @@ import {
   isGlobalSearchSelectionForTab
 } from '@renderer/components/GlobalSearch/globalSearchSelectionEvents'
 import HistoryRecordsView from '@renderer/components/history/HistoryRecordsView'
+import { ConversationResourceView } from '@renderer/components/resourceCatalog/conversation'
 import { AgentCreateDialog } from '@renderer/components/resourceCatalog/dialogs/AgentCreateDialog'
 import { useInvalidateCache } from '@renderer/data/hooks/useDataApi'
 import { resolveTemplate } from '@renderer/data/utils/dataApiPath'
@@ -34,10 +35,12 @@ import { useAgentSessionsSource } from '@renderer/hooks/resourceViewSources'
 import { useCloseConversationTabs, useCurrentTab, useCurrentTabId, useTabs } from '@renderer/hooks/tab'
 import { useClassicLayoutRightPaneOpen } from '@renderer/hooks/useClassicLayoutRightPaneOpen'
 import { useComposerFocusRequest } from '@renderer/hooks/useComposerFocusRequest'
+import { useConversationCenterSurface } from '@renderer/hooks/useConversationCenterSurface'
 import { useConversationLocateRequest } from '@renderer/hooks/useConversationLocateRequest'
 import { useConversationShellPaneState } from '@renderer/hooks/useConversationShellPaneState'
 import { useIsMinimalHome } from '@renderer/hooks/useMinimalMode'
 import { EVENT_NAMES, EventEmitter } from '@renderer/services/EventService'
+import { openRoute } from '@renderer/services/mainWindowNavigation'
 import type { ResourceListRevealPayload } from '@renderer/services/resourceListRevealEvents'
 import { toast } from '@renderer/services/toast'
 import type { AppRouter } from '@renderer/types/router'
@@ -87,6 +90,7 @@ import { useMinimalAgentSessionNavigation } from './useMinimalAgentSessionNaviga
 
 const logger = loggerService.withContext('AgentPage')
 const agentsRouteApi = getRouteApi('/app/agents')
+const agentResourceKinds = ['agent'] as const
 
 function isUserWorkspaceSession(session: AgentSessionEntity | null | undefined): boolean {
   return !!session?.workspaceId && session.workspace?.type !== 'system'
@@ -142,7 +146,7 @@ const AgentPage = () => {
   })
   const sessionListPosition: TopicTabPosition =
     !isWindowFrame && isClassicSessionLayout && panePosition === 'right' ? 'right' : 'left'
-  const { agents, isLoading: isAgentsLoading } = useAgents()
+  const { agents, isLoading: isAgentsLoading, error: agentsError } = useAgents()
   const routeAgentExists = !!routeAgentId && agents.some((agent) => agent.id === routeAgentId)
   const [activeSessionId, setActiveSessionIdState] = useState<string | null>(() => routeActiveSessionId)
   const requestComposerFocus = useComposerFocusRequest(
@@ -340,8 +344,23 @@ const AgentPage = () => {
     }
     transition()
   }, [])
-  const [historyRecordsActive, setHistoryRecordsActive] = useState(false)
-  const closeHistoryRecords = useCallback(() => setHistoryRecordsActive(false), [])
+  const {
+    activeResourceKind,
+    closeSurface,
+    historyActive: historyRecordsActive,
+    toggleHistory: openHistoryRecords,
+    toggleResource
+  } = useConversationCenterSurface({
+    conversationKey: visibleSession
+      ? `session:${visibleSession.id}`
+      : missingAgentSelection
+        ? 'missing-agent-selection'
+        : 'empty',
+    disabled: isWindowFrame,
+    resourceKinds: agentResourceKinds
+  })
+  const manageAgentsActive = activeResourceKind === 'agent'
+  const toggleAgentResourceView = useCallback(() => toggleResource('agent'), [toggleResource])
 
   // All non-dormant tabs mount at once (Activity keep-alive), so each agent tab runs its
   // own AgentPage.
@@ -395,8 +414,8 @@ const AgentPage = () => {
   const preserveTabVisuals = !!targetSessionId && visibleSession?.id !== targetSessionId
 
   useEffect(() => {
-    if (locateMessageId || locateToEnd) closeHistoryRecords()
-  }, [closeHistoryRecords, locateMessageId, locateToEnd])
+    if (locateMessageId || locateToEnd) closeSurface()
+  }, [closeSurface, locateMessageId, locateToEnd])
 
   const [sessionPaneUserOpenIntentSeq, setSessionPaneUserOpenIntentSeq] = useState(0)
 
@@ -422,10 +441,10 @@ const AgentPage = () => {
       const agentId = session.agentId ?? fallbackAgentId
       if (agentId) setLastUsedAgentId(agentId)
       setActiveSession(session)
-      closeHistoryRecords()
+      closeSurface()
       requestComposerFocus(buildAgentSessionTopicId(session.id))
     },
-    [clearLocate, closeHistoryRecords, setLastUsedAgentId, requestComposerFocus, setActiveSession]
+    [clearLocate, closeSurface, setLastUsedAgentId, requestComposerFocus, setActiveSession]
   )
 
   const resolveEmptySession = useCallback(
@@ -452,6 +471,51 @@ const AgentPage = () => {
     [closeConversationTabs, invalidateCache, reuseOrCreateSession]
   )
 
+  const hadNoAgentsRef = useRef(false)
+  const openSessionForAvailableAgent = useEffectEvent(async (agentId: string) => {
+    const requestId = ++ownerFallbackRequestIdRef.current
+    try {
+      // Pending defaults mean the user already asked for a new session.
+      const latestSession = pendingSessionDefaults ? null : await loadLatestSession(agentId)
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      const session = latestSession ?? (await resolveEmptySession(agentId, pendingSessionDefaults?.workspace))
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      activateSession(session, agentId)
+    } catch (err) {
+      if (requestId !== ownerFallbackRequestIdRef.current) return
+      hadNoAgentsRef.current = false
+      logger.error('Failed to open a session for the newly available agent', err as Error, { agentId })
+      toast.error(formatErrorMessageWithPrefix(err, t('agent.session.create.error.failed')))
+    }
+  })
+  // Nothing re-enters the route when a kept-alive tab is shown again, so the page leaves the selection
+  // that having no Agents forced. A selection opened while Agents exist stays.
+  const firstAgentId = agents[0]?.id
+  useEffect(() => {
+    if (isAgentsLoading) return
+    if (!firstAgentId) {
+      hadNoAgentsRef.current = true
+      return
+    }
+    if (activeSessionId || !missingAgentSelection) {
+      hadNoAgentsRef.current = false
+      return
+    }
+    if (!hadNoAgentsRef.current || routeAgentExists || agentCreateOpen || historyRecordsActive || manageAgentsActive)
+      return
+    if (isCreatingEmptySessionRef.current) return
+    void openSessionForAvailableAgent(firstAgentId)
+  }, [
+    activeSessionId,
+    agentCreateOpen,
+    firstAgentId,
+    historyRecordsActive,
+    isAgentsLoading,
+    manageAgentsActive,
+    missingAgentSelection,
+    routeAgentExists
+  ])
+
   const activateEnvironmentSession = useCallback(
     (session: AgentSessionEntity) => {
       void invalidateCache(['/agent-sessions', `/agent-sessions/${session.id}`]).catch((err) => {
@@ -473,7 +537,7 @@ const AgentPage = () => {
       const agentId =
         defaults.agentId === undefined ? (visibleSession?.agentId ?? routeAgentId ?? null) : defaults.agentId
       try {
-        closeHistoryRecords()
+        closeSurface()
 
         if (!agentId) {
           clearLocate()
@@ -498,7 +562,7 @@ const AgentPage = () => {
       activateSession,
       clearActiveSession,
       clearLocate,
-      closeHistoryRecords,
+      closeSurface,
       resolveEmptySession,
       routeAgentId,
       t,
@@ -512,7 +576,7 @@ const AgentPage = () => {
     const activationResolved = Boolean(routeAgentId) && !routeSessionId
 
     if (enteredByPin || activationResolved) {
-      closeHistoryRecords()
+      closeSurface()
     }
     if (enteredByPin && currentTabRef.current) {
       const metadata = { ...currentTabRef.current.metadata }
@@ -551,7 +615,7 @@ const AgentPage = () => {
     activeSessionId,
     activateSession,
     agentPinPending,
-    closeHistoryRecords,
+    closeSurface,
     currentTabId,
     isAgentsLoading,
     resolveEmptySession,
@@ -563,12 +627,12 @@ const AgentPage = () => {
   ])
 
   const showMissingAgentSelection = useCallback(() => {
-    closeHistoryRecords()
+    closeSurface()
     clearLocate()
     setPendingSessionDefaults(null)
     clearActiveSession()
     setMissingAgentSelection(true)
-  }, [clearActiveSession, clearLocate, closeHistoryRecords])
+  }, [clearActiveSession, clearLocate, closeSurface])
 
   const handleCreateSessionForAgent = useCallback(
     (agentId: string) => {
@@ -637,7 +701,7 @@ const AgentPage = () => {
   const handleHistorySessionSelect = useCallback(
     (sessionId: string, messageId?: string) => {
       const transition = () => {
-        closeHistoryRecords()
+        closeSurface()
         setShellPaneOpen(true)
         // Locate (history / global search) should reveal the target in the right session pane. In modern layout
         // this setter is a no-op; classic layout feeds the explicit open intent into the stable AgentChat shell.
@@ -663,7 +727,7 @@ const AgentPage = () => {
     },
     [
       clearLocate,
-      closeHistoryRecords,
+      closeSurface,
       requestSessionNavigation,
       requestLocate,
       selectSession,
@@ -671,9 +735,6 @@ const AgentPage = () => {
       setSessionPaneOpen
     ]
   )
-  const openHistoryRecords = useCallback(() => {
-    setHistoryRecordsActive((active) => !active)
-  }, [])
   const handleHistoryRecordsSessionSelect = useCallback(
     (sessionId: string) => {
       handleHistorySessionSelect(sessionId)
@@ -718,7 +779,7 @@ const AgentPage = () => {
   }, [currentTabId])
 
   const runFeedbackIntent = useEffectEvent(async (intentGuardCacheKey: string) => {
-    closeHistoryRecords()
+    closeSurface()
     clearLocate()
     setMissingAgentSelection(false)
     try {
@@ -735,7 +796,7 @@ const AgentPage = () => {
       setFeedbackComposerLaunch(routeFeedbackComposerLaunch)
     } catch (err) {
       setFeedbackComposerLaunch(null)
-      logger.error('Failed to prepare Cherry Support feedback session', err as Error)
+      logger.error('Failed to prepare the feedback session', err as Error)
       toast.error(t('settings.about.feedback.agent_error'))
       showMissingAgentSelection()
     } finally {
@@ -760,7 +821,7 @@ const AgentPage = () => {
   }, [currentTabId, isFeedbackIntent, routeSessionId])
 
   const runSkillIntent = useEffectEvent(async (intentGuardCacheKey: string) => {
-    closeHistoryRecords()
+    closeSurface()
     clearLocate()
     setMissingAgentSelection(false)
     try {
@@ -807,7 +868,7 @@ const AgentPage = () => {
   }, [currentTabId, isSkillIntent, routeSessionId, routeSkillId])
 
   const runTaskIntent = useEffectEvent(async (intentGuardCacheKey: string) => {
-    closeHistoryRecords()
+    closeSurface()
     clearLocate()
     setMissingAgentSelection(false)
     try {
@@ -878,7 +939,7 @@ const AgentPage = () => {
 
   const setActiveSessionAndClearTransient = useCallback(
     (sessionId: string | null, session?: AgentSessionEntity | null) => {
-      closeHistoryRecords()
+      closeSurface()
       clearLocate()
       if (!sessionId) {
         reenterAgentRoute()
@@ -888,14 +949,7 @@ const AgentPage = () => {
       setPendingSessionDefaults(null)
       selectSession(sessionId, session)
     },
-    [clearLocate, closeHistoryRecords, reenterAgentRoute, selectSession]
-  )
-  const handleResourceSessionSelect = useCallback(
-    (sessionId: string, session: AgentSessionEntity) => {
-      closeHistoryRecords()
-      setActiveSessionAndClearTransient(sessionId, session)
-    },
-    [closeHistoryRecords, setActiveSessionAndClearTransient]
+    [clearLocate, closeSurface, reenterAgentRoute, selectSession]
   )
   const handleMinimalSessionActivation = useCallback(
     (session: AgentSessionEntity, created: boolean) => {
@@ -1031,10 +1085,12 @@ const AgentPage = () => {
           setAgentCreateOpen(true)
         }}
         historyRecordsActive={historyRecordsActive}
+        manageAgentsActive={manageAgentsActive}
+        onManageAgents={isWindowFrame ? undefined : toggleAgentResourceView}
         onOpenHistoryRecords={isWindowFrame ? undefined : openHistoryRecords}
-        onSelectSession={handleResourceSessionSelect}
+        onSelectSession={setActiveSessionAndClearTransient}
         onSelectedAgentClick={() => {
-          closeHistoryRecords()
+          closeSurface()
           if (!sessionPaneOpen) setSessionPaneUserOpenIntentSeq((seq) => seq + 1)
           setSessionPaneOpen(!sessionPaneOpen)
         }}
@@ -1052,6 +1108,8 @@ const AgentPage = () => {
           setAgentCreateOpen(true)
         }}
         historyRecordsActive={historyRecordsActive}
+        manageAgentsActive={manageAgentsActive}
+        onManageAgents={isWindowFrame ? undefined : toggleAgentResourceView}
         revealRequest={sessionRevealRequest}
         onOpenHistoryRecords={isWindowFrame ? undefined : openHistoryRecords}
         onCreateSession={createAndActivateEmptySession}
@@ -1088,6 +1146,23 @@ const AgentPage = () => {
           )
         }
       : null
+  const resourceCenter = useMemo(
+    () =>
+      manageAgentsActive
+        ? {
+            className: 'relative bg-transparent',
+            hideLeftPane: true,
+            content: (
+              <ConversationResourceView
+                kind="agent"
+                onOpenAgentChat={handleAgentConversationSelect}
+                toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
+              />
+            )
+          }
+        : null,
+    [closeSurface, handleAgentConversationSelect, manageAgentsActive]
+  )
   const historyRecordsCenter = historyRecordsActive
     ? {
         className: 'relative bg-transparent',
@@ -1097,18 +1172,30 @@ const AgentPage = () => {
             mode="agent"
             open={historyRecordsActive && !isWindowFrame}
             activeRecordId={activeSessionId}
-            onClose={closeHistoryRecords}
+            onClose={closeSurface}
             onRecordSelect={handleHistoryRecordsSessionSelect}
             onActiveRecordChange={handleHistoryActiveSessionChange}
             onLocalPermanentDeletePendingChange={onLocalPermanentDeletePendingChange}
-            toolbarLeading={<ConversationBackButton onClick={closeHistoryRecords} />}
+            toolbarLeading={<ConversationBackButton onClick={closeSurface} />}
           />
         )
       }
     : null
 
+  // The selection page would only offer an empty picker, so say what is missing instead.
+  const noAgentsState =
+    agents.length === 0 && !isAgentsLoading && !agentsError ? (
+      <EmptyState
+        title={t('selector.agent.empty_text')}
+        actionLabel={t('agent.empty.add_from_marketplace')}
+        onAction={() => openRoute('/app/marketplace', { type: 'agent' })}
+        secondaryLabel={t('selector.agent.create_new')}
+        onSecondary={() => setAgentCreateOpen(true)}
+      />
+    ) : undefined
+
   const sessionListLabel = t('minimal.session_list')
-  const minimalSessionListButton = minimalMode && !historyRecordsActive && (
+  const minimalSessionListButton = minimalMode && !historyRecordsActive && !manageAgentsActive && (
     <Tooltip content={sessionListLabel} placement="bottom" delay={600} asChild>
       <Button
         type="button"
@@ -1139,7 +1226,7 @@ const AgentPage = () => {
       <Container>
         <div className="flex min-w-0 flex-1 shrink flex-row overflow-hidden">
           <AgentChat
-            centerSurface={historyRecordsCenter}
+            centerSurface={resourceCenter ?? historyRecordsCenter}
             conversationBootstrap={conversationBootstrap}
             pane={pane}
             paneOpen={shellPaneOpen}
@@ -1154,6 +1241,7 @@ const AgentPage = () => {
             sidebarOpen={shellPaneOpen}
             onSidebarToggle={toggleShellPane}
             missingAgentSelection={missingAgentSelection && !visibleSession}
+            noAgentsState={noAgentsState}
             onCreateEmptySession={createAndActivateEmptySession}
             onMissingAgentSelectionAgentChange={handleMissingAgentSelectionAgentChange}
             onSessionWorkspaceChange={replaceSessionWorkspace}

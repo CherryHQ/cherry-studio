@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/implemented/bug-fix/2027-01-01-dsh-managed-node24-fallback.md
+2027-01-01-dsh-managed-node24-fallback.md: cbd956a4137150e58a6bde26570181f29fc77f23
+2027-01-01-dsh-managed-node24-fallback.zh.md: 3f1b8e49b6d44adf1903e0de6218e455dad5aff4

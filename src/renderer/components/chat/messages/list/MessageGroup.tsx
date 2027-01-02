@@ -1,11 +1,12 @@
 import type { ComponentProps, ReactNode } from 'react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import { Popover, PopoverContent, PopoverTrigger, PortalContainerProvider, ScrollArea } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import SelectionContextMenu from '@renderer/components/SelectionContextMenu'
 import { useCurrentTabId } from '@renderer/hooks/tab'
 import { useTimer } from '@renderer/hooks/useTimer'
+import { subscribeCachedMessageUiState } from '@renderer/services/messageUiStateCache'
 import { scrollIntoView } from '@renderer/utils/dom'
 import { type MessagePartRows, messagePartsAt } from '@renderer/utils/message/messagePartRows'
 import { classNames } from '@renderer/utils/style'
@@ -22,8 +23,12 @@ import {
   useMessageRenderConfig
 } from '../MessageListProvider'
 import { defaultMessageRenderConfig, type MessageListItem, type MessageUiState } from '../types'
-import { getEffectiveMultiModelMessageStyle, isAssistantMultiModelGroup } from '../utils/messageGroupLayout'
-import { isMessageListItemProcessing } from '../utils/messageListItem'
+import {
+  getEffectiveMultiModelMessageStyle,
+  getGroupLayoutMessageId,
+  getPreferredGroupMessage,
+  isAssistantMultiModelGroup
+} from '../utils/messageGroupLayout'
 import MessageGroupMenuBar from './MessageGroupMenuBar'
 import {
   findVerticalWheelConsumer,
@@ -59,21 +64,6 @@ interface Props {
     messageId: string
     content: ReactNode
   }
-}
-
-function pickPreferredSelectedMessage(
-  messages: MessageListItem[],
-  getMessageUiState: (messageId: string) => MessageUiState,
-  activeBranchMessageId: string | null = messages.find((message) => message.isActiveBranch)?.id ?? null
-) {
-  return (
-    messages.find((message) => {
-      const ui = getMessageUiState(message.id)
-      return ui.foldSelected && (ui.foldSelectedBranchId ?? null) === activeBranchMessageId
-    }) ??
-    messages.find((message) => message.isActiveBranch) ??
-    messages.find(isMessageListItemProcessing)
-  )
 }
 
 const MessageGroup = ({
@@ -127,10 +117,6 @@ const MessageGroup = ({
     [isHistoricalProcessGroup, messages, partsByMessageId]
   )
 
-  // States — initialize from Cache, then tracked in React state
-  const [_multiModelMessageStyle, setMultiModelMessageStyle] = useState<MultiModelMessageStyle>(() =>
-    getEffectiveMultiModelMessageStyle(messages, getMessageUiState, multiModelMessageStyleSetting)
-  )
   const previousMessageIdsRef = useRef(messages.map((message) => message.id))
   const activeBranchSelectionQueueRef = useRef<Promise<void>>(Promise.resolve())
   const horizontalGroupRef = useRef<HTMLDivElement>(null)
@@ -154,9 +140,13 @@ const MessageGroup = ({
     [messages, registerRenderedMessageElement]
   )
 
-  const multiModelMessageStyle = useMemo(
-    () => (messageLength < 2 ? 'fold' : _multiModelMessageStyle),
-    [_multiModelMessageStyle, messageLength]
+  const layoutMessageId = getGroupLayoutMessageId(messages[0])
+  const subscribeLayout = useCallback(
+    (listener: () => void) => (isMultiModelGroup ? subscribeCachedMessageUiState(layoutMessageId, listener) : () => {}),
+    [isMultiModelGroup, layoutMessageId]
+  )
+  const multiModelMessageStyle = useSyncExternalStore(subscribeLayout, () =>
+    getEffectiveMultiModelMessageStyle(messages, getMessageUiState, multiModelMessageStyleSetting)
   )
 
   const isGrid = multiModelMessageStyle === 'grid'
@@ -168,11 +158,7 @@ const MessageGroup = ({
   // the single source of truth for which grouped reply is used as context.
   const [selectedMessageId, setSelectedMessageIdState] = useState<string>(() => {
     if (messages.length === 1) return messages[0]?.id
-    return (
-      pickPreferredSelectedMessage(messages, getMessageUiState, activeBranchMessageId)?.id ??
-      messages.at(-1)?.id ??
-      messages[0]?.id
-    )
+    return getPreferredGroupMessage(messages, getMessageUiState, activeBranchMessageId)?.id ?? messages[0]?.id
   })
   const previousActiveBranchMessageIdRef = useRef(activeBranchMessageId)
 
@@ -193,13 +179,9 @@ const MessageGroup = ({
     if (activeBranchChanged && activeBranchMessage && activeBranchMessage.id !== selectedMessageId) {
       nextSelectedMessage = activeBranchMessage
     } else if (!hasSelected) {
-      nextSelectedMessage =
-        pickPreferredSelectedMessage(messages, getMessageUiState, activeBranchMessageId) ??
-        messages.at(-1) ??
-        messages[0]
-    } else if (addedMessages.length > 0) {
-      nextSelectedMessage =
-        pickPreferredSelectedMessage(addedMessages, getMessageUiState, activeBranchMessageId) ?? addedMessages.at(-1)
+      nextSelectedMessage = getPreferredGroupMessage(messages, getMessageUiState, activeBranchMessageId)
+    } else if (addedMessages.length > 0 && !isMultiSelectMode) {
+      nextSelectedMessage = getPreferredGroupMessage(addedMessages, getMessageUiState, activeBranchMessageId)
     }
 
     const visibleMessageId = nextSelectedMessage?.id ?? selectedMessageId
@@ -219,6 +201,7 @@ const MessageGroup = ({
     activeBranchMessageId,
     captureMode,
     getMessageUiState,
+    isMultiSelectMode,
     messages,
     selectedMessageId,
     updateMessageUiState
@@ -514,11 +497,8 @@ const MessageGroup = ({
           <MessageGroupMenuBar
             multiModelMessageStyle={multiModelMessageStyle}
             setMultiModelMessageStyle={(style) => {
-              setMultiModelMessageStyle(style)
+              updateMessageUiState(layoutMessageId, { multiModelMessageStyle: style })
               onMultiModelMessageStyleChange?.(style)
-              messages.forEach((message) => {
-                updateMessageUiState(message.id, { multiModelMessageStyle: style })
-              })
             }}
             messages={messages}
             selectMessageId={selectedMessageId}

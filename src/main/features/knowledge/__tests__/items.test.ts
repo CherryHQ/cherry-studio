@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
+import type { KnowledgeAddItemInput, KnowledgeItem, KnowledgeItemOf } from '@shared/data/types/knowledge'
+import type { AbsoluteFilePath } from '@shared/types/file'
 import type { PosixRelativeFilePath } from '@shared/utils/file'
 
 import type { MaterialFieldSource } from '../items'
@@ -22,6 +23,7 @@ vi.mock('../pathStorage', async () => {
 
 const {
   canKnowledgeItemReacquireSource,
+  classifyKnowledgeAddInputSource,
   classifyKnowledgeItemReacquireSource,
   classifyKnowledgeItemRestoreSource,
   isIndexableKnowledgeItem,
@@ -74,7 +76,7 @@ describe('classifyKnowledgeItemRestoreSource', () => {
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
 
     await expect(classifyKnowledgeItemRestoreSource('kb-1', createItem('directory'))).resolves.toBe('missing')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs', 'directory')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
@@ -126,7 +128,7 @@ describe('classifyKnowledgeItemReacquireSource', () => {
     probeKnowledgeSourcePathMock.mockResolvedValue('missing')
 
     await expect(classifyKnowledgeItemReacquireSource(createItem('file'))).resolves.toBe('missing')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md', 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
@@ -141,13 +143,13 @@ describe('classifyKnowledgeItemReacquireSource', () => {
     }
 
     await expect(classifyKnowledgeItemReacquireSource(file)).resolves.toBe('rebuildable')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/file.md', 'file')
     expect(probeKnowledgeFileMock).not.toHaveBeenCalled()
   })
 
   it('checks a directory against its original folder path', async () => {
     await expect(classifyKnowledgeItemReacquireSource(createItem('directory'))).resolves.toBe('rebuildable')
-    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs', 'directory')
   })
 
   it('treats note and url items as always rebuildable without touching disk', async () => {
@@ -190,6 +192,72 @@ describe('canKnowledgeItemReacquireSource', () => {
 
     probeKnowledgeSourcePathMock.mockResolvedValueOnce('unverifiable')
     await expect(canKnowledgeItemReacquireSource(createItem('directory'))).resolves.toBe(false)
+  })
+})
+
+describe('classifyKnowledgeAddInputSource', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    probeKnowledgeFileMock.mockResolvedValue('readable')
+    probeKnowledgeSourcePathMock.mockResolvedValue('readable')
+  })
+
+  it('probes file inputs against data.path and optional indexedPath', async () => {
+    const fileInput: KnowledgeAddItemInput = {
+      type: 'file',
+      data: {
+        source: '/docs/report.pdf',
+        path: '/docs/report.pdf' as AbsoluteFilePath,
+        indexedPath: '/docs/report.md' as AbsoluteFilePath
+      }
+    }
+
+    await expect(classifyKnowledgeAddInputSource(fileInput)).resolves.toBe('rebuildable')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenNthCalledWith(1, '/docs/report.pdf', 'file')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenNthCalledWith(2, '/docs/report.md', 'file')
+
+    probeKnowledgeSourcePathMock.mockResolvedValueOnce('readable').mockResolvedValueOnce('missing')
+    await expect(classifyKnowledgeAddInputSource(fileInput)).resolves.toBe('missing')
+  })
+
+  it('probes directory inputs with directory kind and reports non-absolute paths as missing', async () => {
+    probeKnowledgeSourcePathMock.mockResolvedValueOnce('unverifiable')
+    await expect(
+      classifyKnowledgeAddInputSource({ type: 'directory', data: { source: '/docs/folder' } })
+    ).resolves.toBe('unverifiable')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/docs/folder', 'directory')
+
+    probeKnowledgeSourcePathMock.mockClear()
+    await expect(
+      classifyKnowledgeAddInputSource({ type: 'directory', data: { source: 'relative/folder' } })
+    ).resolves.toBe('missing')
+    expect(probeKnowledgeSourcePathMock).not.toHaveBeenCalled()
+  })
+
+  it('skips disk probes for notes and snapshotless URLs, and probes URL snapshotPath when set', async () => {
+    await expect(
+      classifyKnowledgeAddInputSource({ type: 'note', data: { source: 'Note', content: 'Body' } })
+    ).resolves.toBe('rebuildable')
+    await expect(
+      classifyKnowledgeAddInputSource({
+        type: 'url',
+        data: { source: 'https://example.com', url: 'https://example.com' }
+      })
+    ).resolves.toBe('rebuildable')
+    expect(probeKnowledgeSourcePathMock).not.toHaveBeenCalled()
+
+    probeKnowledgeSourcePathMock.mockResolvedValueOnce('missing')
+    await expect(
+      classifyKnowledgeAddInputSource({
+        type: 'url',
+        data: {
+          source: 'https://example.com',
+          url: 'https://example.com',
+          snapshotPath: '/tmp/snapshot.md' as AbsoluteFilePath
+        }
+      })
+    ).resolves.toBe('missing')
+    expect(probeKnowledgeSourcePathMock).toHaveBeenCalledWith('/tmp/snapshot.md', 'file')
   })
 })
 

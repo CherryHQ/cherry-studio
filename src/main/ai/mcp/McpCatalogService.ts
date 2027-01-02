@@ -32,6 +32,13 @@ export type ListToolsOptions = {
   cacheMode?: CacheMode
 }
 
+export type McpSkillsObservedEvent = {
+  serverId: string
+  hasEnabledSkills: boolean
+  /** Present only when read through a hosted MCP session mount. */
+  scope?: { agentId: string; sessionId: string }
+}
+
 type CurrentToolsOptions = {
   includeDisabled?: boolean
   cacheMode?: CacheMode
@@ -65,6 +72,10 @@ export class McpCatalogService extends BaseService {
   private readonly _onToolsCacheUpdated = new Emitter<{ serverId: string }>()
   readonly onToolsCacheUpdated: Event<{ serverId: string }> = this._onToolsCacheUpdated.event
 
+  /** Announces observed enabled-skill presence without triggering catalog resource churn. */
+  private readonly _onSkillsObserved = new Emitter<McpSkillsObservedEvent>()
+  readonly onSkillsObserved: Event<McpSkillsObservedEvent> = this._onSkillsObserved.event
+
   protected async onInit(): Promise<void> {
     this.prewarmCancelled = false
     this.registerDisposable(
@@ -83,9 +94,17 @@ export class McpCatalogService extends BaseService {
     const server = this.getServerById(serverId)
     if (isHostedMcpServer(server) && !mount) return []
     const skills = await this.runtimeService().listSkills(serverId, signal, mount)
-    if (includeDisabled && !mount) return skills
     const current = this.getServerById(serverId)
-    return skills.filter((skill) => resolveMcpSourceSkillAccess(current, skill.uri).enabled)
+    const enabledSkills = skills.filter((skill) => resolveMcpSourceSkillAccess(current, skill.uri).enabled)
+    if (current.isActive) {
+      this._onSkillsObserved.fire({
+        serverId,
+        hasEnabledSkills: enabledSkills.length > 0,
+        ...(mount ? { scope: { agentId: mount.scope.agentId, sessionId: mount.scope.sessionId } } : {})
+      })
+    }
+    if (includeDisabled && !mount) return skills
+    return enabledSkills
   }
 
   protected async onReady(): Promise<void> {
@@ -98,6 +117,7 @@ export class McpCatalogService extends BaseService {
 
   protected async onDestroy(): Promise<void> {
     this._onToolsCacheUpdated.dispose()
+    this._onSkillsObserved.dispose()
   }
 
   private getServerById(serverId: string): McpServer {

@@ -4,7 +4,7 @@ import { LRUCache } from 'lru-cache'
 import type { GenUiFieldNode } from '@cherrystudio/gen-ui-protocol'
 import { ipcApi } from '@renderer/ipc'
 import type { InputFor, OutputFor } from '@shared/ipc/types'
-import { publishedSurfaces, surfaceSelectionKey, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
+import { surfaceSelectionKey, type SurfacePageTab, type SurfaceWorkers } from '@shared/utils/pluginSurfaces'
 
 type Owner = InputFor<'plugin.surface.release'>
 export type SurfaceScope = InputFor<'plugin.surface.read'>['scope']
@@ -37,16 +37,32 @@ function suspend(source: Source) {
   for (const notify of source.listeners.keys()) notify()
 }
 
+interface SurfaceEpochState {
+  // Opening a host tool closes Overview. Keep only edits, never a live reader or action, across that gap.
+  readonly drafts: LRUCache<string, { target: string; edits: Map<string, SurfaceEdit> }>
+  readonly writing: Map<string, symbol>
+  readonly pending: Map<string, symbol>
+  readonly selected: Map<string, string | null>
+  readonly tabs: Map<string, { target: string | null; tab: SurfacePageTab }>
+}
+
+function createEpochState(): SurfaceEpochState {
+  return {
+    drafts: new LRUCache<string, { target: string; edits: Map<string, SurfaceEdit> }>({ max: 32 }),
+    writing: new Map(),
+    pending: new Map(),
+    selected: new Map(),
+    tabs: new Map()
+  }
+}
+
 /** A window owns one live source per scope, regardless of which slots happen to be mounted. */
 export class SurfaceViews {
-  // Opening a host tool closes Overview. Keep only edits, never a live reader or action, across that gap.
-  private readonly drafts = new LRUCache<string, { target: string; edits: Map<string, SurfaceEdit> }>({ max: 32 })
-  private readonly writing = new Map<string, symbol>()
+  private epoch = createEpochState()
   private readonly writeListeners = new Set<() => void>()
   private readonly sources = new Map<string, Source>()
-  private readonly pending = new Map<string, symbol>()
-  private readonly selected = new Map<string, string | null>()
   private readonly panelListeners = new Set<() => void>()
+  private readonly tabListeners = new Set<() => void>()
   private readonly off: () => void
   private timer?: ReturnType<typeof setInterval>
   private retired = false
@@ -54,10 +70,10 @@ export class SurfaceViews {
   constructor(
     readonly pluginId: string,
     readonly generation: number,
-    public workers?: SurfaceWorkers
+    readonly workers?: SurfaceWorkers
   ) {
     const offReset = ipcApi.on('plugin.surface.reset', (event) => {
-      if (event.pluginId === pluginId && event.generation === generation) this.reset(event.documentsOnly)
+      if (event.pluginId === pluginId && event.generation === generation) this.reset()
     })
     const offChange = ipcApi.on('plugin.surface.invalidate', (event) => {
       if (event.pluginId === pluginId && event.generation === generation) this.invalidate(event.instance)
@@ -102,20 +118,52 @@ export class SurfaceViews {
     }
   }
 
+  readonly onTab = (listener: () => void) => {
+    this.tabListeners.add(listener)
+    return () => {
+      this.tabListeners.delete(listener)
+    }
+  }
+
   target(scope: Scope) {
-    return this.selected.get(surfaceSelectionKey(scope))
+    return this.epoch.selected.get(surfaceSelectionKey(scope))
+  }
+
+  tab(scope: Scope): SurfacePageTab | null {
+    const key = surfaceSelectionKey(scope)
+    const entry = this.epoch.tabs.get(key)
+    if (!entry) return null
+    return entry.target === this.epoch.selected.get(key) ? entry.tab : null
+  }
+
+  private syncTab(
+    epoch: SurfaceEpochState,
+    key: string,
+    target: string | null | undefined,
+    tab: SurfacePageTab | null
+  ) {
+    if (this.retired || this.epoch !== epoch || epoch.selected.get(key) !== target) return false
+    const current = epoch.tabs.get(key)
+    if (!tab) {
+      if (!current) return false
+      epoch.tabs.delete(key)
+      return true
+    }
+    if (current && current.target === target && isEqual(current.tab, tab)) return false
+    epoch.tabs.set(key, { target: target ?? null, tab })
+    return true
   }
 
   recall(scope: Scope, slot: SurfaceSlot, reading: SurfaceReading) {
-    const draft = this.drafts.peek(JSON.stringify([scope, slot]))
+    const draft = this.epoch.drafts.peek(JSON.stringify([scope, slot]))
     return draft?.target === formKey(reading, slot) ? draft.edits : undefined
   }
 
   remember(scope: Scope, slot: SurfaceSlot, reading: SurfaceReading, edits: Map<string, SurfaceEdit>) {
     if (this.current(scope) !== reading) return
     const key = JSON.stringify([scope, slot])
-    if (edits.size) this.drafts.set(key, { target: formKey(reading, slot), edits })
-    else this.drafts.delete(key)
+    if (edits.size) this.epoch.drafts.set(key, { target: formKey(reading, slot), edits })
+    else this.epoch.drafts.delete(key)
   }
 
   readonly onWrite = (listener: () => void) => {
@@ -127,7 +175,7 @@ export class SurfaceViews {
 
   busy(reading: SurfaceReading, slot: SurfaceSlot) {
     return reading.bindings.some(
-      (binding) => binding.kind === 'command' && binding.slot === slot && this.writing.has(binding.form)
+      (binding) => binding.kind === 'command' && binding.slot === slot && this.epoch.writing.has(binding.form)
     )
   }
 
@@ -143,10 +191,11 @@ export class SurfaceViews {
       throw new Error('Stale action')
     const id = gesture.form?.id
     if (!id) return ipcApi.request('plugin.surface.invoke', gesture)
-    if (this.writing.has(id)) throw new Error('Command already running')
+    const { epoch } = this
+    if (epoch.writing.has(id)) throw new Error('Command already running')
     const run = Symbol()
-    this.writing.set(id, run)
-    this.drafts.delete(JSON.stringify([scope, gesture.slot]))
+    epoch.writing.set(id, run)
+    epoch.drafts.delete(JSON.stringify([scope, gesture.slot]))
     for (const notify of this.writeListeners) notify()
     let known = false
     try {
@@ -154,18 +203,23 @@ export class SurfaceViews {
       known = response.kind === 'command' && response.result.status !== 'unknown'
       return response
     } finally {
-      if (!known && this.writing.get(id) === run) {
+      if (!known && this.epoch === epoch && epoch.writing.get(id) === run) {
         const source = this.sources.get(JSON.stringify(scope))
         if (source?.owner.instance === gesture.instance) {
           suspend(source)
           await this.load(source, true)
           // A mutation event can supersede the recovery read before it tells us whether the form still exists.
-          while (source.loading && source.owner.instance === gesture.instance && this.writing.get(id) === run)
+          while (
+            source.loading &&
+            source.owner.instance === gesture.instance &&
+            this.epoch === epoch &&
+            epoch.writing.get(id) === run
+          )
             await source.loading
         }
       }
-      if (this.writing.get(id) === run) {
-        this.writing.delete(id)
+      if (this.epoch === epoch && epoch.writing.get(id) === run) {
+        epoch.writing.delete(id)
         for (const notify of this.writeListeners) notify()
       }
     }
@@ -174,21 +228,35 @@ export class SurfaceViews {
   async navigate(scope: Scope, gesture?: SurfaceGesture) {
     if (this.retired) return false
     const key = surfaceSelectionKey(scope)
+    const { epoch } = this
     const request = Symbol()
-    this.pending.set(key, request)
+    epoch.pending.set(key, request)
+    let tabChanged = false
     try {
       const result = gesture && (await this.invoke(scope, gesture))
-      if (result && result.kind !== 'page') return false
-      if (this.pending.get(key) !== request || (gesture && this.current(scope)?.owner.instance !== gesture.instance))
+      if (result && result.kind !== 'page' && result.kind !== 'summary') return false
+      if (
+        this.epoch !== epoch ||
+        epoch.pending.get(key) !== request ||
+        (gesture && this.current(scope)?.owner.instance !== gesture.instance)
+      )
         return false
-      this.selected.set(key, result?.token ?? null)
+      if (result?.kind === 'summary') {
+        epoch.selected.delete(key)
+        tabChanged = this.syncTab(epoch, key, undefined, null)
+      } else {
+        const next = result?.token ?? null
+        epoch.selected.set(key, next)
+        tabChanged = this.syncTab(epoch, key, next, result?.tab ?? null)
+      }
     } catch (error) {
-      if (this.pending.get(key) !== request) return false
+      if (this.epoch !== epoch || epoch.pending.get(key) !== request) return false
       throw error
     } finally {
-      if (this.pending.get(key) === request) this.pending.delete(key)
+      if (this.epoch === epoch && epoch.pending.get(key) === request) epoch.pending.delete(key)
     }
     for (const notify of this.panelListeners) notify()
+    if (tabChanged) for (const notify of this.tabListeners) notify()
     return true
   }
 
@@ -272,19 +340,12 @@ export class SurfaceViews {
     const { owner, scope } = source
     const loading = ipcApi
       .request('plugin.surface.read', { ...owner, scope, demand })
-      .then(async (reading) => {
+      .then((reading) => {
         if (
           source.loading !== loading ||
           (source.reading?.owner === owner && reading.revision < source.reading.revision)
         )
           return
-        // A signed approval may arrive after this window mounted the static document.
-        if (reading.viewProps && !this.workers) {
-          const manifest = await ipcApi.request('plugin.ui_manifest', { pluginId: this.pluginId }).catch(() => null)
-          if (source.loading !== loading || this.sources.get(JSON.stringify(scope)) !== source) return
-          const { data } = publishedSurfaces.safeParse(manifest)
-          if (data?.pluginId === this.pluginId && data.generation === this.generation) this.workers = data.workers
-        }
         const previous = source.reading
         // A focus refresh reserializes the row. Keep its menu open only while the same controls remain.
         const keepMenu =
@@ -298,10 +359,16 @@ export class SurfaceViews {
           isEqual(previous.summaryInline, reading.summaryInline) &&
           isEqual(previous.summary, reading.summary)
         source.reading = { ...reading, owner, summary: keepMenu ? previous.summary : reading.summary }
+        if (
+          reading.selectedTab &&
+          this.syncTab(this.epoch, surfaceSelectionKey(scope), reading.selectedTab.token, reading.selectedTab.tab)
+        ) {
+          for (const notify of this.tabListeners) notify()
+        }
         for (const slot of demand) {
           const key = JSON.stringify([scope, slot])
-          const draft = this.drafts.peek(key)
-          if (draft && draft.target !== formKey(source.reading, slot)) this.drafts.delete(key)
+          const draft = this.epoch.drafts.peek(key)
+          if (draft && draft.target !== formKey(source.reading, slot)) this.epoch.drafts.delete(key)
         }
       })
       .catch(() => {
@@ -326,23 +393,17 @@ export class SurfaceViews {
     await Promise.all([...this.sources.values()].map((source) => this.load(source)))
   }
 
-  reset(documentsOnly = false) {
-    if (documentsOnly) this.workers = undefined
-    else {
-      this.drafts.clear()
-      this.writing.clear()
-      this.pending.clear()
-      this.selected.clear()
-      for (const notify of this.panelListeners) notify()
-    }
+  reset() {
+    const hadTabs = this.epoch.tabs.size > 0
+    const hadWriting = this.epoch.writing.size > 0
+    this.epoch = createEpochState()
+    for (const notify of this.panelListeners) notify()
+    if (hadTabs) for (const notify of this.tabListeners) notify()
+    if (hadWriting) for (const notify of this.writeListeners) notify()
     for (const source of this.sources.values()) {
-      if (documentsOnly) {
-        if (source.reading) source.reading = { ...source.reading, viewProps: undefined }
-      } else {
-        void this.release(source.owner)
-        source.owner = { ...source.owner, instance: crypto.randomUUID() }
-        source.reading = undefined
-      }
+      void this.release(source.owner)
+      source.owner = { ...source.owner, instance: crypto.randomUUID() }
+      source.reading = undefined
       source.loading = undefined
       for (const notify of source.listeners.keys()) notify()
       void this.load(source)
@@ -351,12 +412,10 @@ export class SurfaceViews {
 
   dispose() {
     this.retired = true
-    this.drafts.clear()
-    this.writing.clear()
+    this.epoch = createEpochState()
     this.writeListeners.clear()
-    this.pending.clear()
-    this.selected.clear()
     this.panelListeners.clear()
+    this.tabListeners.clear()
     this.off()
     this.stop()
     const sources = [...this.sources.values()]

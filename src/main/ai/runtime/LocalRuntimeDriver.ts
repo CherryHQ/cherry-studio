@@ -45,7 +45,6 @@ import type { CliLaunchPolicy } from './cli/cliProgram'
 import { enrichLocalAgentModels } from './localAgentModelMetadata'
 import { LocalAgentSessionRestoreError } from './LocalAgentSessionRestoreError'
 import {
-  buildLocalAgentSkillPromptAppendix,
   listCustomLocalAgentSkillCommands,
   prepareLocalAgentSkillMount,
   resolveCustomLocalAgentSkills
@@ -253,7 +252,8 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
     const session = agentSessionService.getById(input.sessionId)
     this.validateSession(session)
     const launch = resolveLocalLaunch(input.sessionId, input.agentId, input.branchHead, {
-      headless: Boolean(input.headless)
+      headless: Boolean(input.headless),
+      excludeContextId: input.excludeContextId
     })
     const context = launch?.target.kind === 'resume' ? launch.target.context : undefined
     const isCrossBackendOrigin = launch?.latestContext !== undefined && launch.latestContext.row.runtimeKind !== 'local'
@@ -313,11 +313,11 @@ export class LocalRuntimeDriver implements AgentSessionRuntimeDriver {
       const languageDirective = `Respond in ${language.trim()} unless the user explicitly asks for another language.`
       instructions = instructions ? `${instructions}\n\n${languageDirective}` : languageDirective
     }
-    const useSkillBridge = supportsSessionMcp && attachedSkills.length > 0 && localSkillMount?.mode !== 'claude-plugin'
-    if (useSkillBridge) {
-      const appendix = buildLocalAgentSkillPromptAppendix(attachedSkills)
-      instructions = instructions ? `${instructions}\n\n${appendix}` : appendix
-    }
+    const usesNativeSkillMount = getLocalAgentPreset(config.presetId)?.skillMount?.mode === 'native-plugin'
+    const useSkillBridge =
+      supportsSessionMcp &&
+      localSkillMount?.mode !== 'claude-plugin' &&
+      (attachedSkills.length > 0 || !usesNativeSkillMount)
 
     const connect = (localTarget: LocalLaunchTarget) => {
       const saved = localTarget.kind === 'resume' ? localTarget.context : undefined

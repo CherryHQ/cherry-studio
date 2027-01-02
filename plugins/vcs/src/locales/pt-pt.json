@@ -21,6 +21,7 @@
   "changes.commit.generating": "A gerar mensagem…",
   "changes.commit.manual": "Não foi possível gerar a mensagem. Escreva-a para continuar.",
   "changes.commit.placeholder": "Mensagem de commit",
+  "changes.commit.replacement_conflict": "Inclua ambos os lados das substituições de ficheiros e diretórios ao fazer commit",
   "changes.commit.review": "Todas as alterações locais ({{count}} ficheiros) · {{branch}}",
   "changes.commit.submit": "Commit",
   "changes.commit.submit_push": "Commit e push",

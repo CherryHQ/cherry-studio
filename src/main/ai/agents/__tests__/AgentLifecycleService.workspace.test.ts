@@ -5,6 +5,7 @@ import path from 'node:path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
 import { MockApplicationUtils } from '@test-mocks/main/application'
+import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -15,6 +16,7 @@ import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
 import { jobTable } from '@data/db/schemas/job'
+import { BuiltinAgentAlreadyActiveError } from '@data/services/AgentService'
 import { attachAgentSessionMessagePartsTx } from '@data/services/agentSessionMessageTree'
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
@@ -28,6 +30,7 @@ import { aiHandlers } from '@main/ipc/handlers/ai'
 import { aiRequestSchemas } from '@shared/ipc/schemas/ai'
 
 import { agentArchiveWorkspaceJobHandler } from '../agentArchiveWorkspaceJobHandler'
+import * as agentDataDirectory from '../agentDataDirectory'
 import { AgentLifecycleService, AgentSessionArchiveBusyError } from '../AgentLifecycleService'
 import { sweepAgentOrphans } from '../agentOrphanSweep'
 import * as workspaceArchive from '../agentWorkspaceStorage'
@@ -474,6 +477,29 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(existsSync(workspacePath(root, type))).toBe(type === 'user')
     }
   )
+
+  // Catches a refusal that comes only from the write, after the archived files were already unpacked.
+  it('leaves the archived files packed when another Agent already holds the built-in role', async () => {
+    const configuration = { builtin_role: 'assistant' }
+    dbh.db.update(agentTable).set({ configuration }).where(eq(agentTable.id, 'agent')).run()
+    await lifecycle.archiveAgent('agent', { archiveSessions: true })
+    await flushArchiveJobs()
+    dbh.db
+      .insert(agentTable)
+      .values({ id: 'active', name: 'Active', type: 'claude-code', instructions: '', orderKey: 'a1', configuration })
+      .run()
+    const archive = `${workspacePath(root, 'system')}.tar.gz`
+    const packed = await readFile(archive)
+    const rows = () => [dbh.db.select().from(agentTable).all(), dbh.db.select().from(agentSessionTable).all()]
+    const before = rows()
+
+    await expect(lifecycle.restoreAgent('agent')).rejects.toBeInstanceOf(BuiltinAgentAlreadyActiveError)
+
+    expect(rows()).toEqual(before)
+    expect(await readFile(archive)).toEqual(packed)
+    expect(existsSync(workspacePath(root, 'system'))).toBe(false)
+    expect(application.get('TerminalService').prepareReopenConversation).not.toHaveBeenCalled()
+  })
 
   it('restores the shared workspace once and restores child history with the agent', async () => {
     const childIds = ['system', 'user'].map(createChild)
@@ -1273,6 +1299,34 @@ describe(`Agent lifecycle workspace persistence (${process.platform})`, () => {
       expect(await readFile(path.join(distinct, 'keep.txt'), 'utf8')).toBe('distinct user directory')
     }
   )
+
+  it.each([
+    ['5f0c1f3a-8a53-4c8e-9a57-2f6d1b7e4c90', true],
+    ['cherry-support', false]
+  ])('logs whether the orphan sweep reclaims the data directory left behind by %s', async (id, reclaimed) => {
+    dbh.db
+      .insert(agentTable)
+      .values({ id, name: 'Removed', type: 'claude-code', instructions: '', orderKey: 'a1' })
+      .run()
+    const directory = path.join(root, id)
+    const memory = path.join(directory, 'FACT.md')
+    await mkdir(directory)
+    await writeFile(memory, 'remembered')
+    vi.spyOn(agentDataDirectory, 'removeAgentDataDirectory').mockRejectedValueOnce(new Error('directory in use'))
+    mockMainLoggerService.warn.mockClear()
+
+    await lifecycle.deleteActiveAgentPermanently(id, true)
+
+    expect(mockMainLoggerService.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ agentId: id, retriedByOrphanSweep: reclaimed })
+    )
+    const stale = new Date(Date.now() - 3_600_000)
+    await utimes(memory, stale, stale)
+    await utimes(directory, stale, stale)
+    await sweepAgentOrphans()
+    expect(existsSync(memory)).toBe(!reclaimed)
+  })
 
   it('preserves claimed archives in the orphan sweep and reclaims them after their rows disappear', async () => {
     await lifecycle.archiveSessions(['system'])
