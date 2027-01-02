@@ -272,6 +272,33 @@ describe('lifecycle', () => {
     await service._doStop()
   })
 
+  it.each([OCR, 'lfm2.5-1.2b-q4_k_m'])('waits for cache cleanup before starting a download for %s', async (id) => {
+    class TestService extends LocalModelService {}
+    const service = new TestService()
+    const sweepStarted = Promise.withResolvers<void>()
+    const sweep = Promise.withResolvers<void>()
+    onDisk({ [id]: INSTALLED })
+    sweepStaleDownloads.mockImplementation(async (bundle: { id: string }) => {
+      if (bundle.id !== id) return
+      sweepStarted.resolve()
+      await sweep.promise
+    })
+    const cleanup = service.cleanCache()
+    await sweepStarted.promise
+    const source = vi.fn(async () => 'global-first' as const)
+    const download = service.download(id, source)
+    try {
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(source).not.toHaveBeenCalled()
+    } finally {
+      sweep.resolve()
+      await cleanup
+      await download
+    }
+    expect(source).toHaveBeenCalledOnce()
+    await expect(download).resolves.toBe('ready')
+  })
+
   it.each(['stop', 'destroy'])('aborts copied model verification on %s and ignores late results', async (action) => {
     const { service, id, verification } = await verifyingCopy()
     const stop = action === 'stop' ? service._doStop() : service._doDestroy()
