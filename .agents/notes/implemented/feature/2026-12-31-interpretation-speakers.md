@@ -71,7 +71,7 @@ For example, caption `s7` appears without a speaker. A moment later its voice is
 
 | Concern | Owner | Boundary |
 | --- | --- | --- |
-| Speakers of a session: IDs, numbers, names and labels | `InterpretationSessionService` and its transcript | The only place that publishes them. Keeps them through later revisions of a caption. |
+| Speakers of a session: IDs, numbers, names and labels | `InterpretationSessionService` and its transcript | The only place that publishes them. Keeps them through later revisions of a caption. Publishes `stopped` or `failed` after confirming speaker inference has ended and its process has exited. |
 | Voice activity | `DiarizationInferenceService` and its own process | Receives sound, returns activity. Knows nothing about captions. |
 | From activity to labels and changes of voice | `InterpretationSpeakerService` | Listens to the sound and captions of the session service and reports back. Does not touch the engine. |
 | Where a caption ends | The engine | Is told about changes of voice and decides what to do with them |
@@ -101,8 +101,8 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 
 ## Invariants
 
-- Voice features exist only in the memory of the speaker model's process. That process ends once the last captions are labelled, at most five seconds after the session, and no sound reaches it in that time. They are never written to disk or a log, and never sent to another process.
-- Sound for the speaker model is not kept after it was processed.
+- Voice features exist only in the memory of the speaker model's process. They are never written to disk or a log, or sent to another process. The process must exit before the session enters `stopped` or `failed`.
+- Sound for the speaker model is discarded after processing. Before either terminal state, cancel queued and in-flight speaker work and discard all remaining speaker audio. After the transition, automatic speaker updates are limited to labels already determined and retractions of unconfirmed labels.
 - The number of a speaker never changes within a session.
 - A caption only gets a speaker when one voice is clear. If in doubt it has none, because a wrong speaker is worse than no speaker. An early label is a first guess and only stays if the complete caption confirms it. A change that labels more captions may not raise the share of wrong ones.
 - Labels change neither the text nor the revision of a caption.
@@ -115,6 +115,7 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | Event | Result | Recovery |
 | --- | --- | --- |
 | A session starts, the switch is on and the model is installed | The model loads beside the engine. Sound waits for it, for up to 30 s. | None needed |
+| On Apple Silicon, the WebGPU process exits unexpectedly before the model is ready | Once the process has exited, try starting once in a fresh CPU process if the session still needs it. Later sessions use the CPU until the application restarts. | The CPU has its own failure budget. If repeated CPU failures open the circuit, the settings show that the model is unavailable and direct the user to remove and download it again. |
 | The switch is off, or the model is missing or does not suit the computer | Captions without speakers, as today | Switch it on or install it before the next session |
 | The switch is turned off during a session | The process ends at once. Labels of complete captions stay. An early one is taken back, because nothing can confirm it any more. | The next session |
 | Two people talk at once in one caption | The caption belongs to the one who speaks more, or to nobody if it is close | None needed |
@@ -124,8 +125,8 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | Pause | Everything up to the pause is labelled, and the voices stay known | Resume |
 | Sound was lost | Labels go on at the new position | None needed |
 | The model fails, or falls 30 s behind | No more labels in this session. Those of complete captions stay, early ones are taken back. | The next session loads it again |
-| Stop | The last captions are labelled, for up to five seconds after the session ended or until the next one starts. What they say by then stays. | None needed |
-| The session ends in any way | The process ends after these last labels, and its memory is free | None needed |
+| Stop | While `stopping`, the model can finish labels using audio already accepted, within the existing stop window. The remaining work is cancelled when that window closes. | None needed |
+| The session ends in any way | Cancel remaining speaker work and confirm the process has exited before publishing `stopped` or `failed`. On failure, cancel immediately. Confirmed labels stay and unconfirmed labels are taken back. | None needed |
 | The text of a session is deleted, or a new session starts | Names, numbers and labels are gone with it | None |
 
 After a failure the voices heard so far are unknown. A new start would give a second number to the same person, so there is none.
@@ -138,7 +139,7 @@ After a failure the voices heard so far are unknown. A new start would give a se
 - **6.4 seconds of recent sound keep voices apart.** The model looks at them besides the voices it remembers. With 3.2 seconds, two people in ES2004a shared a number for about two minutes. With 6.4 they did not, but one person in R8008 got a second number near the end. That is the milder mistake, because both numbers can get the same name. Revisit with more recordings.
 - **0.6 seconds of another voice are a change.** With 0.4 s more captions were cut without need; with 1 s more were cut too late.
 - **A cut does not have to wait for the model.** It usually knows a voice before the recogniser has written the words. Waiting up to 0.8 s longer would lower the captions with two people only from 1.5% to 1.0%.
-- **WebGPU works on Macs with Apple chips.** Other computers use the processor until somebody has measured them there.
+- **A supported WebGPU adapter is available on some Macs with Apple chips.** Revisit platform support when there are measurements for other computers. The CPU handles inference when acceleration is disabled or the process exits unexpectedly before the model is ready.
 
 ## Alternatives considered
 
@@ -190,6 +191,7 @@ The recorded runs used the production session, speaker and model services and th
 - AC5 — `modelBundles.test.ts`, `DiarizationInferenceService.test.ts`, `LocalModelService.test.ts`, and a recorded run that installed the two model files with the real installer and ran it beside recognition
 - AC6 — `InterpretationSpeakerService.test.ts`, `SpeakerRun.test.ts`: engines with and without labels, unclear and shared captions, early labels that the complete caption does not confirm, and the switch before and during a session
 - AC7 — `InterpretationSpeakerService.test.ts`, `SpeakerRun.test.ts`: a model that is missing, fails, does not answer or falls 30 seconds behind
-- AC8 — `DiarizationInferenceService.test.ts`, `SpeakerRun.test.ts` and all recorded runs: the process ends after a close, an abort and a failure; no process was left after a stop, which took less than 0.1 seconds
+- AC8 — `InterpretationSpeakerService.test.ts` checks confirmed speaker process exit at the terminal event for stop and failure, including startup, queued audio, and the stop deadline. `DiarizationInferenceService.test.ts` and `ProcessHost.breaker.test.ts` cover closure, cancellation, and exit confirmation.
 - AC9 — `VoiceTurns.test.ts`, `clauses.test.ts`, `LocalEngineRun.test.ts`: changes of voice, interjections, and no lost or repeated word wherever a change is and whenever it becomes known
 - AC10 — recorded runs of three meetings with 1,701 captions: 87.4% right, 2.3% wrong, 10.3% without a speaker, counted from the recorded labels with the three unconfirmed ones taken back; at normal speed 95% of the final labels were known within 0.7 seconds after the caption was complete
+- AC11 — `DiarizationInferenceService.test.ts` uses a process adapter to verify a pre-ready exit, one CPU attempt, CPU use in later sessions, the circuit breaker, and recovery after removal. `LocalModelsSection.test.tsx` verifies the recovery instruction in Settings.

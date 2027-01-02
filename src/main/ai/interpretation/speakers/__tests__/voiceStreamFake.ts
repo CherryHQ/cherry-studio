@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
 
-import type { VoiceActivityStream } from '@main/ai/localModel'
+import type { VoiceActivityOpening, VoiceActivityStream } from '@main/ai/localModel'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 const ROW = 160
@@ -36,11 +36,33 @@ export class FakeVoiceStream implements VoiceActivityStream {
   private wake = () => {}
   private read = () => {}
   private error?: Error
+  private aborted?: Promise<never>
 
-  readonly open = vi.fn(async (_modelId: string, signal: AbortSignal): Promise<VoiceActivityStream> => {
+  ready: Promise<void> = Promise.resolve()
+  exit: Promise<void> = Promise.resolve()
+  exited = false
+
+  readonly open = vi.fn((_modelId: string, signal: AbortSignal): VoiceActivityOpening => {
     this.signals.push(signal)
-    signal.addEventListener('abort', () => this.fail(new Error('aborted')))
-    return this
+    const aborted = Promise.withResolvers<never>()
+    const closed = Promise.withResolvers<void>()
+    this.aborted = aborted.promise
+    this.exited = false
+    this.error = undefined
+    this.samples = []
+    this.answered = 0
+    this.answers.length = 0
+    const abort = () => {
+      this.fail(new Error('aborted'))
+      aborted.reject(signal.reason)
+      void this.exit.then(() => {
+        this.exited = true
+        closed.resolve()
+      })
+    }
+    signal.addEventListener('abort', abort, { once: true })
+    if (signal.aborted) abort()
+    return Object.assign(Promise.race([this.ready.then(() => this), aborted.promise]), { closed: closed.promise })
   })
 
   get ended(): boolean {
@@ -61,14 +83,14 @@ export class FakeVoiceStream implements VoiceActivityStream {
   }
 
   async write(samples: Float32Array): Promise<void> {
-    await this.stuck
+    if (this.stuck && this.aborted) await Promise.race([this.stuck, this.aborted])
     if (this.error) throw this.error
     this.samples.push(...samples)
     while (this.samples.length / ROW - this.answered >= STEP + LOOKAHEAD) this.answer(this.answered + STEP)
   }
 
   async flush(): Promise<void> {
-    await this.stuck
+    if (this.stuck && this.aborted) await Promise.race([this.stuck, this.aborted])
     if (this.error) throw this.error
     while (this.samples.length % ROW) this.samples.push(0)
     const read = new Promise<void>((resolve) => (this.read = resolve))

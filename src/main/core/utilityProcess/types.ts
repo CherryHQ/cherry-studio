@@ -102,6 +102,11 @@ export interface UtilityProcessResetOptions {
   resetFailures?: boolean
 }
 
+export interface UtilityProcessStopOptions extends UtilityProcessResetOptions {
+  /** Keep waiting for the stopped generation's exit if it outlasts the normal stop deadline. */
+  waitForExit?: boolean
+}
+
 export interface UtilityProcessClient<Contract extends UtilityProcessContract> {
   openStream<M extends keyof UtilityProcessStreams<Contract> & string>(
     method: M,
@@ -125,7 +130,7 @@ export interface UtilityProcessClient<Contract extends UtilityProcessContract> {
   ): Promise<Contract['methods'][M]['output']>
 
   /** Short barrier: shut the live generation down; the next `request()` lazily respawns. */
-  stop(options?: UtilityProcessResetOptions): Promise<void>
+  stop(options?: UtilityProcessStopOptions): Promise<void>
 
   /** Maintenance gate: runs `operation` only after a confirmed exit; new requests fail fast with PROCESS_BLOCKED meanwhile. */
   withStopped<T>(operation: () => T | Promise<T>, options?: UtilityProcessResetOptions): Promise<T>
