@@ -24,11 +24,13 @@ import type {
   UtilityProcessDefinition,
   UtilityProcessRequestOptions,
   UtilityProcessResetOptions,
+  UtilityProcessStopOptions,
   UtilityProcessStream,
   UtilityProcessStreamOptions,
   UtilityProcessStreams
 } from '../types'
 import {
+  isUtilityProcessError,
   UtilityProcessError,
   type UtilityProcessErrorCode,
   type UtilityProcessErrorDetails
@@ -278,22 +280,23 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
     }
   }
 
-  stop(options: UtilityProcessResetOptions = {}): Promise<void> {
+  async stop(options: UtilityProcessStopOptions = {}): Promise<void> {
     this.clearIdleTimer()
-    const applyReset = (): void => {
-      if (options.resetFailures) this.failureCount = 0
-    }
-    if (this.stopPromise !== null) return this.stopPromise.then(applyReset)
     const generation = this.live
-    if (generation === null) {
-      applyReset()
-      return Promise.resolve()
+    if (generation !== null) {
+      if (this.stopPromise === null) {
+        this.stopPromise = this.runStopBarrier(generation).finally(() => {
+          this.stopPromise = null
+        })
+      }
+      try {
+        await this.stopPromise
+      } catch (error) {
+        if (!options.waitForExit || !isUtilityProcessError(error, 'PROCESS_STOP_FAILED')) throw error
+        await generation.exit.promise
+      }
     }
-    const barrier: Promise<void> = this.runStopBarrier(generation).finally(() => {
-      if (this.stopPromise === barrier) this.stopPromise = null
-    })
-    this.stopPromise = barrier
-    return barrier.then(applyReset)
+    if (options.resetFailures) this.failureCount = 0
   }
 
   withStopped<T>(operation: () => T | Promise<T>, options: UtilityProcessResetOptions = {}): Promise<T> {
@@ -649,7 +652,7 @@ export class ProcessHost<Contract extends UtilityProcessContract, InitData> {
           code: 'PROCESS_START_FAILED',
           message: `generation ${generation.id} exited with code ${code} before becoming ready`,
           countFailure: true,
-          details: { exitCode: code }
+          details: { exitCode: code, intentional: false }
         })
       } else {
         this.settleGeneration(generation, {

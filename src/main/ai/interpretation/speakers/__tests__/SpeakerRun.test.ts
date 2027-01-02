@@ -13,13 +13,11 @@ describe('finding the speaker of each caption', () => {
   let turns: number[]
 
   const begin = (ready: Promise<void> = Promise.resolve()) => {
-    run = new SpeakerRun(
-      async (signal) => {
-        await ready
-        return stream.open('model', signal)
-      },
-      { label: (segmentId, speakerId) => (labels[segmentId] = speakerId), turn: (atMs) => turns.push(atMs) }
-    )
+    stream.ready = ready
+    run = new SpeakerRun((signal) => stream.open('model', signal), {
+      label: (segmentId, speakerId) => (labels[segmentId] = speakerId),
+      turn: (atMs) => turns.push(atMs)
+    })
   }
   const hear = async (...chunks: ReturnType<typeof speak>) => {
     for (const chunk of chunks) run.write(chunk)
@@ -35,8 +33,8 @@ describe('finding the speaker of each caption', () => {
     turns = []
     begin()
   })
-  afterEach(() => {
-    run.end()
+  afterEach(async () => {
+    await run.end()
     vi.useRealTimers()
   })
 
@@ -102,7 +100,7 @@ describe('finding the speaker of each caption', () => {
     await hear(...speak(0, [ANNA, 1_000]))
     caption('before', 0, 950)
     expect(labels).toEqual({})
-    run.settle()
+    await run.settle()
     await vi.waitFor(() => expect(labels).toEqual({ before: 'voice-1' }))
 
     caption('after', 1_000, 2_500)
@@ -111,7 +109,7 @@ describe('finding the speaker of each caption', () => {
   })
 
   it('catches up with what was said while the model was loading', async () => {
-    run.end()
+    await run.end()
     stream = new FakeVoiceStream()
     const loaded = Promise.withResolvers<void>()
     begin(loaded.promise)
@@ -142,7 +140,7 @@ describe('finding the speaker of each caption', () => {
 
     caption('a', 0, 400)
     await hear(...speak(500, [ANNA, 2_000]))
-    await run.finish()
+    await run.settle()
     expect(labels).toEqual({})
   })
 
@@ -158,32 +156,19 @@ describe('finding the speaker of each caption', () => {
     expect(labels).toEqual({ checked: 'voice-1', early: undefined })
   })
 
-  it('labels the last captions of a session and then ends the model', async () => {
+  it('labels the last captions when the session settles and closes the model on end', async () => {
     await hear(...speak(0, [ANNA, 1_000]))
     caption('last', 0, 900)
-    await run.finish()
+    await run.settle()
 
     expect(labels).toEqual({ last: 'voice-1' })
-    expect(stream.ended).toBe(true)
-  })
-
-  it('ends a model that does not answer five seconds after the session', async () => {
-    await hear(...speak(0, [ANNA, 1_000]))
-    stream.stuck = new Promise((_, reject) =>
-      stream.signals[0].addEventListener('abort', () => reject(new Error('aborted')))
-    )
-    vi.useFakeTimers()
-    const finished = run.finish()
-    await vi.advanceTimersByTimeAsync(4_900)
-    expect(stream.ended).toBe(false)
-    await vi.advanceTimersByTimeAsync(200)
-    await finished
-    expect(stream.ended).toBe(true)
+    await run.end()
+    expect(stream.exited).toBe(true)
   })
 
   it('reports where someone else begins to speak and labels the caption that ends there', async () => {
     const order: unknown[] = []
-    run.end()
+    await run.end()
     stream = new FakeVoiceStream()
     run = new SpeakerRun((signal) => stream.open('model', signal), {
       label: (segmentId, speakerId) => order.push([segmentId, speakerId]),

@@ -911,7 +911,9 @@ server of ours would have to include both. The
 [decision](../../../../.agents/notes/implemented/feature/2026-12-31-interpretation-speakers.md) compares it with another
 model and lists its limits.
 
-`DiarizationInferenceService.openVoiceStream(modelId, signal)` loads the model and returns a stream:
+`DiarizationInferenceService.openVoiceStream(modelId, signal)` resolves when the model is ready. Its
+`closed` promise remains available during startup and resolves after any worker for that opening has
+exited. The stream supports these operations.
 
 - `write(samples)` takes mono 16 kHz audio and waits while the model is behind.
 - `activity` yields one byte for every 10 ms of that audio. Bit n is set while voice n speaks, so two
@@ -927,9 +929,14 @@ for the end of the first.
 0.32 s beyond it, the latest 6.4 s and 264 moments that stand for the voices heard so far. Answers therefore
 come 0.3 to 1.1 s late. The memory has a fixed size and the stream has no length limit.
 
-The weights lie beside the graph, and CoreML cannot load them from there. Apple Silicon uses WebGPU instead,
-other computers the CPU. On an Apple M5 a second of sound took about 0.1 s with WebGPU, and the process about
-300 MB. On the CPU it kept 0.7 cores busy.
+The weights lie beside the graph. With acceleration enabled, Apple Silicon uses WebGPU for this model.
+The CPU handles other platforms and runs with acceleration disabled. If the WebGPU process exits before
+model readiness, the host makes one attempt in a fresh CPU process and uses the CPU for later streams
+until the application restarts. After model readiness, a crash ends the stream. Removing the model and
+downloading it again restores access if repeated failures open the process circuit.
+
+On an Apple M5 a second of sound took about 0.1 s with WebGPU and the process used about 300 MB.
+On the CPU it kept 0.7 cores busy.
 
 ## Choosing a recogniser
 
