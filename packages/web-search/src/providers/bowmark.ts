@@ -4,28 +4,30 @@ import { WEB_SEARCH_PROVIDER_CATALOG } from '../catalog'
 import { apiUrl, bearer, protocolError, requestJson } from '../protocols/http'
 import type { ProtocolContext, WebSearchProviderModule } from '../types'
 
-const BowmarkRunStatusSchema = z.object({ ok: z.boolean(), error: z.string().nullish() })
+const BowmarkFailureSchema = z.object({ ok: z.literal(false), error: z.string().nullish() })
 
-const BowmarkSearchResponseSchema = BowmarkRunStatusSchema.extend({
-  result: z
-    .object({
-      results: z
-        .array(
-          z.object({
-            title: z.string().nullish(),
-            snippet: z.string().nullish(),
-            url: z.string()
-          })
-        )
-        .default([])
+const BowmarkSearchResponseSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    result: z.object({
+      results: z.array(
+        z.object({
+          title: z.string().nullish(),
+          snippet: z.string().nullish(),
+          url: z.string()
+        })
+      )
     })
-    .optional()
-})
+  }),
+  BowmarkFailureSchema
+])
 
+// Only a well-formed `ok: false` envelope is a provider error. Anything else
+// falls through to the shared schema validation, which reports `invalid_response`.
 function checkBowmarkError(context: ProtocolContext, value: unknown): void {
-  const parsed = BowmarkRunStatusSchema.safeParse(value)
-  if (parsed.success && parsed.data.ok) return
-  throw protocolError(context, 'provider_error', (parsed.success && parsed.data.error) || 'Bowmark reported a failure')
+  const parsed = BowmarkFailureSchema.safeParse(value)
+  if (!parsed.success) return
+  throw protocolError(context, 'provider_error', parsed.data.error || 'Bowmark reported a failure')
 }
 
 export const bowmark: WebSearchProviderModule = {
@@ -48,10 +50,11 @@ export const bowmark: WebSearchProviderModule = {
       BowmarkSearchResponseSchema,
       (value) => checkBowmarkError(context, value)
     )
-    return (payload.result?.results ?? []).slice(0, call.config.maxResults).map((item) => ({
+    if (!payload.ok) throw protocolError(context, 'provider_error', payload.error || 'Bowmark reported a failure')
+    return payload.result.results.slice(0, call.config.maxResults).map((item) => ({
       title: item.title?.trim() || '',
       content: item.snippet?.trim() || '',
-      url: item.url,
+      url: item.url.trim(),
       sourceInput: call.input
     }))
   }

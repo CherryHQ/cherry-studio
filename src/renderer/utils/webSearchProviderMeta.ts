@@ -101,7 +101,7 @@ const WEB_SEARCH_PROVIDER_DISPLAY_META: Record<WebSearchProviderId, WebSearchPro
   bowmark: {
     descriptionKey: 'settings.tool.websearch.provider_description.bowmark',
     officialWebsite: 'https://bowmark.ai',
-    apiKeyWebsite: 'https://bowmark.ai/dashboard'
+    apiKeyWebsite: 'https://bowmark.ai/dashboard/keys'
   },
   searxng: {
     descriptionKey: 'settings.tool.websearch.provider_description.searxng',
