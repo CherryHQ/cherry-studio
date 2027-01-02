@@ -137,7 +137,12 @@ export class SpokenTranslationService extends BaseService {
       this.advance()
       return
     }
-    if (senderId !== this.windowId || input.readingId !== this.playback?.readingId) return
+    if (senderId !== this.windowId) return
+    if (input.type === 'closed') {
+      this.loseWindow()
+      return
+    }
+    if (input.readingId !== this.playback?.readingId) return
     if (input.type === 'failed') this.setProblem({ reason: 'not-played' })
     this.endPlayback()
   }

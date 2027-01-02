@@ -40,3 +40,10 @@ export {
   subscribeMicrophoneChanges
 } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+export {
+  enumerateOutputDevices,
+  resolveOutputDevice,
+  subscribeOutputDevices,
+  UNKNOWN_DEFAULT_OUTPUT
+} from './outputDevices'
+export type { OutputDevice } from './outputDevices'

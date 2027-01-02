@@ -347,6 +347,29 @@ describe('SpokenTranslationService', () => {
       expect(made()).toEqual(['one', 'two'])
     })
 
+    it('goes on after the page was loaded again, and reads nothing twice', async () => {
+      await say('one')
+      await say('two', { startMs: 1_000 })
+      // The new page knows nothing of the old one and starts with its device.
+      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
+      await pass(0)
+      await finishReading()
+      await say('one corrected', { revision: 2 })
+      expect(made()).toEqual(['one', 'two'])
+      expect(reading()).toMatchObject({ segmentId: 'two' })
+    })
+
+    it('ends the reading when the page fails, and waits for one that plays again', async () => {
+      await say('one')
+      spoken.report(CAPTION_WINDOW, { type: 'closed' })
+      expect(reading()?.toMs).toBeDefined()
+      expect(spoken.getState().problem).toBeUndefined()
+      await say('two', { startMs: 1_000 })
+      spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: 'headset' })
+      await say('three', { startMs: 2_000 })
+      expect(made()).toEqual(['one', 'three'])
+    })
+
     it('reads nothing while the chosen device is missing, says so, and goes on once it is back', async () => {
       spoken.report(CAPTION_WINDOW, { type: 'output', deviceId: null })
       expect(spoken.getState().problem).toEqual({ reason: 'output-unavailable' })
