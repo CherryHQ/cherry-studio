@@ -18,6 +18,7 @@ import {
 } from '@cherrystudio/ui'
 import { dataApiService } from '@data/DataApiService'
 import { useModelMutations } from '@renderer/hooks/useModel'
+import { useUninstallLocalModel } from '@renderer/hooks/useUninstallLocalModel'
 import { localMemoryModeKeys } from '@renderer/i18n/label'
 import { ipcApi } from '@renderer/ipc'
 import { toast } from '@renderer/services/toast'
@@ -31,7 +32,6 @@ import {
 import type { LocalModelBundleId } from '@shared/data/presets/localModel'
 import type { OutputFor } from '@shared/ipc/types'
 
-import { useUninstallLocalModel } from '../useUninstallLocalModel'
 import { ModelIdentityFields } from './primitives/ModelIdentityFields'
 import { ModelStreamingField } from './primitives/ModelStreamingField'
 import ProviderSettingsDrawer from './primitives/ProviderSettingsDrawer'

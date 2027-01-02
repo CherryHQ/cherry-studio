@@ -102,7 +102,10 @@ new speakers and keeps the label when the engine corrects the text. Without a `s
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
-is off at first; turning it off forgets the voices at once. `SpeakerRun` gives the sound to the model and
+is off at first. `SpeakerPanel.tsx` in the plugin's sound settings holds the switch and links to the model.
+Turning it off ends the speaker process and discards what it learned about the voices.
+
+`SpeakerRun` gives the sound to the model and
 labels a caption when one voice is clear. It can do so early and checks that when the caption is complete.
 It takes back any unconfirmed label when the run ends. While the engine is taking audio, the service
 also reports speaker changes so the engine can split a caption at the next voice.
@@ -117,7 +120,8 @@ start after cleanup.
 ## Delete what was said
 
 `InterpretationSessionService` keeps the text of the last session in memory only, also after the caption window has
-been closed. The next session replaces it, and switching the plugin off deletes it. `onTextDropped` names a session
+been closed. The next session replaces it. Switching the plugin off cancels inference and deletes the text
+after confirming the speaker process has exited. `onTextDropped` names a session
 once its text has left the memory.
 
 To delete what was said, use `InterpretationTranscriptService.delete(sessionId)`, or `ai.interpretation.transcript.delete`

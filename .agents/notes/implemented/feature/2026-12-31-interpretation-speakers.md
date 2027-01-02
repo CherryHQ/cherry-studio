@@ -77,6 +77,7 @@ For example, caption `s7` appears without a speaker. A moment later its voice is
 | Where a caption ends | The engine | Is told about changes of voice and decides what to do with them |
 | Installation, sources, removal | `LocalModelService` and `local_model.*` | The same as for other models |
 | Whether voices are told apart | The preference `feature.interpretation.speakers.enabled` | Off until somebody switches it on |
+| The switch, and the way to the model | The sound topic of the plugin's settings | Shows what `LocalModelService` reports. Downloads only when somebody asks for it. |
 | How speakers look and where people type a name | The caption window | Reads the snapshot and events |
 
 The recognisers share one process, which works on one thing at a time. The speaker model has its own, so neither waits for the other.
@@ -162,8 +163,9 @@ After a failure the voices heard so far are unknown. A new start would give a se
 3. **Numbers.** The session service offers its sound and captions to further listeners. `InterpretationSpeakerService` runs the model, labels a caption as soon as one voice is clear for a second, and checks it again when the caption is complete. If no voice is clear then, or the model can no longer check it, the early label is taken back, also in stored and copied text. The preference belongs to this step.
 4. **Cuts.** An engine may offer `beginTurn()`, which tells it when another voice began. The local engine then ends its clause at the nearest word. An engine without it is not told.
 5. **Names.** A label in the caption window is a button. It opens a field in the place of the toolbar, because captions move on while somebody types. The number stays the placeholder, and an empty name brings it back. What becomes known after the end is stored with a kept transcript at once, because the next session replaces the text in memory.
+6. **Settings.** The sound topic has the switch, with its explanation behind an icon. Without the model it says what is missing and offers the download with its size. It shows the progress and can cancel it, and it can delete the model again, also while the switch is off. It never says that the app recognises anyone.
 
-The switch is off at first, because telling voices apart is a choice that people should make themselves. Until the settings page has it, nothing changes for anybody.
+The switch is off at first, because telling voices apart is a choice that people should make themselves.
 
 ## Compatibility and migration
 
@@ -172,7 +174,6 @@ One preference is added. `CaptionSpeaker` gains a number, which the session serv
 ## Consequences
 
 - Once the preference is on and the model is installed, captions of the local engine say who speaks. Until then they look as before.
-- No page shows the switch yet. The preference exists; the settings page needs a place for it.
 - People name a speaker while the captions are on the screen. Once the session has ended, its transcript shows the names but offers no way to change them.
 - **One person can get two numbers.** In R8008, one of three people got a second number near the end. Giving both the same name repairs it.
 - **Headsets do not prevent mistakes.** In IS1009a, 8.7% of the speech went to a wrong number with headsets, more than in the same room with one microphone (2.6%). In the other four headset recordings it was at most 0.8%.
@@ -200,3 +201,4 @@ The recorded runs used the production session, speaker and model services and th
 - AC10 — recorded runs of three meetings with 1,701 captions: 87.4% right, 2.3% wrong, 10.3% without a speaker, counted from the recorded labels with the three unconfirmed ones taken back; at normal speed 95% of the final labels were known within 0.7 seconds after the caption was complete
 - AC11 — `DiarizationInferenceService.test.ts` uses a process adapter to verify a pre-ready exit, one CPU attempt, CPU use in later sessions, the circuit breaker, and recovery after removal. `LocalModelsSection.test.tsx` verifies the recovery instruction in Settings.
 - Kept transcripts — `InterpretationTranscriptService.test.ts`: a label and a name that come after the end, a later gap that leaves them in place, nothing about voices in the file, a file from before speakers had numbers, and nothing that comes back after the text was deleted
+- Settings — `liveInterpreterPages.test.tsx`: no download without a click, progress, cancelling, another try after a failure, deleting after a question, the reason when a session needs the model, and a computer that cannot run it

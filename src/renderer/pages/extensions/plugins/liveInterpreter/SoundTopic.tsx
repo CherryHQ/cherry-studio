@@ -13,6 +13,7 @@ import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
 import { RadioDot } from './RadioDot'
 import { SENSITIVITY_LABELS } from './sensitivityLabels'
 import { Setting, SettingPanel } from './Setting'
+import { SpeakerPanel } from './SpeakerPanel'
 import { SHOWN_LEVELS, type SoundLevel, useMicrophones, useMicrophoneState, useSoundLevels } from './useMicrophone'
 
 const logger = loggerService.withContext('LiveInterpreterSettings')
@@ -109,6 +110,7 @@ export function SoundTopic() {
           />
         </Setting>
       </SettingPanel>
+      <SpeakerPanel />
     </div>
   )
 }

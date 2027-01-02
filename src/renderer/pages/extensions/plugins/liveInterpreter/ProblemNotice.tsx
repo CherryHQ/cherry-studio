@@ -1,15 +1,12 @@
-import { Download, LoaderCircle, RotateCw, TriangleAlert } from 'lucide-react'
+import { LoaderCircle, TriangleAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
-import { Button } from '@cherrystudio/ui'
 import { ERROR_KEYS } from '@renderer/components/interpretation/captionErrors'
-import { formatFileSize } from '@renderer/utils/file'
-import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 
 import { MicrophoneSettingsButton } from './MicrophoneSettingsButton'
+import { ModelInstall } from './ModelInstall'
 import { useProblemText } from './problemText'
 import type { InterpreterSession, InterpreterSetup } from './useInterpreterSetup'
-import { useModelInstallation } from './useModelInstallation'
 
 interface Props {
   readonly setup: InterpreterSetup
@@ -48,37 +45,10 @@ export function ProblemNotice(props: Props) {
         />
         {reason ? t(ERROR_KEYS[reason]) : problemText(problem!)}
       </p>
-      {(problem === 'model_required' || problem === 'model_installing') && <ModelInstall models={setup.models} />}
+      {(problem === 'model_required' || problem === 'model_installing') && (
+        <ModelInstall bundleIds={setup.models.filter(({ selected }) => selected).map(({ bundleId }) => bundleId)} />
+      )}
       {reason === 'microphone_permission' && <MicrophoneSettingsButton />}
     </div>
-  )
-}
-
-function ModelInstall({ models }: { readonly models: readonly InterpretationModelChoice[] }) {
-  const { t } = useTranslation()
-  const { missing, failed, downloading, bytes, freeBytes, install, cancel } = useModelInstallation(models)
-  return (
-    <>
-      {missing && (
-        <Button variant="outline" size="sm" onClick={() => void install()}>
-          {failed ? <RotateCw aria-hidden className="size-3.5" /> : <Download aria-hidden className="size-3.5" />}
-          {failed
-            ? t('common.retry')
-            : bytes
-              ? t('interpretation.settings.install_size', { size: formatFileSize(bytes) })
-              : t('interpretation.settings.install')}
-        </Button>
-      )}
-      {downloading && (
-        <Button variant="outline" size="sm" onClick={cancel}>
-          {t('interpretation.settings.cancel_install')}
-        </Button>
-      )}
-      {missing && freeBytes !== undefined && (
-        <p role="alert" className="basis-full pl-6 text-xs">
-          {t('interpretation.settings.disk_full', { needed: formatFileSize(bytes), free: formatFileSize(freeBytes) })}
-        </p>
-      )}
-    </>
   )
 }
