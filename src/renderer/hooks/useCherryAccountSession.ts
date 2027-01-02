@@ -24,6 +24,7 @@ export function useCherryAccountSession(enabled = true) {
   }, [reloadReceipt])
 
   useEffect(() => {
+    if (!enabled) setPendingAction(null)
     return () => {
       requestRef.current += 1
     }

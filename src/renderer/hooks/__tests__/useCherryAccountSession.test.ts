@@ -124,4 +124,32 @@ describe('useCherryAccountSession receipt projection', () => {
     })
     expect(toast.error).not.toHaveBeenCalled()
   })
+  it('clears local pending login state when disabled and re-enabled before external sign-out', async () => {
+    const { result, rerender } = renderHook(({ enabled }) => useCherryAccountSession(enabled), {
+      initialProps: { enabled: true },
+      wrapper: wrapper()
+    })
+    await waitFor(() => expect(result.current.loadState).toBe('ready'))
+    const pending = Promise.withResolvers<never>()
+    request.mockReturnValueOnce(pending.promise)
+    let login!: Promise<void>
+    act(() => {
+      login = result.current.login()
+    })
+    act(() => publish(receipt('authorizing', 2)))
+    expect(result.current.isAuthorizing).toBe(true)
+
+    rerender({ enabled: false })
+    rerender({ enabled: true })
+    act(() => publish(receipt('signed-out', 3)))
+
+    expect(result.current.isAuthorizing).toBe(false)
+    expect(result.current.isStartingLogin).toBe(false)
+
+    await act(async () => {
+      pending.reject(new Error('late'))
+      await login
+    })
+    expect(toast.error).not.toHaveBeenCalled()
+  })
 })

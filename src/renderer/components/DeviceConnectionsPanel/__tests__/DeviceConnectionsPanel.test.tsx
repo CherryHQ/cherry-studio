@@ -548,6 +548,329 @@ describe('DeviceConnectionsPanel', () => {
     }
   )
 
+  it.each([
+    ['official', ''],
+    ['custom', 'https://cherry-studio-relay.cherryai.com']
+  ] as const)(
+    'lets users cancel a pending login and retry in management view (mode: %s, origin: %s)',
+    async (relayMode, relayOrigin) => {
+      MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
+      MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', relayMode)
+      MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+      MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', relayOrigin)
+      MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+      MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+      useApiGatewayMock.mockReturnValue({
+        ...useApiGatewayMock(),
+        apiGatewayRunning: false,
+        apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
+      })
+      accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+
+      const pendingLogins: ReturnType<typeof Promise.withResolvers<unknown>>[] = []
+      requestMock.mockImplementation(async (name: string) => {
+        if (name === 'cherry_cloud.login.start') {
+          accountMock.mockReturnValue({ receipt: { status: { phase: 'authorizing' } }, reload: vi.fn() })
+          const pending = Promise.withResolvers<unknown>()
+          pendingLogins.push(pending)
+          return pending.promise
+        }
+        if (name === 'cherry_cloud.login.cancel') {
+          accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+          const active = pendingLogins.at(-1)
+          active?.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+          return { phase: 'signed-out' }
+        }
+        if (name === 'api_gateway.remote.list_claims') return []
+        return undefined
+      })
+
+      const user = userEvent.setup()
+      render(<DeviceConnectionsPanel />)
+
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+      await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
+      expect(screen.getByRole('button', { name: enUS['settings.provider.cherry_cloud.signing_in'] })).toBeDisabled()
+      expect(screen.getByRole('button', { name: enUS['common.cancel'] })).toBeEnabled()
+
+      await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+      await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.cancel'))
+      await waitFor(() => {
+        expect(screen.queryByRole('button', { name: enUS['common.cancel'] })).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeEnabled()
+      })
+
+      await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+      await waitFor(() => {
+        const starts = requestMock.mock.calls.filter(([name]) => name === 'cherry_cloud.login.start')
+        expect(starts).toHaveLength(2)
+      })
+      if (relayMode === 'custom') {
+        expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_mode')).toBe('custom')
+        expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_origin')).toBe(relayOrigin)
+      }
+
+      await act(async () => {
+        for (const pending of pendingLogins) {
+          pending.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+        }
+      })
+    }
+  )
+
+  it('keeps cancel and retry available after remounting while login is authorizing', async () => {
+    const officialOrigin = 'https://cherry-studio-relay.cherryai.com'
+    MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', officialOrigin)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    useApiGatewayMock.mockReturnValue({
+      ...useApiGatewayMock(),
+      apiGatewayRunning: false,
+      apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
+    })
+    accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+
+    const pendingLogins: ReturnType<typeof Promise.withResolvers<unknown>>[] = []
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'cherry_cloud.login.start') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'authorizing' } }, reload: vi.fn() })
+        const pending = Promise.withResolvers<unknown>()
+        pendingLogins.push(pending)
+        return pending.promise
+      }
+      if (name === 'cherry_cloud.login.cancel') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+        const active = pendingLogins.at(-1)
+        active?.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+        return { phase: 'signed-out' }
+      }
+      if (name === 'api_gateway.remote.list_claims') return []
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    const view = render(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
+
+    view.unmount()
+    render(<DeviceConnectionsPanel />)
+
+    expect(screen.getByRole('button', { name: enUS['settings.provider.cherry_cloud.signing_in'] })).toBeDisabled()
+    expect(screen.getByRole('button', { name: enUS['common.cancel'] })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.cancel'))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: enUS['common.cancel'] })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeEnabled()
+    })
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => {
+      const starts = requestMock.mock.calls.filter(([name]) => name === 'cherry_cloud.login.start')
+      expect(starts).toHaveLength(2)
+    })
+
+    await act(async () => {
+      for (const pending of pendingLogins) {
+        pending.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+      }
+    })
+  })
+
+  it('keeps cancel and retry available after disconnecting and reconnecting relay while authorizing', async () => {
+    const officialOrigin = 'https://cherry-studio-relay.cherryai.com'
+    MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', officialOrigin)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    useApiGatewayMock.mockReturnValue({
+      ...useApiGatewayMock(),
+      apiGatewayRunning: false,
+      apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
+    })
+    accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+
+    const pendingLogins: ReturnType<typeof Promise.withResolvers<unknown>>[] = []
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'cherry_cloud.login.start') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'authorizing' } }, reload: vi.fn() })
+        const pending = Promise.withResolvers<unknown>()
+        pendingLogins.push(pending)
+        return pending.promise
+      }
+      if (name === 'cherry_cloud.login.cancel') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+        const active = pendingLogins.at(-1)
+        active?.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+        return { phase: 'signed-out' }
+      }
+      if (name === 'api_gateway.remote.list_claims') return []
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    const view = render(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.disconnect'] }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+    )
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'disabled' })
+    view.rerender(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.relay.section'] }))
+    await user.click(screen.getByRole('option', { name: enUS['deviceConnections.setup.self_hosted'] }))
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.connect'] }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
+    )
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    view.rerender(<DeviceConnectionsPanel />)
+
+    expect(screen.getByRole('button', { name: enUS['settings.provider.cherry_cloud.signing_in'] })).toBeDisabled()
+    expect(screen.getByRole('button', { name: enUS['common.cancel'] })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.cancel'))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: enUS['common.cancel'] })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeEnabled()
+    })
+
+    await act(async () => {
+      for (const pending of pendingLogins) {
+        pending.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+      }
+    })
+  })
+
+  it('recovers from external cancel after disconnecting and reconnecting relay', async () => {
+    const officialOrigin = 'https://cherry-studio-relay.cherryai.com'
+    MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', true)
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_origin', officialOrigin)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    MockUseCacheUtils.setSharedCacheValue('feature.api_gateway.lan_running', false)
+    useApiGatewayMock.mockReturnValue({
+      ...useApiGatewayMock(),
+      apiGatewayRunning: false,
+      apiGatewayConfig: { ...useApiGatewayMock().apiGatewayConfig, host: '127.0.0.1' }
+    })
+    accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+
+    const pendingLogin = Promise.withResolvers<unknown>()
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'cherry_cloud.login.start') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'authorizing' } }, reload: vi.fn() })
+        return pendingLogin.promise
+      }
+      if (name === 'api_gateway.remote.list_claims') return []
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    const view = render(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.disconnect'] }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(false)
+    )
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'disabled' })
+    view.rerender(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('combobox', { name: enUS['deviceConnections.relay.section'] }))
+    await user.click(screen.getByRole('option', { name: enUS['deviceConnections.setup.self_hosted'] }))
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.relay.connect'] }))
+    await waitFor(() =>
+      expect(MockUsePreferenceUtils.getPreferenceValue('feature.remote_access.relay_enabled')).toBe(true)
+    )
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    view.rerender(<DeviceConnectionsPanel />)
+
+    expect(screen.getByRole('button', { name: enUS['common.cancel'] })).toBeEnabled()
+
+    // External cancellation or timeout moves main status back to signed-out while the abandoned login promise is still pending.
+    accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+    view.rerender(<DeviceConnectionsPanel />)
+
+    expect(screen.queryByRole('button', { name: enUS['common.cancel'] })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeEnabled()
+
+    await act(async () => {
+      pendingLogin.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+    })
+  })
+
+  it('lets users cancel a pending login and retry in onboarding view', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'official')
+    MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_enabled', false)
+    MockUseCacheUtils.setSharedCacheValue('feature.remote_access.relay_status', { status: 'sign_in_required' })
+    accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+
+    const pendingLogins: ReturnType<typeof Promise.withResolvers<unknown>>[] = []
+    requestMock.mockImplementation(async (name: string) => {
+      if (name === 'cherry_cloud.login.start') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'authorizing' } }, reload: vi.fn() })
+        const pending = Promise.withResolvers<unknown>()
+        pendingLogins.push(pending)
+        return pending.promise
+      }
+      if (name === 'cherry_cloud.login.cancel') {
+        accountMock.mockReturnValue({ receipt: { status: { phase: 'signed-out' } }, reload: vi.fn() })
+        const active = pendingLogins.at(-1)
+        active?.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+        return { phase: 'signed-out' }
+      }
+      if (name === 'app.mobile.get_android_download_url') return androidDownloadMock()
+      if (name === 'api_gateway.remote.list_claims') return []
+      if (name === 'api_gateway.remote.list_address_options') return addressOptionsMock()
+      if (name === 'api_gateway.remote.create_invitation') return invitationMock()
+      return undefined
+    })
+
+    const user = userEvent.setup()
+    render(<DeviceConnectionsPanel />)
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.start'))
+    expect(screen.getByRole('button', { name: enUS['settings.provider.cherry_cloud.signing_in'] })).toBeDisabled()
+    expect(screen.getByRole('button', { name: enUS['common.cancel'] })).toBeEnabled()
+
+    await user.click(screen.getByRole('button', { name: enUS['common.cancel'] }))
+    await waitFor(() => expect(requestMock).toHaveBeenCalledWith('cherry_cloud.login.cancel'))
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: enUS['common.cancel'] })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] })).toBeEnabled()
+    })
+
+    await user.click(screen.getByRole('button', { name: enUS['deviceConnections.setup.login'] }))
+    await waitFor(() => {
+      const starts = requestMock.mock.calls.filter(([name]) => name === 'cherry_cloud.login.start')
+      expect(starts).toHaveLength(2)
+    })
+
+    await act(async () => {
+      for (const pending of pendingLogins) {
+        pending.resolve({ outcome: 'cancelled', status: { phase: 'signed-out' } })
+      }
+    })
+  })
+
   it('shows upgrade plan action instead of connecting when official origin in self-hosted mode requires entitlement', () => {
     MockUseDataApiUtils.mockQueryData('/api-gateway/paired-devices', [device])
     MockUsePreferenceUtils.setPreferenceValue('feature.remote_access.relay_mode', 'custom')
