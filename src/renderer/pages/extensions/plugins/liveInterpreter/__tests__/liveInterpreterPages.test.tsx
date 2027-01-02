@@ -29,6 +29,7 @@ import {
 } from '@shared/ai/interpretation'
 import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
+import { FILE_IPC_MAX_SAVE_CHUNK_BYTES } from '@shared/ipc/schemas/file'
 
 import { openAt, openPages } from '../../__tests__/pluginPages'
 import { getBuiltinUiPlugins } from '../../builtinUiPlugins'
@@ -1275,6 +1276,16 @@ describe('transcript', () => {
     for (const name of ['Copy', 'Export', 'Delete']) expect(screen.queryByRole('button', { name })).toBeNull()
   })
 
+  it('shows a session in which only gaps were told, and can delete it', async () => {
+    captionIpc.answer('ai.interpretation.session.get_snapshot', () => snapshot('stopped', { gaps: [GAP as never] }))
+    const user = openPage()
+    expect(await screen.findByText('The connection was lost. 12 s have no captions.')).toBeInTheDocument()
+    expect(await button('Export')).toBeEnabled()
+    await user.click(await button('Delete'))
+    await answer('Delete this transcript?', 'Delete')
+    expect(screen.getByText('After a session, you can read here what was said.')).toBeInTheDocument()
+  })
+
   it('keeps transcripts once someone switches it on, and says what that means', async () => {
     const user = openPage()
     const keep = await screen.findByRole('switch', { name: 'Keep transcripts on this computer' })
@@ -1325,6 +1336,16 @@ describe('transcript', () => {
     kept = [{ ...HEAD, gapCount: 2 }]
     await act(async () => changed())
     expect(await screen.findAllByText(/have no captions/)).toHaveLength(2)
+  })
+
+  it('shows a gap as an ordinary one when only a later version knows its reason', async () => {
+    kept = [HEAD]
+    const gap = { ...GAP, reason: 'from-a-later-version' }
+    captionIpc.answer('ai.interpretation.transcript.read', () => ({ ...texts(SESSION), gaps: [gap] }))
+    const user = openPage()
+    await user.click(await button(/^Dec 31/))
+    expect(await screen.findByText('12 s have no captions.')).toBeInTheDocument()
+    expect(screen.getByText('很好。')).toBeInTheDocument()
   })
 
   it('leaves an open transcript once it is deleted, here or elsewhere', async () => {
@@ -1444,13 +1465,37 @@ describe('transcript', () => {
     expect(within(screen.getByRole('region', { name: 'Last session' })).getByText('很好。')).toBeInTheDocument()
   })
 
-  it('says why the last session is not kept, and tries again', async () => {
+  const saveFailed = () => {
     storedPreferences.values = { 'feature.interpretation.transcript.keep': 'on' }
     lastSession()
     MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', {
       sessionId: SESSION,
       problem: 'disk-full'
     })
+  }
+
+  it.each([
+    ['an earlier save', { ...HEAD, segmentCount: 1, gapCount: 0 }],
+    ['a folder that cannot be read', { sessionId: SESSION, unreadable: true }]
+  ] as const)('shows the whole text while the disk has only %s', async (_left, item) => {
+    const other = { ...HEAD, sessionId: SECOND, startedAt: STARTED_AT - 86_400_000 }
+    kept = [item, other]
+    saveFailed()
+    const user = openPage()
+    const last = within(await screen.findByRole('region', { name: 'Last session' }))
+    expect(last.getByText('很好。')).toBeInTheDocument()
+    expect(last.getByRole('alert')).toHaveTextContent('because the disk is full')
+    expect(last.getByRole('button', { name: 'Retry' })).toBeEnabled()
+    expect(await rows()).toEqual([expect.stringContaining('Dec 30')])
+
+    // Another answer does not complete what is on the disk.
+    await user.click(screen.getByRole('switch', { name: 'Keep transcripts on this computer' }))
+    expect(last.getByText('很好。')).toBeInTheDocument()
+    expect(await rows()).toHaveLength(1)
+  })
+
+  it('says why the last session is not kept, and tries again', async () => {
+    saveFailed()
     captionIpc.answer('ai.interpretation.transcript.retry', () => {
       MockUseCacheUtils.setSharedCacheValue('interpretation.transcript.result', { sessionId: SESSION })
       kept = [HEAD]
@@ -1464,6 +1509,20 @@ describe('transcript', () => {
   })
 
   describe('export', () => {
+    /** What the dialog saves, or nothing when it is closed without a place. */
+    const saveDialog = (place: 'chosen' | 'none' = 'chosen') => {
+      const file = { chunks: [] as Uint8Array[], text: '' }
+      captionIpc.answer('file.save_stream.open', () => (place === 'chosen' ? { streamId: 'stream' } : null))
+      captionIpc.answer('file.save_stream.write', (input) => {
+        file.chunks.push((input as { chunk: Uint8Array }).chunk)
+      })
+      captionIpc.answer('file.save_stream.finish', () => {
+        const decoder = new TextDecoder()
+        file.text = file.chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join('')
+        return '/saved'
+      })
+      return file
+    }
     const exportAs = async (format: string, content?: string) => {
       const user = userEvent.setup()
       await user.click(await button('Export'))
@@ -1489,42 +1548,62 @@ describe('transcript', () => {
       }
     ])('saves a kept transcript as $format', async ({ format, name, begins }) => {
       kept = [HEAD]
-      captionIpc.answer('file.save_text', () => true)
+      const file = saveDialog()
       const saved = vi.spyOn(toast, 'success')
       openPage()
       await userEvent.click(await button(/^Dec 31/))
       await exportAs(format)
-      expect(requestsTo('file.save_text')).toEqual([{ name, content: expect.stringMatching(/./) }])
-      expect((requestsTo('file.save_text')[0] as { content: string }).content.startsWith(begins)).toBe(true)
       await waitFor(() => expect(saved).toHaveBeenCalledWith('Saved successfully'))
+      expect(requestsTo('file.save_stream.open')).toEqual([{ name }])
+      expect(file.text.startsWith(begins)).toBe(true)
+    })
+
+    it('saves a transcript that is longer than one request may be', async () => {
+      const long = '好'.repeat(FILE_IPC_MAX_SAVE_CHUNK_BYTES / 2)
+      captionIpc.answer('ai.interpretation.session.get_snapshot', () =>
+        snapshot('stopped', { segments: [said('a', 2_000, 'Good.', long)] })
+      )
+      const file = saveDialog()
+      const saved = vi.spyOn(toast, 'success')
+      openPage()
+      await exportAs('Plain text')
+      await waitFor(() => expect(saved).toHaveBeenCalled())
+      expect(file.text).toBe(`00:02\nGood.\n${long}`)
+      expect(Math.max(...file.chunks.map(({ length }) => length))).toBeLessThanOrEqual(FILE_IPC_MAX_SAVE_CHUNK_BYTES)
     })
 
     it('has only the chosen language, also for a session that is not kept', async () => {
       lastSession()
-      captionIpc.answer('file.save_text', () => false)
-      const saved = vi.spyOn(toast, 'success')
+      const file = saveDialog()
       openPage()
       await exportAs('Plain text', 'Translation only')
-      expect(requestsTo('file.save_text')).toEqual([
-        {
-          name: 'Interpretation 2026-12-31 09-05.txt',
-          content: expect.stringContaining('00:02 Speaker 1\n借阅柜整晚都开着。\n\n00:06 Speaker 1\n很好。')
-        }
-      ])
-      expect((requestsTo('file.save_text')[0] as { content: string }).content).not.toContain('lockers')
-      // The dialog was closed without a place.
-      expect(saved).not.toHaveBeenCalled()
+      await waitFor(() => expect(file.text).toContain('00:02 Speaker 1\n借阅柜整晚都开着。\n\n00:06 Speaker 1\n很好。'))
+      expect(file.text).not.toContain('lockers')
+    })
+
+    it('saves nothing when the dialog is closed without a place', async () => {
+      lastSession()
+      const file = saveDialog('none')
+      const told = [vi.spyOn(toast, 'success'), vi.spyOn(toast, 'error')]
+      openPage()
+      await exportAs('Plain text')
+      await waitFor(() => expect(requestsTo('file.save_stream.open')).toHaveLength(1))
+      expect(file.chunks).toEqual([])
+      for (const toasted of told) expect(toasted).not.toHaveBeenCalled()
     })
 
     it('says when it failed', async () => {
       lastSession()
-      captionIpc.answer('file.save_text', () => {
+      saveDialog()
+      captionIpc.answer('file.save_stream.write', () => {
         throw new Error('ENOSPC')
       })
       const failed = vi.spyOn(toast, 'error')
       openPage()
       await exportAs('Markdown')
       await waitFor(() => expect(failed).toHaveBeenCalledWith('The transcript could not be exported'))
+      // Otherwise half a file would stay beside the place that was chosen.
+      expect(requestsTo('file.save_stream.abort')).toEqual([{ streamId: 'stream' }])
     })
 
     it('writes a note only on request, beside one that has the same name', async () => {
