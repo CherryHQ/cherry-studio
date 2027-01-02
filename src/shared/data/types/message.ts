@@ -92,6 +92,9 @@ export const MessageStatsSchema = z.strictObject({
    */
   contextTokens: z.number().optional(),
 
+  /** In-place retries snapshot prior output for throughput only. Usage and billing stay cumulative. */
+  priorAttemptOutputTokens: z.number().nonnegative().optional(),
+
   /** Input token breakdown (cache accounting). Mirrors v6 `inputTokenDetails`. */
   inputTokenDetails: z
     .strictObject({
