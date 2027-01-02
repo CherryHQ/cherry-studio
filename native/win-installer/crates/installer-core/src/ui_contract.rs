@@ -1,9 +1,13 @@
+use std::io::{self, Write};
 use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
 
 use crate::error::Result;
 use crate::state::InstallScope;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum ProgressPhase {
     Preparing,
     Downloading,
@@ -16,13 +20,19 @@ pub enum ProgressPhase {
     Failed,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProgressEvent {
     pub phase: ProgressPhase,
     /// `0.0..=1.0` when determinate, `None` for indeterminate pulse.
     pub fraction: Option<f32>,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transferred_bytes: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_bytes: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,6 +131,46 @@ impl UiHost for HeadlessUiHost {
     }
 
     fn show_error(&self, title: &str, message: &str) {
+        eprintln!("ERROR [{title}]: {message}");
+    }
+}
+
+/// Machine-readable NDJSON progress reporter for `updater.exe stage --json-progress`.
+/// Electron's `AppUpdaterService` parses each stdout line to drive in-app progress bars.
+#[derive(Debug, Default)]
+pub struct JsonProgressUiHost;
+
+impl UiHost for JsonProgressUiHost {
+    fn on_progress(&self, event: ProgressEvent) {
+        if let Ok(line) = serde_json::to_string(&event) {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+        }
+    }
+
+    fn prompt_install_options(&self, defaults: &InstallDefaults) -> Result<InstallChoice> {
+        HeadlessUiHost::default().prompt_install_options(defaults)
+    }
+
+    fn prompt_blocking_processes(&self, processes: &[BlockingProcess]) -> Result<LockAction> {
+        HeadlessUiHost::default().prompt_blocking_processes(processes)
+    }
+
+    fn prompt_uninstall(&self, install_dir: &PathBuf) -> Result<UninstallChoice> {
+        HeadlessUiHost::default().prompt_uninstall(install_dir)
+    }
+
+    fn show_error(&self, title: &str, message: &str) {
+        let payload = serde_json::json!({
+            "phase": ProgressPhase::Failed,
+            "fraction": null,
+            "message": title,
+            "detail": message
+        });
+        let mut out = io::stdout().lock();
+        let _ = writeln!(out, "{payload}");
+        let _ = out.flush();
         eprintln!("ERROR [{title}]: {message}");
     }
 }

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[cfg(not(windows))]
 use crate::error::InstallerError;
@@ -365,7 +366,24 @@ pub fn find_blocking_processes(paths: &[PathBuf]) -> Vec<BlockingProcess> {
     }
 }
 
-/// Force-terminate blocking process IDs after the user explicitly chooses Force Close.
+/// Wait for an exiting process (such as the Electron main process during `apply`) to terminate.
+/// Returns `true` when the process has exited within `timeout` (or was already gone).
+pub fn wait_for_pid_exit(pid: u32, timeout: Duration) -> bool {
+    if pid == 0 || pid == std::process::id() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        win32_impl::wait_for_pid_exit_impl(pid, timeout)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (pid, timeout);
+        true
+    }
+}
+
+/// Best-effort force termination of blocking processes chosen by the user in the lock prompt.
 pub fn terminate_processes(pids: &[u32]) {
     #[cfg(windows)]
     {
@@ -429,7 +447,9 @@ mod win32_impl {
     use std::os::windows::ffi::OsStrExt;
     use std::path::{Path, PathBuf};
 
-    use windows::Win32::Foundation::{CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, HWND};
+    use windows::Win32::Foundation::{
+        CloseHandle, ERROR_MORE_DATA, ERROR_SUCCESS, HWND, WAIT_OBJECT_0,
+    };
     use windows::Win32::Storage::FileSystem::{MOVEFILE_DELAY_UNTIL_REBOOT, MoveFileExW};
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -906,6 +926,18 @@ mod win32_impl {
             }
             let _ = RmEndSession(session);
             result
+        }
+    }
+
+    pub(super) fn wait_for_pid_exit_impl(pid: u32, timeout: std::time::Duration) -> bool {
+        unsafe {
+            let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else {
+                return true;
+            };
+            let ms = timeout.as_millis().min(u32::MAX as u128) as u32;
+            let status = WaitForSingleObject(handle, ms);
+            let _ = CloseHandle(handle);
+            status == WAIT_OBJECT_0
         }
     }
 

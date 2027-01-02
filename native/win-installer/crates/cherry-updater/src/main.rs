@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use installer_core::bundle::{
@@ -16,10 +17,12 @@ use installer_core::switch::{
     apply_staged_version, gc_stale_versions, migrate_nsis_install,
     migrate_nsis_install_with_shortcuts, perform_fresh_install, uninstall_installation_with_ui,
 };
-use installer_core::ui_contract::{InstallChoice, InstallDefaults, UiHost};
+use installer_core::ui_contract::{
+    InstallChoice, InstallDefaults, JsonProgressUiHost, ProgressEvent, ProgressPhase, UiHost,
+};
 use installer_core::win_shell::{
     default_install_dir, detect_existing_installation, is_directory_writable,
-    is_legacy_nsis_install, launcher_exe_path, relaunch_elevated,
+    is_legacy_nsis_install, launcher_exe_path, relaunch_elevated, wait_for_pid_exit,
 };
 use installer_ui::{
     NshUiHost, OperationKind, run_setup_wizard_with_version, run_uninstall_flow,
@@ -93,6 +96,9 @@ enum CommandMode {
         bundle_url: Option<String>,
         #[arg(long)]
         public_key_b64: String,
+        /// Emit machine-readable NDJSON progress lines to stdout for Electron `AppUpdaterService`.
+        #[arg(long)]
+        json_progress: bool,
     },
 
     /// Apply a staged version atomically and relaunch the stable stub launcher.
@@ -107,6 +113,9 @@ enum CommandMode {
         bundle_url: Option<String>,
         #[arg(long)]
         public_key_b64: String,
+        /// Wait for the exiting Electron main process PID before activating files.
+        #[arg(long)]
+        wait_pid: Option<u32>,
         #[arg(long)]
         silent: bool,
         #[arg(long)]
@@ -431,8 +440,11 @@ fn main() -> ExitCode {
             bundle_file,
             bundle_url,
             public_key_b64,
+            json_progress,
         } => {
-            let ui = NshUiHost::new(true);
+            let json_ui = JsonProgressUiHost;
+            let nsh_ui = NshUiHost::new(true);
+            let ui: &dyn UiHost = if json_progress { &json_ui } else { &nsh_ui };
             let res = (|| {
                 let manifest = load_manifest(manifest_file.as_deref(), manifest_url.as_deref())?;
                 let source = open_optional_source(bundle_file.as_deref(), bundle_url.as_deref())?
@@ -441,14 +453,16 @@ fn main() -> ExitCode {
                             "either --bundle-file or --bundle-url is required".into(),
                         )
                     })?;
-                stage_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), &ui)
+                stage_version(&install_dir, &manifest, &public_key_b64, source.as_ref(), ui)
             })();
             match res {
                 Ok(report) => {
-                    println!(
-                        "Staged {} (reused {} files, downloaded {} files)",
-                        report.version, report.reused_files, report.downloaded_files
-                    );
+                    if !json_progress {
+                        println!(
+                            "Staged {} (reused {} files, downloaded {} files)",
+                            report.version, report.reused_files, report.downloaded_files
+                        );
+                    }
                     ExitCode::SUCCESS
                 }
                 Err(err) => {
@@ -464,6 +478,7 @@ fn main() -> ExitCode {
             bundle_file,
             bundle_url,
             public_key_b64,
+            wait_pid,
             silent,
             no_relaunch,
         } => {
@@ -482,6 +497,24 @@ fn main() -> ExitCode {
                 manifest_version,
                 silent,
                 move |ui| {
+                    if let Some(pid) = wait_pid {
+                        ui.on_progress(ProgressEvent {
+                            phase: ProgressPhase::WaitingForExit,
+                            fraction: None,
+                            message: "Waiting for Cherry Studio to close...".to_string(),
+                            detail: None,
+                            transferred_bytes: None,
+                            total_bytes: None,
+                        });
+                        // Wait up to 35s (> Electron's 30s SHUTDOWN_TIMEOUT_MS) and abort if still alive.
+                        if !wait_for_pid_exit(pid, Duration::from_secs(35)) {
+                            return Err(installer_core::error::InstallerError::RawIo(
+                                std::io::Error::other(format!(
+                                    "timed out waiting for Cherry Studio process {pid} to exit"
+                                )),
+                            ));
+                        }
+                    }
                     let manifest = load_manifest(Some(&manifest_file), None)?;
                     let source =
                         open_optional_source(bundle_file.as_deref(), bundle_url.as_deref())?;

@@ -209,6 +209,8 @@ fn publish_worker_result(
                 fraction: Some(1.0),
                 message: "Completed".to_string(),
                 detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
             });
         }
         Err(err) => {
@@ -220,6 +222,8 @@ fn publish_worker_result(
                 fraction: None,
                 message: err.to_string(),
                 detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
             });
         }
     }
@@ -589,6 +593,8 @@ where
                     fraction: Some(1.0),
                     message: "Completed".to_string(),
                     detail: None,
+                    transferred_bytes: None,
+                    total_bytes: None,
                 });
             }
             Err(ref err) => {
@@ -600,6 +606,8 @@ where
                     fraction: None,
                     message: err.to_string(),
                     detail: None,
+                    transferred_bytes: None,
+                    total_bytes: None,
                 });
             }
         }
@@ -735,6 +743,8 @@ impl UiHost for NshUiHost {
             fraction: None,
             message: title.to_string(),
             detail: Some(message.to_string()),
+            transferred_bytes: None,
+            total_bytes: None,
         });
         self.fallback.show_error(title, message);
     }
@@ -763,6 +773,8 @@ mod tests {
             fraction: Some(0.45),
             message: "Downloading 2.3.1".to_string(),
             detail: Some("4.2 / 8.4 MB".to_string()),
+            transferred_bytes: Some(4_200_000),
+            total_bytes: Some(8_400_000),
         });
         {
             let snap = global_snapshot_store().lock().unwrap().clone();

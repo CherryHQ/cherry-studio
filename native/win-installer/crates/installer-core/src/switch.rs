@@ -18,6 +18,8 @@ use crate::win_shell::{
 };
 use crate::{READY_MARKER_NAME, STAGING_DIR_NAME, STATE_FILE_NAME, VERSIONS_DIR_NAME, sha256_file};
 
+/// Check Restart Manager for processes locking any target file path and let the UI resolve them.
+/// Returns an error if blocking processes persist after retry attempts are exhausted.
 fn ensure_no_blocking_processes(paths: &[PathBuf], ui: &dyn UiHost) -> Result<()> {
     let self_pid = std::process::id();
     let file_paths: Vec<PathBuf> = paths.iter().filter(|p| p.is_file()).cloned().collect();
@@ -219,6 +221,8 @@ pub fn apply_staged_version_with_shell(
         fraction: Some(0.10),
         message: format!("Verifying Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     let last_verify_pct = std::sync::atomic::AtomicUsize::new(10);
     verify_staged_directory_fast(&stage_dir, manifest, |done, total| {
@@ -231,6 +235,8 @@ pub fn apply_staged_version_with_shell(
                 fraction: Some((pct as f32 / 100.0).clamp(0.10, 0.55)),
                 message: format!("Verifying Cherry Studio {}...", manifest.version),
                 detail: None,
+                transferred_bytes: None,
+                total_bytes: None,
             });
         }
     })?;
@@ -279,6 +285,8 @@ pub fn apply_staged_version_with_shell(
         fraction: Some(0.6),
         message: format!("Activating Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
 
     if let Some(parent) = target_dir.parent() {
@@ -319,6 +327,8 @@ pub fn apply_staged_version_with_shell(
         fraction: Some(0.9),
         message: "Updating Windows integration...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     shell.register(&ShellRegistrationOptions {
         install_root: install_root.to_path_buf(),
@@ -335,6 +345,8 @@ pub fn apply_staged_version_with_shell(
         fraction: Some(1.0),
         message: format!("Updated to Cherry Studio {}", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     Ok(state)
 }
@@ -393,6 +405,8 @@ pub fn perform_fresh_install_with_shell(
         fraction: Some(0.84),
         message: format!("Activating Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     // Verify and extract both root binaries before promoting any files.
     let launcher_raw =
@@ -470,6 +484,8 @@ fn promote_verified_fresh_install(
         fraction: Some(0.89),
         message: format!("Installing Cherry Studio {}...", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     install_root_binary_bytes(&launcher_exe_path(install_root), launcher.0, launcher.1)?;
     install_root_binary_bytes(&updater_exe_path(install_root), updater.0, updater.1)?;
@@ -481,6 +497,8 @@ fn promote_verified_fresh_install(
         fraction: Some(0.94),
         message: "Configuring Windows shortcuts...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     shell.register(&ShellRegistrationOptions {
         install_root: install_root.to_path_buf(),
@@ -496,6 +514,8 @@ fn promote_verified_fresh_install(
         fraction: Some(1.0),
         message: format!("Installed Cherry Studio {}", manifest.version),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     Ok(state)
 }
@@ -913,6 +933,8 @@ pub fn uninstall_installation_with_options_and_ui(
         fraction: Some(0.18),
         message: "Checking running Cherry Studio processes...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     let lock_targets = collect_install_lock_targets(install_root, None);
     ensure_no_blocking_processes(&lock_targets, ui)?;
@@ -922,6 +944,8 @@ pub fn uninstall_installation_with_options_and_ui(
         fraction: Some(0.35),
         message: "Removing Windows shortcuts and registry entries...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     shell.unregister(install_root, state.install_scope)?;
 
@@ -937,6 +961,8 @@ pub fn uninstall_installation_with_options_and_ui(
             fraction: Some(frac),
             message: format!("Removing {dir_name}..."),
             detail: None,
+            transferred_bytes: None,
+            total_bytes: None,
         });
         let dir = install_root.join(dir_name);
         remove_dir_all_resilient(&dir, &mut deferred_paths)?;
@@ -947,6 +973,8 @@ pub fn uninstall_installation_with_options_and_ui(
         fraction: Some(0.88),
         message: "Cleaning up application files...".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
     for file_name in [
         "Cherry Studio.exe",
@@ -990,6 +1018,8 @@ pub fn uninstall_installation_with_options_and_ui(
             fraction: Some(0.93),
             message: "Removing user data...".to_string(),
             detail: None,
+            transferred_bytes: None,
+            total_bytes: None,
         });
         remove_dir_all_resilient(data_dir, &mut deferred_paths)?;
         removed_user_data = true;
@@ -1014,6 +1044,8 @@ pub fn uninstall_installation_with_options_and_ui(
         fraction: Some(1.0),
         message: "Uninstall complete".to_string(),
         detail: None,
+        transferred_bytes: None,
+        total_bytes: None,
     });
 
     Ok(UninstallReport {

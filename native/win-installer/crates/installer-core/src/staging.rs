@@ -136,6 +136,8 @@ pub fn stage_version_with_progress_range(
         fraction: Some(map_frac(0.0)),
         message: format!("Preparing Cherry Studio {}", manifest.version),
         detail: None,
+        transferred_bytes: Some(0),
+        total_bytes: None,
     });
 
     let stage_dir = staging_version_dir(install_root, &manifest.version);
@@ -185,6 +187,8 @@ pub fn stage_version_with_progress_range(
                         fraction: Some(frac),
                         message: format!("Preparing Cherry Studio {}", manifest.version),
                         detail: None,
+                        transferred_bytes: Some(0),
+                        total_bytes: None,
                     });
                 }
                 continue;
@@ -228,6 +232,8 @@ pub fn stage_version_with_progress_range(
                 downloaded_bytes as f64 / (1024.0 * 1024.0),
                 total_download_bytes as f64 / (1024.0 * 1024.0)
             )),
+            transferred_bytes: Some(downloaded_bytes),
+            total_bytes: Some(total_download_bytes),
         });
 
         let chunk_bytes = bundle_source.read_range(chunk.offset, chunk.length)?;
@@ -278,6 +284,8 @@ pub fn stage_version_with_progress_range(
                     fraction: Some(file_frac),
                     message: format!("Writing Cherry Studio {}...", manifest.version),
                     detail: None,
+                    transferred_bytes: Some(downloaded_bytes),
+                    total_bytes: Some(total_download_bytes),
                 });
             }
         }
@@ -310,6 +318,8 @@ pub fn stage_version_with_progress_range(
         detail: Some(format!(
             "Reused {reused_files} unchanged files, fetched {downloaded_files} updated files"
         )),
+        transferred_bytes: Some(downloaded_bytes),
+        total_bytes: Some(total_download_bytes),
     });
 
     Ok(StageReport {
