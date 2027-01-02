@@ -219,7 +219,9 @@ function ModelPicker({
       const serializedError = serializeHealthCheckError(error)
       const classification = classifyError(serializedError, providerId)
       const unclassified = classification.category === 'unknown'
-      const message = unclassified ? t('settings.doctor.agent.model_picker.check_failed') : t(classification.i18nKey)
+      const message = unclassified
+        ? t('settings.doctor.agent.model_picker.check_failed')
+        : t(classification.i18nKey, { provider: provider?.name })
       const raw = unclassified ? providerErrorText(serializedError) || undefined : undefined
       const rawNavTarget =
         classification.navTarget ??

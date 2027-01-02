@@ -17,7 +17,7 @@ import { toast } from '@renderer/services/toast'
 import { isProviderSettingsListVisibleProvider, orderProvidersByStatus } from '@renderer/utils/providerSettings'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 import type { Provider } from '@shared/data/types/provider'
-import { canManageProvider } from '@shared/utils/provider'
+import { canManageProvider, isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
 import { useOvmsSupport } from '../hooks/useOvmsSupport'
 import type { ProviderFilterMode } from './providerFilterMode'
@@ -276,6 +276,8 @@ export default function ProviderList({
     const showManagementActions = (providerCounts.get(provider.id) ?? 0) > 1 || canManageProvider(provider)
     const selected = provider.id === selectedProviderId
 
+    // The OAuth runtime matches these presets by id, so a copy could never sign in.
+    const signsInThroughApp = isLoginBasedProvider(provider) && !isExternalCliProvider(provider)
     return (
       <ProviderListItemWithContextMenu
         provider={provider}
@@ -286,7 +288,7 @@ export default function ProviderList({
         onEdit={() => openProviderEditorForEdit(provider)}
         onDelete={() => handleDeleteProvider(provider.id)}
         onDuplicate={
-          provider.id !== LOCAL_LLM_PROVIDER_ID && provider.presetProviderId
+          provider.id !== LOCAL_LLM_PROVIDER_ID && provider.presetProviderId && !signsInThroughApp
             ? () => openProviderEditorFrom(provider)
             : undefined
         }

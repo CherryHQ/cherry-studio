@@ -1,8 +1,10 @@
 import { getToastUtilities, type ToastLabels } from '@cherrystudio/ui'
+import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
+import type { SerializedError } from '@renderer/types/error'
 import { getCherryCloudErrorPresentation } from '@renderer/utils/cherryCloudErrorPresentation'
 import { isAbortError } from '@renderer/utils/error'
-import { classifyError, type ErrorCategory } from '@renderer/utils/errorClassifier'
+import { classifyError, type ErrorCategory, getProviderAuthenticationFailure } from '@renderer/utils/errorClassifier'
 import {
   type ErrorToastAction,
   type ErrorToastPresentation,
@@ -51,6 +53,14 @@ export interface ErrorToastContext {
   isCurrent?: () => boolean
 }
 
+/** The provider a sign-in prompt names; the error can name another one than the caller's context. */
+function signInProviderName(error: SerializedError, provider: ErrorToastContext['provider']): string | undefined {
+  const providerId = getProviderAuthenticationFailure(error)?.providerId
+  if (!providerId || providerId === provider?.id) return provider?.name
+  const labelKey = getProviderLabelKey(providerId, '')
+  return labelKey ? i18n.t(labelKey) : providerId
+}
+
 function errorFromException(error: unknown, context: ErrorToastContext = {}): string {
   if (error instanceof LocalizedToastError) return errorFromException(error.cause, { ...context, title: error.message })
   const serialized = serializeToastError(error)
@@ -92,7 +102,7 @@ function errorFromException(error: unknown, context: ErrorToastContext = {}): st
       ? i18n.t('models.detail.quota_insufficient_for_request')
       : category === 'unknown'
         ? undefined
-        : i18n.t(diagnosisKey)
+        : i18n.t(diagnosisKey, { provider: signInProviderName(serialized, provider) })
   const title = context.title ?? diagnosis ?? i18n.t('toast.error.unexpected')
   const operationDiagnosis = context.title !== undefined ? (diagnosis ?? i18n.t(diagnosisKey)) : undefined
   let running = false

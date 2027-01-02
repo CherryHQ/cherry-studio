@@ -9,6 +9,7 @@ import {
   streamDispatchService
 } from '@renderer/services/aiTransport'
 import type { AiChatRequestBody, AiStreamOpenRequest } from '@shared/ai/transport'
+import { AiStreamError } from '@shared/ipc/errors/ai'
 
 export function useStreamCommands(topicId: string, onError?: (error: Error) => void) {
   const errorHandler = useLatest(onError)
@@ -101,8 +102,7 @@ export function useProjectedStream(topicId: string, onError?: (error: Error) => 
       const message = view.messages.find((item) => item.id === execution.messageId)
       const part = message?.parts.find((item) => item.type === 'data-error')
       if (part?.type !== 'data-error') continue
-      const failure = new Error(part.data.message ?? 'Stream error')
-      errorHandler.current?.(failure)
+      errorHandler.current?.(new AiStreamError(part.data.message ?? 'Stream error', part.data, execution.executionId))
     }
   }, [view, errorHandler])
 

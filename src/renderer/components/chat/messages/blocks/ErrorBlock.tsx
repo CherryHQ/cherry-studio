@@ -21,6 +21,7 @@ import {
   getClaudeCodeExitInfo,
   getLocalModelResolutionFailure,
   getProviderAuthenticationFailure,
+  isOAuthOnlyProviderId,
   isUnattributedClaudeCodeExit,
   isUpstreamGatewayRejection
 } from '@renderer/utils/errorClassifier'
@@ -171,6 +172,7 @@ const ErrorMessage: React.FC<{
   if (
     typeof errorStatus === 'number' &&
     HTTP_ERROR_CODES.includes(errorStatus) &&
+    !(errorStatus === 401 && isOAuthOnlyProviderId(providerId)) &&
     !isUpstreamGatewayRejection(error) &&
     !(errorStatus === 429 && category === 'quota') &&
     !(errorStatus === 400 && HTTP_400_CONFLICTING_CATEGORIES.has(category)) &&

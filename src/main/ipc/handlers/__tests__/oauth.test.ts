@@ -6,7 +6,7 @@ const { authorizeTokenDanceApiKeyMock } = vi.hoisted(() => ({
 vi.mock('@main/services/tokenDanceOAuth', () => ({ authorizeTokenDanceApiKey: authorizeTokenDanceApiKeyMock }))
 
 import { application } from '@application'
-import { OAuthSignInCancelledError } from '@main/services/oauth/errors'
+import { OAuthSignInCancelledError, OAuthSignInError } from '@main/services/oauth/errors'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import { oauthErrorCodes } from '@shared/ipc/errors/oauth'
 
@@ -64,6 +64,17 @@ describe('oauthHandlers', () => {
 
     expect(error).toBeInstanceOf(IpcError)
     expect(error).toHaveProperty('code', oauthErrorCodes.SIGN_IN_CANCELLED)
+  })
+
+  it('carries the sign-in failure reason across IPC', async () => {
+    runtimeService.signIn.mockRejectedValueOnce(
+      new OAuthSignInError(oauthErrorCodes.CALLBACK_PORT_IN_USE, 'port taken', { data: { port: 29874 } })
+    )
+
+    const error = await oauthHandlers['oauth.sign_in'](signInObservation, ctx).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(IpcError)
+    expect(error).toMatchObject({ code: oauthErrorCodes.CALLBACK_PORT_IN_USE, data: { port: 29874 } })
   })
 
   it('dispatches sign_in.attach to OAuthRuntimeService with the provider and request ids', async () => {

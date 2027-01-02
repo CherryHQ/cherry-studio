@@ -1,5 +1,8 @@
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
 import { net } from 'electron'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PkceOAuthClient } from '../PkceOAuthClient'
 
@@ -116,5 +119,66 @@ describe('PkceOAuthClient.refresh', () => {
       message: 'Failed to refresh access token: 401',
       status: 401
     })
+  })
+})
+
+describe('PkceOAuthClient token endpoint redirects', () => {
+  const servers: Server[] = []
+  let redirectStatus: number
+  let redirectedBodies: string[]
+  let tokenUrl: string
+
+  async function listen(server: Server) {
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}/token`
+  }
+
+  beforeEach(async () => {
+    redirectedBodies = []
+    vi.mocked(net.fetch)
+      .mockReset()
+      .mockImplementation((input, init) => fetch(input, init))
+    const target = await listen(
+      createServer(async (req, res) => {
+        let body = ''
+        for await (const chunk of req) body += chunk
+        redirectedBodies.push(body)
+        res.setHeader('Content-Type', 'application/json').end(JSON.stringify({ access_token: 'redirected' }))
+      })
+    )
+    tokenUrl = await listen(
+      createServer((req, res) => {
+        req.resume()
+        res.writeHead(redirectStatus, { Location: target }).end()
+      })
+    )
+  })
+
+  afterEach(async () => {
+    vi.mocked(net.fetch).mockReset()
+    await Promise.all(
+      servers.splice(0).map((server) => {
+        server.closeAllConnections()
+        return new Promise((resolve) => server.close(resolve))
+      })
+    )
+  })
+
+  it.each([307, 308])('sends no credentials to the target of a %i when redirects are rejected', async (status) => {
+    redirectStatus = status
+    const client = new PkceOAuthClient({ ...CONFIG, tokenUrl, rejectTokenRedirects: true })
+
+    await expect(client.exchangeCode('the-code', 'the-verifier')).rejects.toThrow()
+    await expect(client.refresh('the-refresh')).rejects.toThrow()
+    expect(redirectedBodies).toEqual([])
+  })
+
+  it('still follows redirects for providers that do not opt in', async () => {
+    redirectStatus = 307
+    const client = new PkceOAuthClient({ ...CONFIG, tokenUrl })
+
+    await expect(client.refresh('the-refresh')).resolves.toEqual({ access_token: 'redirected' })
+    expect(redirectedBodies).toHaveLength(1)
   })
 })

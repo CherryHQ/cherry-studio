@@ -107,6 +107,7 @@
       * [NewAPI](pre-basic/providers/newapi.md)
       * [OneAPI](pre-basic/providers/oneapi.md)
       * [自定义服务商](pre-basic/providers/zi-ding-yi-fu-wu-shang.md)
+      * [OpenAI (OIDC)](pre-basic/providers/openai-oidc.md)
     * **本地与开发服务**
       * [Ollama](pre-basic/providers/ollama.md)
       * [LM Studio](pre-basic/providers/lm-studio.md)

@@ -23,6 +23,7 @@ import {
 import { GROK_CLI_PROVIDER_ID } from '@shared/data/presets/grokCli'
 import { LOCAL_EMBEDDING_PROVIDER_ID } from '@shared/data/presets/localEmbedding'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
+import { OPENAI_OIDC_PROVIDER_ID, openAiOidcConnectionKey } from '@shared/data/presets/openaiOidc'
 import type { EndpointType, Model } from '@shared/data/types/model'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
@@ -307,6 +308,7 @@ export async function resolveProviderAiSdkConfig(
     },
     { match: (p) => p.id === OPENAI_CODEX_PROVIDER_ID, build: withProviderAuth('oauth', buildCodexConfig) },
     { match: (p) => p.id === GROK_CLI_PROVIDER_ID, build: withProviderAuth('oauth', buildGrokCliConfig) },
+    { match: (p) => p.id === OPENAI_OIDC_PROVIDER_ID, build: withProviderAuth('oauth', buildOpenAiOidcConfig) },
     {
       match: (p) => isManagedCherryCloudModel(p.id),
       build: withoutCredential((ctx) => buildCherryCloudProviderConfig(ctx.endpointType, ctx.endpoint, ctx.model.id))
@@ -775,6 +777,48 @@ function buildGrokCliFetch() {
       { notSignedInMessage: 'Not signed in to Grok CLI. Open the provider settings and sign in again.' }
     )
   }
+}
+
+/**
+ * OpenAI-compatible endpoint that takes the user's OIDC access token as its
+ * bearer. The placeholder key only satisfies the SDK; each request carries a
+ * freshly-resolved token instead.
+ */
+function buildOpenAiOidcConfig(ctx: BuilderContext): ProviderConfig {
+  if (!ctx.routeOnly) assertOpenAiOidcApiHost(ctx.baseConfig.baseURL)
+  const oidcCtx = { ...ctx, baseConfig: { ...ctx.baseConfig, apiKey: 'oidc' } }
+  const config =
+    ctx.aiSdkProviderId === 'open-responses' ? buildOpenResponsesConfig(oidcCtx) : buildOpenAICompatibleConfig(oidcCtx)
+  config.providerSettings.fetch = buildOpenAiOidcFetch(ctx.actualProvider)
+  return config
+}
+
+export function assertOpenAiOidcApiHost(baseUrl: string): void {
+  if (!baseUrl) throw new Error('OpenAI (OIDC) has no API host. Open the provider settings and enter one.')
+}
+
+const openAiOidcProviderKey = ({ endpointConfigs, settings }: Provider) =>
+  openAiOidcConnectionKey({ endpointConfigs, oidc: settings.oidc })
+
+/** Sends the current session's token, but only to the connection `provider` was read with. */
+export function buildOpenAiOidcFetch(provider: Provider) {
+  const connectionKey = openAiOidcProviderKey(provider)
+  return (input: RequestInfo | URL, init?: RequestInit): Promise<Response> =>
+    application.get('OAuthRuntimeService').authenticatedFetch(
+      OPENAI_OIDC_PROVIDER_ID,
+      (creds) => {
+        // A long request can outlive a logout and a new sign-in to another gateway.
+        if (openAiOidcProviderKey(providerService.getByProviderId(OPENAI_OIDC_PROVIDER_ID)) !== connectionKey) {
+          throw new Error('The OpenAI (OIDC) connection changed. Send the message again.')
+        }
+        const headers = new Headers(init?.headers)
+        headers.set('Authorization', `Bearer ${creds.accessToken}`)
+        headers.delete('X-Api-Key')
+        return { input, init: { ...init, headers } }
+      },
+      customFetch,
+      { notSignedInMessage: 'Not signed in to OpenAI (OIDC). Open the provider settings and sign in again.' }
+    )
 }
 
 async function buildCherryAIConfig(ctx: BuilderContext): Promise<ProviderConfig<'openai-compatible'>> {

@@ -38,6 +38,13 @@ export const entries: SettingsSearchEntry[] = [
     aliases: ['codex', 'chatgpt', 'oauth', '登录']
   },
   {
+    anchorId: 'auth-openai-oidc',
+    titleKey: 'provider.openai-oidc',
+    descriptionKey: 'settings.provider.oidc.description',
+    providerId: 'openai-oidc',
+    aliases: ['oidc', 'sso', 'keycloak', 'entra', 'oauth', '登录']
+  },
+  {
     anchorId: 'auth-copilot',
     titleKey: 'provider.copilot',
     providerId: 'copilot',

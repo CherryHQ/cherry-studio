@@ -1,3 +1,5 @@
+import type { oauthErrorCodes } from '@shared/ipc/errors/oauth'
+
 export class OAuthServiceError extends Error {
   constructor(
     message: string,
@@ -13,6 +15,21 @@ export class OAuthSignInCancelledError extends OAuthServiceError {
   constructor(providerId: string) {
     super(`${providerId} sign-in was cancelled`)
     this.name = 'OAuthSignInCancelledError'
+  }
+}
+
+/** A sign-in failure whose reason the settings page explains; `code` and `data` cross IPC. */
+export class OAuthSignInError extends OAuthServiceError {
+  readonly data?: { port: number }
+
+  constructor(
+    public override readonly code: (typeof oauthErrorCodes)[keyof typeof oauthErrorCodes],
+    message: string,
+    options: { cause?: unknown; data?: { port: number } } = {}
+  ) {
+    super(message, options.cause, code)
+    this.name = 'OAuthSignInError'
+    this.data = options.data
   }
 }
 

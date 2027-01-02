@@ -110,6 +110,7 @@ Click **Sync models** and add the chat, embedding or vision models you use
 
 #### Custom Providers
 * [Custom Provider](zi-ding-yi-fu-wu-shang.md) — any OpenAI / Anthropic / Gemini-compatible endpoint
+* [OpenAI (OIDC)](openai-oidc.md) — your organization's own gateway, signing in with an identity provider
 
 {% hint style="info" %}
 **Can't find the provider you use?**

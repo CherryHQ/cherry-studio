@@ -1102,6 +1102,27 @@
     },
     {
       "authMethods": ["oauth"],
+      "availableInEditions": ["global", "cn"],
+      "defaultChatEndpoint": "openai-chat-completions",
+      "description": "OpenAI (OIDC) - AI model provider",
+      "endpointConfigs": {
+        "openai-chat-completions": {
+          "adapterFamily": "openai-compatible",
+          "reasoningFormat": {
+            "type": "openai-chat"
+          }
+        }
+      },
+      "id": "openai-oidc",
+      "metadata": {
+        "website": {
+          "official": "https://openid.net/developers/how-connect-works/"
+        }
+      },
+      "name": "OpenAI (OIDC)"
+    },
+    {
+      "authMethods": ["oauth"],
       "availableInEditions": ["global"],
       "defaultChatEndpoint": "openai-responses",
       "description": "Grok CLI - AI model provider",
@@ -3148,5 +3169,5 @@
       "name": "Command Code"
     }
   ],
-  "version": "7dc81364b9218131"
+  "version": "de183ea2582dd0fb"
 }

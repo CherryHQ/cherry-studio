@@ -149,7 +149,9 @@ export function useProviderModelPullReconcile(providerId: string) {
       })
       setFetchedModels([])
       setLoadErrorMessage(
-        t(classification.category === 'unknown' ? 'settings.models.manage.sync_pull_failed' : classification.i18nKey)
+        classification.category === 'unknown'
+          ? t('settings.models.manage.sync_pull_failed')
+          : t(classification.i18nKey, { provider: provider?.name ?? providerId })
       )
       return { models: [], error }
     } finally {

@@ -46,6 +46,7 @@ import p_ollama from './ollama'
 import p_omlx from './omlx'
 import p_openai from './openai'
 import p_openai_codex from './openai-codex'
+import p_openai_oidc from './openai-oidc'
 import p_opencode from './opencode'
 import p_openrouter from './openrouter'
 import p_ovms from './ovms'
@@ -101,6 +102,7 @@ export const PROVIDERS: Provider[] = [
   p_anthropic,
   p_claude_code,
   p_openai_codex,
+  p_openai_oidc,
   p_grok_cli,
   p_omlx,
   p_rapid_mlx,

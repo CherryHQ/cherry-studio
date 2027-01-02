@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next'
 import { CheckCircle2, CircleAlert, LogIn, RefreshCw } from 'lucide-react'
 import type { FC } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -34,6 +35,32 @@ const loginKeys = {
     description_detail: 'settings.provider.grok_cli.description_detail',
     signing_in: 'settings.provider.grok_cli.signing_in',
     sign_in_button: 'settings.provider.grok_cli.sign_in_button'
+  },
+  oidc: {
+    sign_in_success: 'settings.provider.oidc.logged_in',
+    sign_in_failed: 'settings.provider.oidc.sign_in_failed',
+    logged_in: 'settings.provider.oidc.logged_in',
+    account: 'settings.provider.codex.account',
+    description: 'settings.provider.oidc.description',
+    description_detail: 'settings.provider.oidc.description_detail',
+    signing_in: 'settings.provider.codex.signing_in',
+    sign_in_button: 'settings.provider.oidc.sign_in_button'
+  }
+}
+
+function describeSignInFailure(error: unknown, t: TFunction, fallback: string): string {
+  if (!(error instanceof IpcError)) return fallback
+  switch (error.code) {
+    case oauthErrorCodes.SIGN_IN_DENIED:
+      return t('settings.provider.oauth.sign_in_denied')
+    case oauthErrorCodes.CALLBACK_PORT_IN_USE:
+      return t('settings.provider.oauth.callback_port_in_use', error.data as { port: number })
+    case oauthErrorCodes.OIDC_ISSUER_INSECURE:
+      return t('settings.provider.oidc.issuer_insecure')
+    case oauthErrorCodes.OIDC_DISCOVERY_FAILED:
+      return t('settings.provider.oidc.discovery_failed')
+    default:
+      return fallback
   }
 }
 
@@ -43,6 +70,11 @@ interface LoginOauthPanelProps {
   i18nNs: keyof typeof loginKeys
   /** Surface the provider account id (Codex's ChatGPT id) when signed in. */
   showAccountId?: boolean
+  signInDisabled?: boolean
+  /** Runs before the sign-in request, e.g. to save settings it depends on. A rejection aborts sign-in. */
+  onBeforeSignIn?: () => Promise<void>
+  /** Reports a pending sign-in, including one another window started. */
+  onSigningInChange?: (signingIn: boolean) => void
 }
 
 /**
@@ -52,7 +84,14 @@ interface LoginOauthPanelProps {
  * result — the access token never reaches the renderer. Codex and Grok CLI use it
  * with different i18n namespaces; Codex additionally surfaces an account id.
  */
-const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAccountId = false }) => {
+const LoginOauthPanel: FC<LoginOauthPanelProps> = ({
+  providerId,
+  i18nNs,
+  showAccountId = false,
+  signInDisabled = false,
+  onBeforeSignIn,
+  onSigningInChange
+}) => {
   const { t } = useTranslation()
   const invalidateCache = useInvalidateCache()
   const keys = loginKeys[i18nNs]
@@ -100,13 +139,20 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     signInRequestIdRef.current = requestId
     const request = Promise.resolve().then(async () => {
       try {
+        try {
+          await onBeforeSignIn?.()
+        } catch (error) {
+          logger.error(`Failed to save ${providerId} settings before sign-in`, error as Error)
+          if (mountedRef.current) toast.error(t('settings.provider.save_failed'))
+          return
+        }
         const account = await ipcApi.request('oauth.sign_in', { providerId, requestId })
         await applySignInSuccess(account)
       } catch (error) {
         if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
         if (!mountedRef.current) return
         logger.error(`${providerId} sign-in failed`, error as Error)
-        toast.error(t(keys.sign_in_failed))
+        toast.error(describeSignInFailure(error, t, t(keys.sign_in_failed)))
       } finally {
         if (signInRequestRef.current === request) {
           signInRequestRef.current = null
@@ -117,7 +163,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
     })
     signInRequestRef.current = request
     return request
-  }, [applySignInSuccess, providerId, keys, t])
+  }, [applySignInSuccess, onBeforeSignIn, providerId, keys, t])
 
   const attachActiveSignIn = useCallback(async () => {
     const requestId = crypto.randomUUID()
@@ -144,7 +190,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
       if (error instanceof IpcError && error.code === oauthErrorCodes.SIGN_IN_CANCELLED) return
       if (!mountedRef.current) return
       logger.error(`${providerId} attached sign-in failed`, error as Error)
-      toast.error(t(keys.sign_in_failed))
+      toast.error(describeSignInFailure(error, t, t(keys.sign_in_failed)))
     } finally {
       if (signInRequestIdRef.current === requestId) {
         signInRequestIdRef.current = null
@@ -164,16 +210,22 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
 
       setLoggedIn(false)
       setAccountId(null)
+      // The check clears an expired session, so the provider read before it can still say signed in.
+      void refreshProviderData()
       await attachActiveSignIn()
     } catch (error) {
       logger.error(`Failed to check ${providerId} login status`, error as Error)
       setLoggedIn(false)
     }
-  }, [attachActiveSignIn, providerId, showAccountId])
+  }, [attachActiveSignIn, providerId, refreshProviderData, showAccountId])
 
   useEffect(() => {
     void refreshStatus()
   }, [refreshStatus])
+
+  useEffect(() => {
+    onSigningInChange?.(signingIn)
+  }, [onSigningInChange, signingIn])
 
   const handleCancelSignIn = useCallback(async () => {
     const requestId = signInRequestIdRef.current
@@ -247,7 +299,7 @@ const LoginOauthPanel: FC<LoginOauthPanelProps> = ({ providerId, i18nNs, showAcc
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button disabled={signingIn} onClick={() => void startSignIn()}>
+            <Button disabled={signingIn || signInDisabled} onClick={() => void startSignIn()}>
               {signingIn ? <RefreshCw className="size-4 animate-spin" /> : <LogIn className="size-4" />}
               {signingIn ? t(keys.signing_in) : t(keys.sign_in_button)}
             </Button>

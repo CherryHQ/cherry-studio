@@ -165,6 +165,7 @@ export class OAuthRuntimeService extends BaseService {
     const context = operation.context ?? {}
     const signal = AbortSignal.any([operation.controller.signal, AbortSignal.timeout(SIGN_IN_TIMEOUT_MS)])
     try {
+      const connectionKey = definition.connectionKey?.()
       const client = await definition.createClient({ ...context, signal })
       if (operation.controller.signal.aborted) {
         throw new OAuthSignInCancelledError(definition.providerId)
@@ -183,6 +184,9 @@ export class OAuthRuntimeService extends BaseService {
       const tokenData = await client.exchangeCode(code, codeVerifier)
       if (this.stopping) {
         throw new OAuthServiceError(`${definition.providerId} sign-in stopped before tokens were persisted`)
+      }
+      if (definition.connectionKey?.() !== connectionKey) {
+        throw new OAuthServiceError(`${definition.providerId} connection changed during sign-in`)
       }
       // Persist the freshly minted tokens before any side effect: the auth code
       // is now spent, so a failing post-persist hook must not discard a valid

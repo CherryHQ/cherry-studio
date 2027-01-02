@@ -1,5 +1,0 @@
-# Bilingual-pair consistency record (docs/dev/i18n/README.md).
-# After editing either side, update its counterpart and re-record with:
-#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-29-openai-oidc-provider.md
-2026-12-29-openai-oidc-provider.md: 6a5a5c6480d03739a0215dc57fd6b78b7f95a5b0
-2026-12-29-openai-oidc-provider.zh.md: d1dbeb441eebfee1e9f27d12107a8072a7f0f5d4

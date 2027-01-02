@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { parseTranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { TranslateLanguage } from '@shared/data/types/translate'
+import { aiErrorDetail } from '@shared/ipc/errors/ai'
 
 interface IpcMock {
   request: (route: string, input: unknown) => unknown
@@ -62,7 +63,7 @@ interface MockAiApi {
 interface MockListeners {
   chunk: Array<(data: { topicId: string; chunk: unknown }) => void>
   done: Array<(data: { topicId: string; status: 'success' | 'paused' }) => void>
-  error: Array<(data: { topicId: string; error?: { name?: string; message?: string } }) => void>
+  error: Array<(data: { topicId: string; executionId?: string; error?: { name?: string; message?: string } }) => void>
 }
 
 function createMocks(): {
@@ -307,7 +308,9 @@ describe('translateText (main-driven streaming)', () => {
         i18nKey: 'output_token_limit_reached'
       }
       emitError(mockListeners, error, lastStreamId(mockRequest))
-      await expect(promise).rejects.toMatchObject({ ...error, message: 't(error.output_token_limit_reached)' })
+      const failure = await promise.catch((e: unknown) => e)
+      expect(failure).toMatchObject({ name: error.name, message: 't(error.output_token_limit_reached)' })
+      expect(aiErrorDetail(failure)).toMatchObject(error)
     })
 
     it('rejects with the upstream error message', async () => {
@@ -316,9 +319,22 @@ describe('translateText (main-driven streaming)', () => {
       emitError(mockListeners, { name: 'Error', message: 'upstream boom' }, lastStreamId(mockRequest))
 
       await expect(promise).rejects.toThrow('upstream boom')
-      await expect(promise).rejects.not.toHaveProperty('i18nKey')
-      await expect(promise).rejects.not.toHaveProperty('finishReason')
       expect(mockListeners).toEqual({ chunk: [], done: [], error: [] })
+    })
+
+    it.each([
+      ['the model that ran', {}, 'openai-oidc'],
+      ['the fallback model that failed', { providerId: 'openai' }, 'openai']
+    ])('keeps the full error and names the provider of %s', async (_case, attribution, providerId) => {
+      const promise = translateText('source', TARGET)
+      await waitForOpen(mockRequest)
+      const topicId = lastStreamId(mockRequest)
+      const error = { name: 'AI_APICallError', message: 'token rejected', statusCode: 401, ...attribution }
+      for (const cb of [...mockListeners.error]) cb({ topicId, executionId: 'openai-oidc::gpt-5', error })
+
+      const failure = await promise.catch((e: unknown) => e)
+      expect(failure).toMatchObject({ name: 'AI_APICallError', message: 'token rejected' })
+      expect(aiErrorDetail(failure)).toMatchObject({ statusCode: 401, providerId })
     })
 
     it('preserves AbortError name so callers can classify user-initiated cancels', async () => {

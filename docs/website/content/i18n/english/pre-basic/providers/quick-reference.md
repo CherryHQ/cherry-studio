@@ -115,7 +115,7 @@ Fully offline, protects privacy.
 
 ## Custom Providers
 
-If the service you use is not in the list above but supports any of the **OpenAI-compatible / Anthropic-compatible / Gemini-compatible** protocols, you can add it via [Custom Provider](zi-ding-yi-fu-wu-shang.md).
+If the service you use is not in the list above but supports any of the **OpenAI-compatible / Anthropic-compatible / Gemini-compatible** protocols, you can add it via [Custom Provider](zi-ding-yi-fu-wu-shang.md). If your organization's gateway uses single sign-on instead of an API key, see [OpenAI (OIDC)](openai-oidc.md).
 
 ## Still Not Sure Which to Choose?
 

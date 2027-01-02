@@ -87,6 +87,11 @@ export interface OAuthRuntimeProviderDefinition<
   transport: LoopbackCallbackConfig
   createClient(context?: TContext): PkceOAuthClient | Promise<PkceOAuthClient>
   extractAccountId?(accessToken: string): string | null
+  /**
+   * Identifies the user-configured servers a session is for. A sign-in whose key changed
+   * while the browser was open is discarded instead of being stored for the new servers.
+   */
+  connectionKey?(): string
   matchesSignInContext?(current: TContext, requested: TContext): boolean
   /**
    * Post-exchange side effect, run *after* the tokens are persisted so a failure

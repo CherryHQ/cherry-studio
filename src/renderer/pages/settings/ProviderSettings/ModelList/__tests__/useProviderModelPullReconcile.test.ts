@@ -58,7 +58,9 @@ vi.mock('@renderer/pages/settings/ProviderSettings/utils/providerEnablement', ()
 vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({
-    t: (key: string) => key
+    // Only the sign-in message has a {{provider}} placeholder.
+    t: (key: string, values?: { provider?: string }) =>
+      key === 'error.chat.provider_sign_in_required' ? `${key}:${values?.provider}` : key
   })
 }))
 
@@ -681,6 +683,25 @@ describe('useProviderModelPullReconcile', () => {
 
     await waitFor(() => {
       expect(result.current.loadErrorMessage).toBe('error.diagnosis.proxy')
+    })
+  })
+
+  it('names the provider when loading its models needs a new sign-in', async () => {
+    useProviderMock.mockReturnValue({
+      provider: { id: 'openai-oidc', name: 'My gateway', isEnabled: true },
+      enableProvider: enableProviderMock
+    })
+    fetchResolvedProviderModelsMock.mockRejectedValueOnce(
+      new Error('Authentication required for provider "openai-oidc". Sign in again in provider settings.')
+    )
+    const { result } = renderHook(() => useProviderModelPullReconcile('openai-oidc'))
+
+    act(() => {
+      result.current.openPullReconcile()
+    })
+
+    await waitFor(() => {
+      expect(result.current.loadErrorMessage).toBe('error.chat.provider_sign_in_required:My gateway')
     })
   })
 
