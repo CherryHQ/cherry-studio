@@ -9,12 +9,12 @@ export type GlobalSearchTopicMessageSelectionPayload = GlobalSearchTopicSelectio
   messageId: string
 }
 
-export type GlobalSearchAgentSessionSelectionPayload = {
+// A new tab may mount after the next animation frame. Keep only its latest selection until consumed.
+export const globalSearchAgentSessionKey = (tabId: string) => `navigation.global-search.agent-session.${tabId}`
+
+export type GlobalSearchAgentSessionMessageSelectionPayload = {
   targetTabId: string
   sessionId: string
-}
-
-export type GlobalSearchAgentSessionMessageSelectionPayload = GlobalSearchAgentSessionSelectionPayload & {
   messageId: string
 }
 

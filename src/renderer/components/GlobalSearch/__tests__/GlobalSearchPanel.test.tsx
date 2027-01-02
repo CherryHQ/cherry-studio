@@ -462,7 +462,6 @@ vi.mock('@renderer/services/EventService', () => ({
     LOCATE_MESSAGE: 'LOCATE_MESSAGE',
     GLOBAL_SEARCH_SELECT_TOPIC: 'GLOBAL_SEARCH_SELECT_TOPIC',
     GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE: 'GLOBAL_SEARCH_SELECT_TOPIC_MESSAGE',
-    GLOBAL_SEARCH_SELECT_AGENT_SESSION: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION',
     GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE: 'GLOBAL_SEARCH_SELECT_AGENT_SESSION_MESSAGE',
     GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE: 'GLOBAL_SEARCH_SELECT_KNOWLEDGE_BASE'
   },
@@ -1066,15 +1065,10 @@ describe('GlobalSearchPanel', () => {
     await user.click(await screen.findByRole('option', { name: /Session B/ }))
     expect(mocks.openTab).not.toHaveBeenCalled()
     expect(mocks.updateTab).not.toHaveBeenCalled()
-    await waitFor(() =>
-      expect(mocks.eventEmit).toHaveBeenCalledWith('GLOBAL_SEARCH_SELECT_AGENT_SESSION', {
-        sessionId: 'next',
-        targetTabId: 'home'
-      })
-    )
+    expect(mocks.casualCache.get('navigation.global-search.agent-session.home')).toBe('next')
   })
 
-  it('reveals the agent resource list when opening a session result', async () => {
+  it('leaves the targeted session reveal to the agent tab without scheduling a competing active-row reveal', async () => {
     const user = userEvent.setup()
     mocks.recentItems = []
     mocks.queryResult = {
@@ -1099,10 +1093,8 @@ describe('GlobalSearchPanel', () => {
     await typeSearchQuery(user, 'session')
     await user.click(await screen.findByRole('option', { name: /Session A/ }))
 
-    expect(mocks.emitResourceListReveal).toHaveBeenCalledWith({
-      source: 'agents',
-      tabId: 'opened-agent-tab'
-    })
+    expect(mocks.emitResourceListReveal).not.toHaveBeenCalled()
+    expect(mocks.casualCache.get('navigation.global-search.agent-session.opened-agent-tab')).toBe('session-1')
   })
 
   it('shows a capped message preview group in all search and switches to message search from its footer', async () => {
@@ -1934,7 +1926,6 @@ describe('GlobalSearchPanel', () => {
     await user.keyboard('{Enter}')
 
     expect(screen.getByRole('complementary', { name: 'Message preview' })).toBeInTheDocument()
-    expect(mocks.eventEmit).not.toHaveBeenCalledWith('GLOBAL_SEARCH_SELECT_AGENT_SESSION', 'session-1')
 
     await user.click(screen.getByRole('button', { name: 'Open preview target' }))
 
