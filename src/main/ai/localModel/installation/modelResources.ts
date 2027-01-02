@@ -1,16 +1,59 @@
 import { loggerService } from '@logger'
 import type { LocalModelStatusSnapshot } from '@shared/data/presets/localModel'
 
-import { currentPlatformKey } from '../acquisition/runtimeArtifacts'
+import { currentPlatformKey, getSharedArtifact } from '../acquisition/runtimeArtifacts'
+import { checkGgufFileCompatibility, isRuntimeVersionAtLeast } from '../engines/llamaServer/ggufCompatibility'
 import { requiredArtifacts } from '../runtime/modelRuntime'
 import { localModelStorageService } from './LocalModelStorageService'
 import type { ChatBundle, ModelBundle } from './modelBundles'
 import { runtimeArtifactManager, type RuntimeInstallPlan } from './RuntimeArtifactManager'
 
+export type BundleCompatibility =
+  | { supported: true }
+  | { supported: false; reason: 'unsupported_platform' }
+  | { supported: false; reason: 'incompatible_runtime'; detail?: string }
+
+export function getBundleCompatibility(bundle: ModelBundle): BundleCompatibility {
+  const platformSupported =
+    bundle.task === 'llm' && 'runtime' in bundle.release
+      ? bundle.release.runtime.target === currentPlatformKey()
+      : requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
+  if (!platformSupported) return { supported: false, reason: 'unsupported_platform' }
+
+  if (bundle.task === 'llm' && bundle.release.format === 'gguf' && !('runtime' in bundle.release)) {
+    const runtimeVersion = getSharedArtifact('llama-server').version
+    if (
+      bundle.release.minRuntimeVersion &&
+      !isRuntimeVersionAtLeast(runtimeVersion, bundle.release.minRuntimeVersion)
+    ) {
+      return {
+        supported: false,
+        reason: 'incompatible_runtime',
+        detail: `llama-server >= ${bundle.release.minRuntimeVersion}`
+      }
+    }
+    const weightsFile = bundle.files.find((file) => file.key === 'weights')
+    if (weightsFile) {
+      let weightsPath: string | undefined
+      try {
+        weightsPath = localModelStorageService.bundleFilePath(bundle, weightsFile)
+      } catch {
+        weightsPath = undefined
+      }
+      if (weightsPath) {
+        const check = checkGgufFileCompatibility(weightsPath, runtimeVersion)
+        if (!check.compatible) {
+          return { supported: false, reason: 'incompatible_runtime', detail: check.detail }
+        }
+      }
+    }
+  }
+
+  return { supported: true }
+}
+
 export function isBundleSupported(bundle: ModelBundle) {
-  if (bundle.task === 'llm' && 'runtime' in bundle.release)
-    return bundle.release.runtime.target === currentPlatformKey()
-  return requiredArtifacts(bundle.runtime).every((id) => runtimeArtifactManager.isSupported(id))
+  return getBundleCompatibility(bundle).supported
 }
 
 export function runtimeReady(bundle: ModelBundle) {
@@ -19,7 +62,14 @@ export function runtimeReady(bundle: ModelBundle) {
 
 /** A missing video decoder only blocks requests that actually contain video. */
 export function resolveChatDependencies(bundle: ChatBundle, needsVideo: boolean) {
-  if (!isBundleSupported(bundle)) return { status: 'incompatible' } as const
+  const compatibility = getBundleCompatibility(bundle)
+  if (!compatibility.supported) {
+    return {
+      status: 'incompatible',
+      reason: compatibility.reason,
+      ...(compatibility.reason === 'incompatible_runtime' && compatibility.detail && { detail: compatibility.detail })
+    } as const
+  }
   if (!localModelStorageService.isCommitted(bundle)) return { status: 'uncommitted' } as const
   const missing = requiredArtifacts(bundle.runtime, needsVideo).filter((id) => !runtimeArtifactManager.isReady(id))
   if (missing.length) return { status: 'missing_runtime', missing } as const
@@ -79,7 +129,12 @@ export function getBundleStatus(
   bundle: ModelBundle,
   last?: InstallationInterruption
 ): Omit<LocalModelStatusSnapshot, 'percent'> {
-  if (!isBundleSupported(bundle)) return { status: 'unsupported' }
+  const compatibility = getBundleCompatibility(bundle)
+  if (!compatibility.supported) {
+    return compatibility.reason === 'incompatible_runtime'
+      ? { status: 'unsupported', hintCode: 'incompatible_runtime' }
+      : { status: 'unsupported' }
+  }
   const interruption = last?.revision === bundleRevision(bundle) ? last : undefined
   if (interruption?.kind === 'failed') return { status: 'error', ...interruption.detail }
   const state = localModelStorageService.scanBundleFiles(bundle)

@@ -20,9 +20,10 @@ import { providerRegistryService } from '@data/services/ProviderRegistryService'
 
 import * as downloadEngine from '../../acquisition/downloadEngine'
 import * as runtimeArtifacts from '../../acquisition/runtimeArtifacts'
+import { checkGgufFileCompatibility, clearGgufMetadataCache } from '../../engines/llamaServer/ggufCompatibility'
 import { materializeChatModel, runtimeUpgrade, type ModelBundle } from '../modelBundles'
 import { chatCandidates, chatVersions, resolveRuntimeUpdate } from '../modelResolution'
-import { chatRuntimeDir, chatDownloadSize, resolveChatDependencies } from '../modelResources'
+import { chatRuntimeDir, chatDownloadSize, getBundleStatus, resolveChatDependencies } from '../modelResources'
 import { runtimeArtifactManager } from '../RuntimeArtifactManager'
 
 let installDir: string
@@ -67,6 +68,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  clearGgufMetadataCache()
   vi.restoreAllMocks()
   rmSync(installDir, { recursive: true, force: true })
 })
@@ -350,6 +352,95 @@ describe('scanBundleFiles', () => {
     expect(resolveChatDependencies(bundle, true)).toEqual({ status: 'missing_runtime', missing: ['ffmpeg'] })
     vi.mocked(runtimeArtifactManager.isSupported).mockReturnValue(false)
     expect(resolveChatDependencies(bundle, false).status).toBe('incompatible')
+  })
+
+  it('blocks installed qwen4 GGUF from legacy manifest while keeping qwen35 ready and respecting minRuntimeVersion', async () => {
+    const encodeString = (value: string) => {
+      const bytes = Buffer.from(value, 'utf8')
+      const len = Buffer.alloc(8)
+      len.writeBigUInt64LE(BigInt(bytes.length), 0)
+      return Buffer.concat([len, bytes])
+    }
+    const encodeStringKv = (key: string, value: string) => {
+      const type = Buffer.alloc(4)
+      type.writeUInt32LE(8, 0)
+      return Buffer.concat([encodeString(key), type, encodeString(value)])
+    }
+    const buildGguf = (architecture: string, preTokenizer: string) => {
+      const header = Buffer.alloc(24)
+      header.write('GGUF', 0, 'ascii')
+      header.writeUInt32LE(3, 4)
+      header.writeBigUInt64LE(0n, 8)
+      header.writeBigUInt64LE(2n, 16)
+      return Buffer.concat([
+        header,
+        encodeStringKv('general.architecture', architecture),
+        encodeStringKv('tokenizer.ggml.pre', preTokenizer)
+      ])
+    }
+
+    const storage = localModelStorageService
+    const source = bundledLocalModels.models.find((m) => m.id === 'lfm2.5-1.2b-q4_k_m')
+    assert(source && source.format === 'gguf' && !('runtime' in source))
+    const installGguf = async (id: string, contents: Buffer, minRuntimeVersion?: string) => {
+      const { bundle } = materializeChatModel({
+        ...source,
+        id,
+        ...(minRuntimeVersion && { minRuntimeVersion }),
+        files: [
+          {
+            ...source.files[0],
+            relPath: `${id}.gguf`,
+            sizeBytes: contents.length,
+            sha256: createHash('sha256').update(contents).digest('hex')
+          }
+        ]
+      })
+      const dir = storage.bundleInstallDir(bundle)
+      await storage.beginRelease(bundle)
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(path.join(dir, bundle.files[0].relPath), contents)
+      await storage.recordVerifiedFile(bundle, bundle.files[0])
+      await storage.commitRelease(bundle)
+      return { bundle, dir }
+    }
+
+    const qwen4 = await installGguf('legacy-qwen4-test', buildGguf('qwen4exp', 'qwen4'))
+    const qwen35 = await installGguf('legacy-qwen35-test', buildGguf('qwen35', 'qwen35'))
+    storage.restoreInstallations()
+    expect(storage.getInstallation(qwen4.bundle.id)).toBeDefined()
+    expect('minRuntimeVersion' in storage.getInstallation(qwen4.bundle.id)!.bundle.release).toBe(false)
+
+    vi.spyOn(runtimeArtifactManager, 'isSupported').mockReturnValue(true)
+    vi.spyOn(runtimeArtifactManager, 'isReady').mockReturnValue(true)
+
+    expect(checkGgufFileCompatibility(path.join(qwen4.dir, qwen4.bundle.files[0].relPath), '0.0.12892')).toEqual({
+      compatible: false,
+      detail: "pre-tokenizer 'qwen4'"
+    })
+    expect(getBundleStatus(qwen4.bundle)).toEqual({ status: 'unsupported', hintCode: 'incompatible_runtime' })
+    expect(resolveChatDependencies(qwen4.bundle, false)).toEqual({
+      status: 'incompatible',
+      reason: 'incompatible_runtime',
+      detail: "pre-tokenizer 'qwen4'"
+    })
+    expect(chatRuntimeDir(qwen4.bundle, false)).toBeNull()
+
+    expect(getBundleStatus(qwen35.bundle)).toEqual({ status: 'ready' })
+    expect(resolveChatDependencies(qwen35.bundle, false)).toEqual({ status: 'ready', dir: qwen35.dir })
+    expect(chatRuntimeDir(qwen35.bundle, false)).toBe(qwen35.dir)
+
+    const futureRelease = materializeChatModel({
+      ...source,
+      id: 'future-runtime-model',
+      minRuntimeVersion: '0.0.13000'
+    }).bundle
+    expect(getBundleStatus(futureRelease)).toEqual({ status: 'unsupported', hintCode: 'incompatible_runtime' })
+    expect(resolveChatDependencies(futureRelease, false)).toEqual({
+      status: 'incompatible',
+      reason: 'incompatible_runtime',
+      detail: 'llama-server >= 0.0.13000'
+    })
   })
 
   it('reports not_installed when nothing is on disk', () => {

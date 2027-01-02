@@ -21,7 +21,13 @@ import { resolveExecutionPlan } from '../../runtime/executionPlan'
 import { InferenceServiceBase } from '../../runtime/InferenceServiceBase'
 import { getLocalChatSettings } from './chatSettings'
 import { planChatRuntime, probeChatHost } from './hardware'
-import type { LlmLoadPlan, LlmGenerationRequest, LlmInferenceContract, LlmInitData } from './protocol'
+import {
+  LLM_INCOMPATIBLE_RUNTIME,
+  type LlmLoadPlan,
+  type LlmGenerationRequest,
+  type LlmInferenceContract,
+  type LlmInitData
+} from './protocol'
 
 const logger = loggerService.withContext('LlmInferenceService')
 
@@ -176,8 +182,18 @@ export class LlmInferenceService extends InferenceServiceBase<LlmInferenceContra
       bundle,
       media.some((part) => part.mediaType.startsWith('video/'))
     )
-    if (dependencies.status !== 'ready')
+    if (dependencies.status !== 'ready') {
+      if (dependencies.status === 'incompatible') {
+        const message = dependencies.detail
+          ? t('local_model.errors.incompatible_runtime_detail', { detail: dependencies.detail })
+          : t('local_model.errors.incompatible_runtime')
+        throw Object.assign(new Error(message, { cause: dependencies }), {
+          code: LLM_INCOMPATIBLE_RUNTIME,
+          ...(dependencies.detail && { detail: dependencies.detail })
+        })
+      }
       throw new Error(t('local_model.errors.chat_not_downloaded'), { cause: dependencies })
+    }
     const modelDir = dependencies.dir
     const settings = getLocalChatSettings(modelId).settings
     const plan = resolveExecutionPlan({

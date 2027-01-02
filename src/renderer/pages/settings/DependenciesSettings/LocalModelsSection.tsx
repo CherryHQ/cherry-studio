@@ -126,6 +126,11 @@ const CARD_NOTICES = {
     shortKey: 'settings.dependencies.localModels.notice.short.missingRuntime',
     fullKey: 'settings.dependencies.localModels.notice.missingRuntime',
     actionKey: 'settings.dependencies.localModels.complete'
+  },
+  incompatibleRuntime: {
+    shortKey: 'settings.dependencies.localModels.notice.short.incompatibleRuntime',
+    fullKey: 'settings.dependencies.localModels.notice.incompatibleRuntime',
+    actionKey: 'settings.dependencies.localModels.uninstall'
   }
 } as const
 
@@ -260,6 +265,7 @@ function useLocalModelRow(
 
 function modelNotice(model: ReturnType<typeof useLocalModelSnapshot>, notice?: CardNotice | null): CardNotice | null {
   if (model.errorCode === 'insufficient_disk') return 'insufficientDisk'
+  if (model.hintCode === 'incompatible_runtime') return 'incompatibleRuntime'
   if (model.status === 'ready' && model.missingAccelerator) return 'missingAccelerator'
   if (notice && (notice !== 'modelUnavailable' || model.status === 'ready')) return notice
   if (model.status === 'error') {
@@ -438,7 +444,9 @@ const ModelRow = memo(function ModelRow({
   const downloadProgress = stage === 'runtime' ? (runtimePercent ?? percent) : percent
   const isChat = task === 'llm'
   const ready = status === 'ready'
-  const hasLocalFiles = ready || Boolean(keptBytes) || Boolean(versions?.pending)
+  const installedOnDisk =
+    Boolean(versions?.installed) && !(isStatusResolved && status === 'not_downloaded' && !keptBytes)
+  const hasLocalFiles = ready || Boolean(keptBytes) || Boolean(versions?.pending) || installedOnDisk
   const [pending, setPending] = useState(false)
   const manage = async (
     route: 'local_model.load' | 'local_model.unload' | 'local_model.cancel_load' | 'local_model.update_runtime'
@@ -534,7 +542,27 @@ const ModelRow = memo(function ModelRow({
   }
 
   let action: ReactNode = null
-  if (notice) {
+  if (notice === 'incompatibleRuntime') {
+    action = hasLocalFiles ? (
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="h-8"
+        disabled={removing || (isChat && (pending || Boolean(state && busy)))}
+        onClick={async () => {
+          if (await uninstall({ speechRecognition: task === 'asr' })) refresh('installation')
+        }}>
+        <Trash2 className="size-3.5" />
+        {t(CARD_NOTICES.incompatibleRuntime.actionKey)}
+      </Button>
+    ) : (
+      <Button type="button" variant="outline" size="sm" className="h-8" disabled>
+        <Download className="size-3.5" />
+        {t('settings.dependencies.localModels.download')}
+      </Button>
+    )
+  } else if (notice) {
     const resolve = () => {
       if (notice === 'insufficientDisk') onFreeSpace()
       else if (notice === 'importFailed') void importRuntime()
@@ -653,6 +681,9 @@ const ModelRow = memo(function ModelRow({
         statusLine && (
           <div className="text-xs leading-5 tabular-nums">
             {statusLine}
+            {notice === 'incompatibleRuntime' && (
+              <p className="mt-1 text-muted-foreground">{t(CARD_NOTICES.incompatibleRuntime.fullKey)}</p>
+            )}
             {notice === 'downloadFailed' &&
               errorDetail?.attempts.map(({ url, reason }) => (
                 <span key={url} className="block font-mono break-all text-muted-foreground">
@@ -799,7 +830,7 @@ const ModelRow = memo(function ModelRow({
       actions={actions}
       select={select}>
       <div className={cn('flex min-w-0 flex-wrap items-center gap-2', downloading && 'basis-full')}>
-        {fit && !ready && <FitBadge fit={fit} />}
+        {fit && !ready && notice !== 'incompatibleRuntime' && <FitBadge fit={fit} />}
         <div className="min-w-0 grow">{progress}</div>
       </div>
     </LocalModelDetail>
@@ -854,8 +885,9 @@ const LocalModelsSection: FC<{ initialCategory?: CategoryTab; initialId?: string
               ? snapshot.status === 'ready' ||
                   snapshot.status === 'downloading' ||
                   Boolean(snapshot.keptBytes) ||
-                  Boolean(snapshot.hintCode)
-              : versions?.installed || versions?.pending
+                  snapshot.hintCode === 'missing_shared_runtime' ||
+                  (snapshot.status === 'unsupported' && Boolean(versions?.installed || versions?.pending))
+              : Boolean(versions?.installed || versions?.pending)
           })
           .map((m) => m.id)
       : undefined

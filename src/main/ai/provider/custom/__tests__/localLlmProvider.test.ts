@@ -9,7 +9,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { application } from '@application'
 import { isContextOverflowError } from '@cherrystudio/ai-core'
-import { LLM_CONTEXT_OVERFLOW, LLM_OFFLOAD_FAILED, type LlmInferenceService } from '@main/ai/localModel'
+import {
+  LLM_CONTEXT_OVERFLOW,
+  LLM_INCOMPATIBLE_RUNTIME,
+  LLM_OFFLOAD_FAILED,
+  type LlmInferenceService
+} from '@main/ai/localModel'
 import { createOverflowRecoveryMiddleware } from '@main/ai/runtime/aiSdk/params/features/contextOverflowRecovery'
 import { providerErrorBoundaryMiddleware } from '@main/ai/runtime/aiSdk/params/features/providerErrorBoundary'
 import { ProviderContextOverflowError } from '@shared/ai/providerError'
@@ -174,6 +179,40 @@ describe('local-llm language model', () => {
     expect(offloadError).not.toBeInstanceOf(ProviderContextOverflowError)
     expect(isContextOverflowError(offloadError)).toBe(false)
     expect(offloadError).toMatchObject({ statusCode: 400, isRetryable: false })
+  })
+
+  it('maps LLM_INCOMPATIBLE_RUNTIME to non-retryable 422 APICallError with explicit detail and worker-serialized fallback', async () => {
+    generate.mockRejectedValueOnce(
+      Object.assign(new Error('incompatible runtime'), {
+        code: LLM_INCOMPATIBLE_RUNTIME,
+        detail: "pre-tokenizer 'qwen4'"
+      })
+    )
+    const directParts = await readStream(callOptions())
+    const directError = (directParts.at(-1) as { error: unknown }).error
+    expect(APICallError.isInstance(directError)).toBe(true)
+    expect(directError).toMatchObject({
+      statusCode: 422,
+      isRetryable: false
+    })
+    expect((directError as APICallError).message).toContain("pre-tokenizer 'qwen4'")
+
+    generate.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          "Local llama-server exited (1): 0.02.907.066 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'"
+        ),
+        { code: LLM_INCOMPATIBLE_RUNTIME }
+      )
+    )
+    const ipcParts = await readStream(callOptions())
+    const ipcError = (ipcParts.at(-1) as { error: unknown }).error
+    expect(APICallError.isInstance(ipcError)).toBe(true)
+    expect(ipcError).toMatchObject({
+      statusCode: 422,
+      isRetryable: false
+    })
+    expect((ipcError as APICallError).message).toContain("pre-tokenizer 'qwen4'")
   })
 
   it('allows overflow recovery middleware to recover non-standard local overflow errors', async () => {

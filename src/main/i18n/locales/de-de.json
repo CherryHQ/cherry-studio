@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "Die gewählte GPU-Laufzeitumgebung ist nicht verfügbar. Wiederhole den Download oder wähle unter „Lokale Modelle“ die CPU.",
   "local_model.errors.budget": "Das Modell überschreitet das aktuelle Speicherlimit. Gib Speicher frei, kürze den Kontext oder wähle ein kleineres lokales Modell.",
   "local_model.errors.chat_not_downloaded": "Dieses lokale Modell ist nicht vollständig heruntergeladen. Lade es unter Einstellungen > Umgebungsabhängigkeiten > Lokale Modelle erneut herunter.",
+  "local_model.errors.incompatible_runtime": "Die mitgelieferte lokale Inferenz-Laufzeit unterstützt dieses Modell nicht. Warten Sie auf ein App- und Laufzeit-Update oder löschen Sie dieses Modell unter Einstellungen > Abhängigkeiten > Lokale Modelle.",
+  "local_model.errors.incompatible_runtime_detail": "Die mitgelieferte lokale Inferenz-Laufzeit unterstützt dieses Modell nicht ({{detail}}). Warten Sie auf ein App- und Laufzeit-Update oder löschen Sie dieses Modell unter Einstellungen > Abhängigkeiten > Lokale Modelle.",
   "local_model.errors.offload": "Das Modell konnte nicht vollständig auf die GPU geladen werden. Gib Speicher frei, kürze den Kontext oder wähle unter „Lokale Modelle“ die CPU.",
   "local_model.errors.unknown_memory": "Der freie GPU-Speicher konnte nicht ermittelt werden. Prüfe den Treiber oder wähle unter „Lokale Modelle“ die CPU.",
   "mcp.server.configuration_changed": "Die Konfiguration des MCP-Servers wurde geändert. Die vorherige Verbindung ist nicht mehr gültig.",

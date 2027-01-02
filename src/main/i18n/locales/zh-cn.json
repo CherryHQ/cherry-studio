@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "所选 GPU 运行环境不可用。请在本地模型中重试下载，或选择仅使用 CPU。",
   "local_model.errors.budget": "模型超出当前内存预算。请释放内存，缩短上下文或在本地模型中选择更小的模型。",
   "local_model.errors.chat_not_downloaded": "这个本地模型还没有下载完整。请在 设置 > 环境依赖 > 本地模型 中重新下载。",
+  "local_model.errors.incompatible_runtime": "当前内置的本地推理引擎不支持此模型。请等待应用与推理引擎更新，或在 设置 > 环境依赖 > 本地模型 中删除此模型。",
+  "local_model.errors.incompatible_runtime_detail": "当前内置的本地推理引擎不支持此模型（{{detail}}）。请等待应用与推理引擎更新，或在 设置 > 环境依赖 > 本地模型 中删除此模型。",
   "local_model.errors.offload": "模型无法完整加载到 GPU。请释放内存、缩短上下文，或在本地模型中选择仅使用 CPU。",
   "local_model.errors.unknown_memory": "无法确认可用显存。请检查驱动，或在本地模型中选择仅使用 CPU。",
   "mcp.server.configuration_changed": "MCP 服务器配置已更改，原连接已失效。",

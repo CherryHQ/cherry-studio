@@ -264,7 +264,7 @@ export const localModelRequestSchemas = {
     })
   }),
   // `errorCode` explains failures; `hintCode` explains complete model files with a
-  // missing shared runtime without changing the download-ready status.
+  // missing or incompatible shared runtime.
   'local_model.get_status': defineRoute({
     input: bundleInput,
     output: z.object({

@@ -996,374 +996,6 @@
     },
     {
       "contextSize": 32768,
-      "contextWindow": 1048576,
-      "engine": "llama-server",
-      "files": [
-        {
-          "relPath": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
-          "sha256": "d37d19099ff3c2eebc58c0bea9e0919fb4a1a4697d61e6081660762489b5f433",
-          "sizeBytes": 23664328800,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "665334bb323f5d8132b7589111c5e794695a14a1",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "relPath": "UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00002-of-00002.gguf",
-          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-          "sizeBytes": 11520258240,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
-          "sizeBytes": 899283200,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen4-35b-a3b-ud-q4_k_m",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen4-35b-a3b",
-      "name": {
-        "en-US": "Qwen4 35B A3B",
-        "zh-CN": "Qwen4 35B A3B"
-      },
-      "quant": "UD-Q4_K_M",
-      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
-      "summary": {
-        "en-US": "High-throughput MoE flagship model with multimodal inputs and 1M context.",
-        "zh-CN": "高吞吐 MoE 旗舰模型，支持多模态与超长原生上下文。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
-      "contextWindow": 1048576,
-      "engine": "llama-server",
-      "files": [
-        {
-          "relPath": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
-          "sha256": "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832",
-          "sizeBytes": 20516282464,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "4ce9a4d3da7e56c3ebb577d707db47f9830db3f8",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "relPath": "UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf",
-          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-          "sizeBytes": 11520258240,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
-          "sizeBytes": 899283200,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen4-35b-a3b-ud-iq4_xs",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen4-35b-a3b",
-      "name": {
-        "en-US": "Qwen4 35B A3B",
-        "zh-CN": "Qwen4 35B A3B"
-      },
-      "quant": "UD-IQ4_XS",
-      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
-      "summary": {
-        "en-US": "Compact 4-bit dynamic MoE flagship model sized for 48 GB unified-memory systems.",
-        "zh-CN": "紧凑 4-bit 动态量化 MoE 旗舰模型，适合 48GB 统一内存设备运行。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
-      "contextWindow": 1048576,
-      "engine": "llama-server",
-      "files": [
-        {
-          "relPath": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
-          "sha256": "790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155",
-          "sizeBytes": 12954108000,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "1a7b4d2732385d40737a58ee1a47516a33469cf7",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "relPath": "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
-          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-          "sizeBytes": 11520258240,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
-          "sizeBytes": 899283200,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen4-35b-a3b-ud-iq2_xs",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen4-35b-a3b",
-      "name": {
-        "en-US": "Qwen4 35B A3B",
-        "zh-CN": "Qwen4 35B A3B"
-      },
-      "quant": "UD-IQ2_XS",
-      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
-      "summary": {
-        "en-US": "2-bit dynamic MoE quantization sized for 64 GB unified-memory laptops.",
-        "zh-CN": "2-bit 动态量化 MoE 模型，适合 64GB 大内存核显设备体验。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
-      "contextWindow": 1048576,
-      "engine": "llama-server",
-      "files": [
-        {
-          "relPath": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf",
-          "sha256": "4356054864a5999aabbf931e13198f0c05bc3e9a65f95ab625caa412a2ce25ee",
-          "sizeBytes": 9752076384,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "294ca79bf6aa31757eff9dd25b8598100f86d8a9",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "relPath": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf",
-          "sha256": "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
-          "sizeBytes": 11520258240,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        },
-        {
-          "key": "projector",
-          "relPath": "mmproj-F16.gguf",
-          "sha256": "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6",
-          "sizeBytes": 899283200,
-          "sources": [
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "0cf55b45d14d0748b18b60b317acef3f8acf6091",
-              "source": "modelscope"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "hf-mirror"
-            },
-            {
-              "repo": "unsloth/Qwen4-35B-A3B-GGUF",
-              "revision": "3260a77d6f04ad2a5b227b1915b6a1d148140fad",
-              "source": "huggingface"
-            }
-          ]
-        }
-      ],
-      "format": "gguf",
-      "functionCall": true,
-      "group": "Qwen",
-      "id": "qwen4-35b-a3b-ud-iq1_s",
-      "inputModalities": ["text", "image", "video"],
-      "modelId": "qwen4-35b-a3b",
-      "name": {
-        "en-US": "Qwen4 35B A3B",
-        "zh-CN": "Qwen4 35B A3B"
-      },
-      "quant": "UD-IQ1_S",
-      "repoLinks": ["unsloth/Qwen4-35B-A3B-GGUF"],
-      "summary": {
-        "en-US": "Ultra-compact 1-bit MoE build sized to fit within 32 GB machines.",
-        "zh-CN": "1-bit 极紧凑量化 MoE 模型，可在 32GB 设备尝试运行。"
-      },
-      "thinkingToggle": true,
-      "vendor": "Qwen"
-    },
-    {
-      "contextSize": 32768,
       "contextWindow": 262144,
       "engine": "llama-server",
       "files": [
@@ -2020,23 +1652,16 @@
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
-          "modelId": "qwen4-35b-a3b",
-          "priority": 1
-        },
-        {
-          "contextSize": 32768,
-          "fit": "recommended",
           "id": "qwen3.8-flash-next-iq4_nl",
           "modelId": "qwen3-8-flash-next",
-          "priority": 2
+          "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "modelId": "gemma-4-26b-a4b-it",
-          "priority": 3
+          "priority": 2
         }
       ],
       "profileId": "apple-m5-ultra-256g"
@@ -2055,23 +1680,16 @@
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
-          "modelId": "qwen4-35b-a3b",
-          "priority": 1
-        },
-        {
-          "contextSize": 32768,
-          "fit": "recommended",
           "id": "qwen3.8-flash-next-iq4_nl",
           "modelId": "qwen3-8-flash-next",
-          "priority": 2
+          "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "modelId": "gemma-4-26b-a4b-it",
-          "priority": 3
+          "priority": 2
         }
       ],
       "profileId": "apple-silicon-192g"
@@ -2091,23 +1709,16 @@
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen4-35b-a3b-ud-q4_k_m",
-          "modelId": "qwen4-35b-a3b",
-          "priority": 1
-        },
-        {
-          "contextSize": 32768,
-          "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "modelId": "gemma-4-26b-a4b-it",
-          "priority": 2
+          "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-27b-q4_k_m",
           "modelId": "qwen3-6-27b",
-          "priority": 3
+          "priority": 2
         }
       ],
       "profileId": "apple-silicon-64g-128g"
@@ -2127,23 +1738,16 @@
         {
           "contextSize": 32768,
           "fit": "recommended",
-          "id": "qwen4-35b-a3b-ud-iq4_xs",
-          "modelId": "qwen4-35b-a3b",
-          "priority": 1
-        },
-        {
-          "contextSize": 32768,
-          "fit": "recommended",
           "id": "gemma-4-26b-a4b-it-ud-q4_k_m",
           "modelId": "gemma-4-26b-a4b-it",
-          "priority": 2
+          "priority": 1
         },
         {
           "contextSize": 32768,
           "fit": "recommended",
           "id": "qwen3.6-27b-q4_k_m",
           "modelId": "qwen3-6-27b",
-          "priority": 3
+          "priority": 2
         }
       ],
       "profileId": "apple-silicon-48g"
@@ -2324,5 +1928,5 @@
       "profileId": "intel-arc-b60-24g"
     }
   ],
-  "version": "f15ac8fcaf0346eb"
+  "version": "d1f01a428b0c0546"
 }

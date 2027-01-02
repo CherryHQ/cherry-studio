@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "O ambiente da GPU selecionado está indisponível. Repita a transferência em Modelos locais ou escolha Apenas CPU.",
   "local_model.errors.budget": "O modelo excede o limite de memória atual. Liberte memória, reduza o contexto ou escolha um modelo mais pequeno em Modelos locais.",
   "local_model.errors.chat_not_downloaded": "Este modelo local não foi totalmente transferido. Transfira-o novamente em Configurações > Dependências do Ambiente > Modelos Locais.",
+  "local_model.errors.incompatible_runtime": "O runtime de inferência local integrado não suporta este modelo. Aguarde por uma atualização da aplicação e do runtime, ou elimine este modelo em Definições > Dependências > Modelos locais.",
+  "local_model.errors.incompatible_runtime_detail": "O runtime de inferência local integrado não suporta este modelo ({{detail}}). Aguarde por uma atualização da aplicação e do runtime, ou elimine este modelo em Definições > Dependências > Modelos locais.",
   "local_model.errors.offload": "Não foi possível carregar o modelo completo na GPU. Liberte memória, reduza o contexto ou escolha Apenas CPU em Modelos locais.",
   "local_model.errors.unknown_memory": "Não foi possível determinar a memória de vídeo disponível. Verifique o controlador ou escolha Apenas CPU em Modelos locais.",
   "mcp.server.configuration_changed": "A configuração do servidor MCP foi alterada. A ligação anterior deixou de ser válida.",

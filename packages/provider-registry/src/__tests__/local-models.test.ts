@@ -135,6 +135,18 @@ describe('local releases', () => {
     expect(LocalModelReleaseSchema.safeParse({ ...text, engine: 'node-llama-cpp' }).success).toBe(false)
   })
 
+  it('preserves optional minRuntimeVersion without injecting defaults into legacy manifests', () => {
+    const gguf = data.models.find((model) => model.format === 'gguf')!
+    const withoutMin = LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(gguf)))
+    expect('minRuntimeVersion' in withoutMin).toBe(false)
+    expect(LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(withoutMin)))).toEqual(withoutMin)
+
+    const withMin = LocalModelReleaseSchema.parse({ ...gguf, minRuntimeVersion: '0.0.13000' })
+    expect(withMin).toMatchObject({ minRuntimeVersion: '0.0.13000' })
+    expect(LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(withMin)))).toEqual(withMin)
+    expect(LocalModelReleaseSchema.safeParse({ ...gguf, minRuntimeVersion: '' }).success).toBe(false)
+  })
+
   it('round-trips MLX installations and rejects incomplete or mixed engine releases', () => {
     const mlx = LocalModelReleaseSchema.parse(data.models.find((m) => m.format === 'safetensors'))
     expect(LocalModelReleaseSchema.parse(JSON.parse(JSON.stringify(mlx)))).toEqual(mlx)

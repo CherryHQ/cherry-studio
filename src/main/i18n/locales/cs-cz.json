@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "Vybrané prostředí GPU není dostupné. V místních modelech zopakujte stažení nebo zvolte CPU.",
   "local_model.errors.budget": "Model překračuje aktuální limit paměti. Uvolněte paměť, zkraťte kontext nebo zvolte menší místní model.",
   "local_model.errors.chat_not_downloaded": "Tento lokální model není stažený celý. Stáhněte ho znovu v části Nastavení > Závislosti > Lokální modely.",
+  "local_model.errors.incompatible_runtime": "Integrovaný lokální inferenční runtime tento model nepodporuje. Počkejte na aktualizaci aplikace a runtime, nebo tento model odstraňte v Nastavení > Závislosti > Lokální modely.",
+  "local_model.errors.incompatible_runtime_detail": "Integrovaný lokální inferenční runtime tento model nepodporuje ({{detail}}). Počkejte na aktualizaci aplikace a runtime, nebo tento model odstraňte v Nastavení > Závislosti > Lokální modely.",
   "local_model.errors.offload": "Celý model se nepodařilo načíst do GPU. Uvolněte paměť, zkraťte kontext nebo v místních modelech zvolte CPU.",
   "local_model.errors.unknown_memory": "Volnou paměť GPU nelze ověřit. Zkontrolujte ovladač nebo v místních modelech zvolte CPU.",
   "mcp.server.configuration_changed": "Konfigurace serveru MCP se změnila. Předchozí připojení už není platné.",

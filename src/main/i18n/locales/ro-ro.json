@@ -354,6 +354,8 @@
   "local_model.errors.accelerator": "Mediul GPU selectat nu este disponibil. Reîncearcă descărcarea în Modele locale sau alege Doar CPU.",
   "local_model.errors.budget": "Modelul depășește limita de memorie actuală. Eliberează memorie, scurtează contextul sau alege un model mai mic în Modele locale.",
   "local_model.errors.chat_not_downloaded": "Acest model local nu este descărcat complet. Descarcă-l din nou din Setări > Dependențe de mediu > Modele Locale.",
+  "local_model.errors.incompatible_runtime": "Mediul de execuție local integrat nu acceptă acest model. Așteptați o actualizare a aplicației și a mediului de execuție sau ștergeți acest model din Setări > Dependențe > Modele locale.",
+  "local_model.errors.incompatible_runtime_detail": "Mediul de execuție local integrat nu acceptă acest model ({{detail}}). Așteptați o actualizare a aplicației și a mediului de execuție sau ștergeți acest model din Setări > Dependențe > Modele locale.",
   "local_model.errors.offload": "Modelul nu poate fi încărcat în întregime pe GPU. Eliberează memorie, scurtează contextul sau alege Doar CPU în Modele locale.",
   "local_model.errors.unknown_memory": "Memoria video disponibilă nu a putut fi determinată. Verifică driverul sau alege Doar CPU în Modele locale.",
   "mcp.server.configuration_changed": "Configurația serverului MCP s-a schimbat. Conexiunea anterioară nu mai este validă.",
