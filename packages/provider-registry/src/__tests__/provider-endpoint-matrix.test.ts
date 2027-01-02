@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { providerModelEntries } from '../../scripts/canonicalize'
+import { isServerToolModelEligible } from '../patterns/serverToolModelEligibility'
 import { PROVIDERS } from '../providers'
 
 /**
@@ -38,8 +39,70 @@ describe('dashscope (Bailian) endpoint matrix', () => {
    * said those models support only Responses.
    */
 
-  // These Qwen aliases search via Chat's `enable_search`, so Chat leads while Responses stays selectable.
-  // See `servesResponsesWebSearch` in src/main/ai/utils/websearch.ts.
+  // Keep Chat as the default endpoint for these legacy aliases; see `chatWebSearchOnlyModels` in dashscope.ts.
+  it('splits web-search and url-context declarations by endpoint', () => {
+    const tools = provider('dashscope').serverTools ?? []
+    expect(tools.filter((t) => t.id === 'web-search').map((t) => t.endpointTypes)).toEqual([
+      ['openai-chat-completions'],
+      ['openai-responses'],
+      ['anthropic-messages']
+    ])
+    expect(tools.filter((t) => t.id === 'url-context').map((t) => t.endpointTypes)).toEqual([
+      ['openai-chat-completions'],
+      ['openai-responses'],
+      ['anthropic-messages']
+    ])
+  })
+
+  it.each(['qwen-plus', 'qwen-flash', 'deepseek-v4-pro', 'deepseek-v4-flash', 'deepseek-v4.1-flash'])(
+    'declares %s web-search on both Chat and Responses',
+    (modelId) => {
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-chat-completions')).toBe(true)
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-responses')).toBe(true)
+    }
+  )
+
+  it.each(['qwen-turbo', 'qwq-plus', 'qwen-plus-character', 'qwen-flash-character', 'deepseek-v3'])(
+    'keeps %s web-search Chat-only',
+    (modelId) => {
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-chat-completions')).toBe(true)
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-responses')).toBe(false)
+    }
+  )
+
+  it.each(['glm-5.2', 'kimi-k3'])('keeps %s web-search on Responses and Anthropic only', (modelId) => {
+    expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-chat-completions')).toBe(false)
+    expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'openai-responses')).toBe(true)
+    expect(isServerToolModelEligible(modelId, 'dashscope', 'web-search', 'anthropic-messages')).toBe(true)
+  })
+
+  it('excludes deepseek-v4-flash-vision-exp from all web-search endpoints', () => {
+    for (const endpoint of ['openai-chat-completions', 'openai-responses', 'anthropic-messages'] as const) {
+      expect(isServerToolModelEligible('deepseek-v4-flash-vision-exp', 'dashscope', 'web-search', endpoint)).toBe(false)
+    }
+  })
+
+  it('keeps Responses url-context restricted to models that also serve Responses web-search', () => {
+    for (const modelId of ['qwen-plus', 'qwen-flash', 'qwen-plus-character', 'qwen-flash-character', 'qwen-turbo']) {
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'url-context', 'openai-responses')).toBe(false)
+    }
+    expect(isServerToolModelEligible('qwen-plus', 'dashscope', 'url-context', 'openai-chat-completions')).toBe(true)
+    expect(isServerToolModelEligible('qwen-flash', 'dashscope', 'url-context', 'openai-chat-completions')).toBe(true)
+    expect(isServerToolModelEligible('qwen3-5-plus', 'dashscope', 'url-context', 'openai-responses')).toBe(true)
+  })
+
+  it.each(['glm-5.2', 'kimi-k3'])('declares %s url-context on Responses and not Chat', (modelId) => {
+    expect(isServerToolModelEligible(modelId, 'dashscope', 'url-context', 'openai-responses')).toBe(true)
+    expect(isServerToolModelEligible(modelId, 'dashscope', 'url-context', 'openai-chat-completions')).toBe(false)
+  })
+
+  it.each(['qwen3.8-max', 'qwen3.8-flash', 'qwen3.8-max-preview'])(
+    'declares %s url-context on Responses and not Chat',
+    (modelId) => {
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'url-context', 'openai-responses')).toBe(true)
+      expect(isServerToolModelEligible(modelId, 'dashscope', 'url-context', 'openai-chat-completions')).toBe(false)
+    }
+  )
 
   it.each(['glm-5-2', 'kimi-k3'])('keeps inherited endpoint selection for %s', (modelId) => {
     expect(endpointsOf('dashscope', modelId)).toBeUndefined()

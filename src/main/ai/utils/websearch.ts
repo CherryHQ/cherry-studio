@@ -3,12 +3,7 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { mapRegexToPatterns } from '@shared/utils/blacklistMatchPattern'
 import { getRawModelId, isOpenAIDeepResearchModel, isOpenAIWebSearchChatCompletionOnlyModel } from '@shared/utils/model'
-import {
-  DASHSCOPE_HOSTED_WEB_SEARCH_MODELS,
-  isBuiltinWebFetchAvailable,
-  isBuiltinWebSearchAvailable,
-  matchesPreset
-} from '@shared/utils/provider'
+import { isBuiltinWebFetchAvailable, isBuiltinWebSearchAvailable, matchesPreset } from '@shared/utils/provider'
 
 import type { KimiFormulaCredentials } from '../provider/custom/moonshotProvider'
 import type { AppProviderId } from '../types'
@@ -54,8 +49,11 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
     // multimodal (omni/vl) SKUs only search under the `agent` strategy; older SKUs use the default. When
     // the model also serves the web-extractor (url-context) tool, `agent_max` upgrades the strategy to
     // fetch full page content (help.aliyun.com/zh/model-studio/web-extractor); thinking mode is required.
+    if (!isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)) {
+      return {}
+    }
     const apiModelId = getRawModelId(model)
-    const searchStrategy = isBuiltinWebFetchAvailable(model, provider)
+    const searchStrategy = isBuiltinWebFetchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS)
       ? 'agent_max'
       : /qwen3-max|omni|qwen3-vl/.test(apiModelId)
         ? 'agent'
@@ -112,18 +110,6 @@ export function getWebSearchParams(model: Model, provider: Provider | undefined)
   return {}
 }
 
-// Bailian Responses search covers Qwen3.x and the hosted SKUs in the shared hosted-model declaration.
-// Qwen aliases outside Qwen3.x keep Chat search; see DASHSCOPE_HOSTED_WEB_SEARCH_MODELS.
-function servesResponsesWebSearch(model: Model): boolean {
-  // Use shared wire-id resolution: runtime Model.apiModelId is optional; reading it directly can
-  // return false while the route stays `server`, leaving the request with neither server nor client tools.
-  const rawId = getRawModelId(model)
-  return (
-    /^qwen3[.-]/.test(rawId) ||
-    DASHSCOPE_HOSTED_WEB_SEARCH_MODELS.some((row) => row.wireIds.some((wireId) => wireId === rawId))
-  )
-}
-
 /**
  * range in [0, 100]
  * @param maxResults
@@ -171,7 +157,7 @@ export function buildProviderBuiltinWebSearchConfig(
       if (model && provider && matchesPreset(provider, 'dashscope')) {
         // `undefined` (not `{}`) is what suppresses the tool: `providerWebSearchFeature` applies on a
         // truthy config, so an empty object would still attach it.
-        return servesResponsesWebSearch(model) ? { openai: {} } : undefined
+        return isBuiltinWebSearchAvailable(model, provider, ENDPOINT_TYPE.OPENAI_RESPONSES) ? { openai: {} } : undefined
       }
       if (model && provider && matchesPreset(provider, 'qwencloud')) {
         // Qwen Cloud and Token Plan share the wire format but declare different Responses models.
