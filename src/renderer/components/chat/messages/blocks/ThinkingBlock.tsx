@@ -106,6 +106,17 @@ const ThinkingBlock: React.FC<Props> = ({
     `reasoning-preference:${id}`,
     thoughtAutoCollapse
   )
+  const prevIsStreamingRef = useRef(isStreaming)
+  useEffect(() => {
+    const wasStreaming = prevIsStreamingRef.current
+    prevIsStreamingRef.current = isStreaming
+    // Only fold a thought the user actually opened. Writing `false` for an
+    // untouched block leaves a phantom closed choice behind; in the compact
+    // live preview (which skips preference tracking below) that choice would
+    // survive even after auto-collapse is disabled before the full row mounts.
+    if (!wasStreaming || isStreaming || !thoughtAutoCollapse || compactPreview || !isExpanded) return
+    setIsExpanded(false)
+  }, [compactPreview, isExpanded, isStreaming, setIsExpanded, thoughtAutoCollapse])
 
   const toggleExpanded = useCallback(() => {
     setIsExpanded((expanded) => !expanded)
