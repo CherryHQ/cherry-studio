@@ -514,6 +514,29 @@ describe('EnvironmentDependencies', () => {
     expect(ipcMocks.installTool).toHaveBeenCalledWith({ name: 'uv', targetVersion: '2.0.0' })
   })
 
+  it('retries an inherited pin as a name-only repair instead of replaying it as an update', async () => {
+    setSnapshots({
+      mytool: {
+        name: 'mytool',
+        definition: { name: 'mytool', tool: 'npm:mytool', requestedVersion: '2.0.0' },
+        availability: { source: 'none' },
+        operation: {
+          status: 'failed',
+          action: 'install',
+          error: 'offline',
+          targetVersion: '2.0.0',
+          targetInherited: true
+        }
+      }
+    })
+    render(<EnvironmentDependencies />)
+    const card = (await screen.findByText('mytool')).closest('[role="listitem"]') as HTMLElement
+    fireEvent.click(within(card).getByText('common.retry'))
+    // The pin is diagnostic: replaying it as an explicit target would turn a repair into an update
+    // and reach the update-only prune.
+    expect(ipcMocks.installTool).toHaveBeenCalledWith({ name: 'mytool' })
+  })
+
   it('renders a failed custom install from its definition and lets the user retry', async () => {
     // The definition is persisted before backend work, so a failed custom install
     // still carries one and renders a retryable card.
