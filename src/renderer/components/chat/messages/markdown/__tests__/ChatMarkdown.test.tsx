@@ -9,6 +9,7 @@ import { CodeStyleProvider } from '@renderer/components/CodeStyleProvider'
 import ChatMarkdown from '../ChatMarkdownRuntime'
 
 const mocks = vi.hoisted(() => ({
+  mathEnableSingleDollar: false,
   actions: undefined as
     | undefined
     | {
@@ -23,7 +24,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@cherrystudio/ui', async (importOriginal) => importOriginal<typeof CherryStudioUi>())
 vi.mock('../../MessageListProvider', () => ({
-  useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: false }),
+  useOptionalMessageRenderConfig: () => ({ mathEnableSingleDollar: mocks.mathEnableSingleDollar }),
   useOptionalMarkdownActions: () => mocks.actions,
   useOptionalMessageFileActions: () => mocks.actions
 }))
@@ -34,6 +35,7 @@ vi.mock('react-i18next', () => {
 
 describe('ChatMarkdown adapter', () => {
   beforeEach(() => {
+    mocks.mathEnableSingleDollar = false
     mocks.actions = undefined
   })
 
@@ -293,4 +295,42 @@ describe('ChatMarkdown adapter', () => {
     await user.click(screen.getByRole('link', { name: 'Jump' }))
     expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   })
+
+  it.each(['success', 'streaming'] as const)(
+    'keeps currency dollars out of adjacent inline math when single-dollar math is enabled (%s)',
+    (status) => {
+      mocks.mathEnableSingleDollar = true
+      const { container } = render(
+        <ChatMarkdown
+          block={{
+            id: `currency-math-${status}`,
+            content:
+              'It costs US$ 50 for each $n$ item.\n\n$5 to $10\n\n$5-$10\n\nUS$5 to US$10\n\n$5 ($10)\n\n$x$\n\n\\$5 and $x$\n\n`$5` and $x$\n\n$$\nx + y\n$$',
+            status
+          }}
+        />
+      )
+
+      const paragraphs = Array.from(container.querySelectorAll('p'))
+      expect(paragraphs[0].firstChild?.textContent).toBe('It costs US$ 50 for each ')
+      expect(paragraphs[0].querySelectorAll('.katex')).toHaveLength(1)
+      expect(paragraphs[0].querySelector('annotation[encoding="application/x-tex"]')?.textContent).toBe('n')
+      expect(paragraphs[0].lastChild?.textContent).toBe(' item.')
+      expect(paragraphs.slice(1, 5).map((node) => node.textContent)).toEqual([
+        '$5 to $10',
+        '$5-$10',
+        'US$5 to US$10',
+        '$5 ($10)'
+      ])
+      paragraphs.slice(1, 5).forEach((node) => {
+        expect(node.querySelector('.katex')).toBeNull()
+      })
+      expect(container.querySelector('code')?.textContent).toBe('$5')
+      expect(container.querySelector('.katex-error')).toBeNull()
+      const annotations = Array.from(container.querySelectorAll('annotation[encoding="application/x-tex"]')).map(
+        (node) => node.textContent
+      )
+      expect(annotations).toEqual(['n', 'x', 'x', 'x', 'x + y'])
+    }
+  )
 })

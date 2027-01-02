@@ -85,6 +85,47 @@ describe('Markdown (static)', () => {
     expect(container.textContent).not.toContain('$a^2 + b^2 = c^2$')
   })
 
+  it('keeps currency dollar signs literal while rendering adjacent inline math', () => {
+    const { container } = render(
+      <Markdown id="currency-adjacent-math" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {'It costs US$ 50 for each $n$ item.'}
+      </Markdown>
+    )
+
+    const paragraph = container.querySelector('p')
+    const katexNodes = container.querySelectorAll('.katex')
+    expect(katexNodes).toHaveLength(1)
+    expect(container.querySelector('.katex-error')).toBeNull()
+    expect(katexNodes[0].querySelector('annotation[encoding="application/x-tex"]')?.textContent).toBe('n')
+    expect(paragraph?.firstChild?.textContent).toBe('It costs US$ 50 for each ')
+    expect(paragraph?.lastChild?.textContent).toBe(' item.')
+  })
+
+  it('keeps currency ranges plain while preserving valid math, escapes, and code spans', () => {
+    const { container } = render(
+      <Markdown id="currency-regressions" plugins={withFullMarkdown({ singleDollarMath: true })}>
+        {'$5 to $10\n\n$5-$10\n\nUS$5 to US$10\n\n$5 ($10)\n\n$x$\n\n\\$5 and $x$\n\n`$5` and $x$\n\n$$\nx + y\n$$'}
+      </Markdown>
+    )
+
+    const paragraphs = Array.from(container.querySelectorAll('p'))
+    expect(paragraphs.slice(0, 4).map((node) => node.textContent)).toEqual([
+      '$5 to $10',
+      '$5-$10',
+      'US$5 to US$10',
+      '$5 ($10)'
+    ])
+    paragraphs.slice(0, 4).forEach((node) => {
+      expect(node.querySelector('.katex')).toBeNull()
+    })
+    expect(container.querySelector('code')?.textContent).toBe('$5')
+    expect(container.querySelector('.katex-error')).toBeNull()
+    const annotations = Array.from(container.querySelectorAll('annotation[encoding="application/x-tex"]')).map(
+      (node) => node.textContent
+    )
+    expect(annotations).toEqual(['x', 'x', 'x', 'x + y'])
+  })
+
   it('keeps generated SVG max-width through the full sanitize pipeline', () => {
     const { container } = render(
       <Markdown id="m3">{'<svg width="120" height="60"><rect width="120" height="60" /></svg>'}</Markdown>
