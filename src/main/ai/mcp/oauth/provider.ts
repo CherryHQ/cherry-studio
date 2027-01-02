@@ -34,7 +34,8 @@ const DEFAULT_CALLBACK_PORT = DEFAULT_MCP_OAUTH_CALLBACK_PORT
 const DEFAULT_CALLBACK_PATH = '/oauth/callback'
 const DEFAULT_CLIENT_NAME = 'Cherry Studio'
 const DEFAULT_CLIENT_URI = 'https://cherryai.com'
-export const DEFAULT_MCP_OAUTH_REDIRECT_URL = `http://127.0.0.1:${DEFAULT_CALLBACK_PORT}${DEFAULT_CALLBACK_PATH}`
+export const DEFAULT_MCP_OAUTH_REDIRECT_URL = `http://localhost:${DEFAULT_CALLBACK_PORT}${DEFAULT_CALLBACK_PATH}`
+export const DEFAULT_MCP_OAUTH_LOCALHOST_REDIRECT_URL = DEFAULT_MCP_OAUTH_REDIRECT_URL
 export const DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL = 'https://cherryai.com/oauth/client-metadata.json'
 export const MCP_OAUTH_CLIENT_METADATA_URL_ENV = 'CHERRY_MCP_OAUTH_CLIENT_METADATA_URL'
 
@@ -64,7 +65,9 @@ function resolveClientMetadataUrl(configuredUrl: string | null | undefined, redi
     }
   }
 
-  return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL : undefined
+  return redirectUrl === DEFAULT_MCP_OAUTH_REDIRECT_URL || redirectUrl === DEFAULT_MCP_OAUTH_LOCALHOST_REDIRECT_URL
+    ? DEFAULT_MCP_OAUTH_CLIENT_METADATA_URL
+    : undefined
 }
 
 function issuersMatch(expected: string, actual: string): boolean {
@@ -89,7 +92,12 @@ function validateAuthServerMetadataUrl(value: string | undefined): string | unde
 export class McpOAuthClientProvider implements OAuthClientProvider {
   private storage: JsonFileStorage
   private readonly fetchFn: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
-  private readonly authorizationFlow = new AsyncLocalStorage<{ discovery?: OAuthDiscoveryState; callback: boolean }>()
+  private readonly authorizationFlow = new AsyncLocalStorage<{
+    discovery?: OAuthDiscoveryState
+    callback: boolean
+    redirectUrl?: string
+  }>()
+  private registeredRedirectUrl?: string
   public readonly config: OAuthProviderConfig
   public prepareAuthorization?: () => Promise<void>
   public beginAuthorization?: () => Promise<void>
@@ -99,7 +107,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     const configDir = application.getPath('feature.mcp.oauth')
     const callbackPort = options.callbackPort || DEFAULT_CALLBACK_PORT
     const callbackPath = options.callbackPath || DEFAULT_CALLBACK_PATH
-    const redirectUrl = `http://127.0.0.1:${callbackPort}${callbackPath}`
+    const redirectUrl = `http://localhost:${callbackPort}${callbackPath}`
     this.fetchFn = options.fetchFn ?? fetch
     this.config = {
       serverUrlHash: options.serverUrlHash,
@@ -118,7 +126,12 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
   }
 
   get redirectUrl(): string {
-    return `http://127.0.0.1:${this.config.callbackPort}${this.config.callbackPath}`
+    const flow = this.authorizationFlow.getStore()
+    return (flow ? flow.redirectUrl : this.registeredRedirectUrl) ?? this.defaultRedirectUrl
+  }
+
+  private get defaultRedirectUrl(): string {
+    return `http://localhost:${this.config.callbackPort}${this.config.callbackPath}`
   }
 
   get clientMetadataUrl(): string | undefined {
@@ -149,6 +162,7 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
 
   reloadCredentials(): void {
     this.storage = new JsonFileStorage(this.config.serverUrlHash, this.config.configDir)
+    this.registeredRedirectUrl = undefined
   }
 
   withAuthorizationFlow<T>(callback: () => Promise<T>): Promise<T> {
@@ -187,7 +201,19 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
         ...(this.config.clientSecret ? { client_secret: this.config.clientSecret } : {})
       }
     }
-    return this.storage.getClientInformation(ctx)
+    const info = await this.storage.getClientInformation(ctx)
+    const legacyRedirectUrl = `http://127.0.0.1:${this.config.callbackPort}${this.config.callbackPath}`
+    const redirects = info && 'redirect_uris' in info ? info.redirect_uris : undefined
+    // Existing clients without metadata predate the localhost default. Do not
+    // change their registered URI when the SDK reuses the saved client ID.
+    const redirectUrl =
+      info && !redirects?.includes(this.defaultRedirectUrl) && (!redirects || redirects.includes(legacyRedirectUrl))
+        ? legacyRedirectUrl
+        : this.defaultRedirectUrl
+    const flow = this.authorizationFlow.getStore()
+    if (flow) flow.redirectUrl = redirectUrl
+    else this.registeredRedirectUrl = redirectUrl
+    return info
   }
 
   async saveClientInformation(info: StoredOAuthClientInformation, ctx?: OAuthClientInformationContext): Promise<void> {
@@ -215,6 +241,9 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
     // Only an active authorized request can consume the callback and finish authorization.
     const prepareAuthorization = this.prepareAuthorization
     if (!prepareAuthorization) throw new UnauthorizedError()
+    const state = await this.storage.getState()
+    if (!state) throw new Error('OAuth authorization state is missing')
+    authorizationUrl.searchParams.set('state', state)
     await prepareAuthorization()
     if (this.prepareAuthorization !== prepareAuthorization) throw new UnauthorizedError()
     const sanitized = sanitizeUrl(authorizationUrl.toString())
@@ -304,8 +333,15 @@ export class McpOAuthClientProvider implements OAuthClientProvider {
       ? { issuer: discovery.authorizationServerMetadata?.issuer ?? discovery.authorizationServerUrl }
       : undefined
     await this.storage.clear(scope, ctx)
-    if (scope === 'tokens' && !(discovery ?? (await this.storage.getDiscoveryState()))?.authorizationServerUrl) {
-      await this.storage.clear('client', ctx)
+    const clearsLegacyClient =
+      scope === 'tokens' && !(discovery ?? (await this.storage.getDiscoveryState()))?.authorizationServerUrl
+    if (clearsLegacyClient) await this.storage.clear('client', ctx)
+    if (scope === 'all' || scope === 'client' || clearsLegacyClient) {
+      // The SDK snapshots registration metadata before its next client lookup.
+      // Once that client is discarded, select the new-client URI before retrying.
+      const flow = this.authorizationFlow.getStore()
+      if (flow) flow.redirectUrl = undefined
+      else this.registeredRedirectUrl = undefined
     }
   }
 }

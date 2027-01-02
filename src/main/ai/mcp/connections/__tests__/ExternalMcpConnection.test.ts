@@ -1519,7 +1519,7 @@ describe('ExternalMcpConnection per-server OAuth enhancements', () => {
           connectTimeoutMs: 5_000
         })
         await connection.close()
-        expect(observedRedirectUri).toBe(`http://127.0.0.1:${callbackPort}/oauth/callback`)
+        expect(observedRedirectUri).toBe(`http://localhost:${callbackPort}/oauth/callback`)
         expect(seenPaths).not.toContain(`${asOrigin}/register`)
         expect(tokenAuthHeader).toBe(`Basic ${Buffer.from('static-client-id:top-secret').toString('base64')}`)
       } finally {
