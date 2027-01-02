@@ -2,6 +2,7 @@ import { Plus } from 'lucide-react'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Tooltip } from '@cherrystudio/ui'
 import { loggerService } from '@logger'
 import { archiveAgentSessionsPopup } from '@renderer/components/chat/archiveAgentSessionsPopup'
 import {
@@ -1680,8 +1681,8 @@ const Sessions = ({
     await Promise.all([reload(), refetchSessionGroups(), ...(displayMode === 'workdir' ? [refetchWorkspaces()] : [])])
   }, [displayMode, refetchSessionGroups, refetchWorkspaces, reload])
 
-  const openAgentEditor = useCallback((agentId: string) => {
-    setEditDialogTarget({ kind: 'agent', id: agentId })
+  const openAgentEditor = useCallback((agentId: string, initialTab?: 'channels') => {
+    setEditDialogTarget({ kind: 'agent', id: agentId, ...(initialTab ? { initialTab } : {}) })
   }, [])
   const openSessionInNewTab = useCallback(
     (session: AgentSessionEntity) => {
@@ -1756,25 +1757,28 @@ const Sessions = ({
       return (
         <>
           {canManageAgentGroup && agentGroupId && (
-            <AgentGroupMoreMenu
-              agentId={agentGroupId}
-              isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
-              assistantIconType={assistantIconType}
-              deleteAgentDisabled={deletingAgentId !== null}
-              pinDisabled={isAgentPinActionDisabled}
-              pinned={agentPinnedIdSet.has(agentGroupId)}
-              onArchiveSessions={handleArchiveSessions}
-              onDeleteAgent={handleDeleteAgent}
-              onPermanentDeleteAgent={
-                isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
-              }
-              permanentDeleteShortcut={permanentDeleteShortcut}
-              onEdit={openAgentEditor}
-              onSetAgentIconType={setAssistantIconType}
-              onTogglePin={handleToggleAgentPin}
-              onToggleSidebar={handleToggleAgentSidebar}
-              sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
-            />
+            <Tooltip title={t('common.more')} delay={500}>
+              <AgentGroupMoreMenu
+                agentId={agentGroupId}
+                isLocalAgent={isBaseLocalAgent(agentById.get(agentGroupId))}
+                assistantIconType={assistantIconType}
+                deleteAgentDisabled={deletingAgentId !== null}
+                pinDisabled={isAgentPinActionDisabled}
+                pinned={agentPinnedIdSet.has(agentGroupId)}
+                onArchiveSessions={handleArchiveSessions}
+                onConnectIm={(agentId) => openAgentEditor(agentId, 'channels')}
+                onDeleteAgent={handleDeleteAgent}
+                onPermanentDeleteAgent={
+                  isAgentGroupPermanentDeleteEligible(agentGroupId) ? handlePermanentDeleteAgent : undefined
+                }
+                permanentDeleteShortcut={permanentDeleteShortcut}
+                onEdit={openAgentEditor}
+                onSetAgentIconType={setAssistantIconType}
+                onTogglePin={handleToggleAgentPin}
+                onToggleSidebar={handleToggleAgentSidebar}
+                sidebarPinned={sidebarAgentFavoriteIdSet.has(agentGroupId)}
+              />
+            </Tooltip>
           )}
           {workdirPath && (
             <WorkdirGroupMoreMenu
@@ -1999,6 +2003,7 @@ const Sessions = ({
           onPermanentDeleteAgent: isAgentGroupPermanentDeleteEligible(agentId) ? handlePermanentDeleteAgent : undefined,
           permanentDeleteShortcut,
           onEdit: openAgentEditor,
+          onConnectIm: (agentId: string) => openAgentEditor(agentId, 'channels'),
           onSetAgentIconType: setAssistantIconType,
           onTogglePin: handleToggleAgentPin,
           onToggleSidebar: sidebarAvailable ? handleToggleAgentSidebar : undefined,
