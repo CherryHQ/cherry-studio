@@ -1,0 +1,20 @@
+[package]
+name = "cherry-launcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "cherry-launcher"
+path = "src/main.rs"
+
+[dependencies]
+installer-core.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
