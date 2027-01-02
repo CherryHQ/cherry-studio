@@ -246,9 +246,9 @@ export interface PreferenceSchemas {
     // redux/settings/targetLanguage
     'chat.input.translate.target_language': PreferenceTypes.TranslateLangCode
     // target-key-definitions/complex/complex
-    'chat.message.chrome.avatar.assistant': boolean
+    'chat.message.chrome.avatar.assistant': boolean | null
     // target-key-definitions/complex/complex
-    'chat.message.chrome.avatar.user': boolean
+    'chat.message.chrome.avatar.user': boolean | null
     // target-key-definitions/complex/complex
     'chat.message.chrome.background.assistant': boolean | null
     // target-key-definitions/complex/complex
@@ -256,9 +256,9 @@ export interface PreferenceSchemas {
     // target-key-definitions/complex/complex
     'chat.message.chrome.provider_name': boolean
     // target-key-definitions/complex/complex
-    'chat.message.chrome.timestamp.assistant': boolean
+    'chat.message.chrome.timestamp.assistant': boolean | null
     // target-key-definitions/complex/complex
-    'chat.message.chrome.timestamp.user': boolean
+    'chat.message.chrome.timestamp.user': boolean | null
     // redux/settings/confirmDeleteMessage
     'chat.message.confirm_delete': boolean
     // redux/settings/confirmRegenerateMessage
@@ -960,13 +960,13 @@ export const DefaultPreferences: PreferenceSchemas = {
     'chat.input.translate.auto_translate_with_space': false,
     'chat.input.translate.show_confirm': true,
     'chat.input.translate.target_language': 'en-us',
-    'chat.message.chrome.avatar.assistant': true,
-    'chat.message.chrome.avatar.user': true,
+    'chat.message.chrome.avatar.assistant': null,
+    'chat.message.chrome.avatar.user': null,
     'chat.message.chrome.background.assistant': null,
     'chat.message.chrome.background.user': null,
     'chat.message.chrome.provider_name': false,
-    'chat.message.chrome.timestamp.assistant': true,
-    'chat.message.chrome.timestamp.user': true,
+    'chat.message.chrome.timestamp.assistant': null,
+    'chat.message.chrome.timestamp.user': null,
     'chat.message.confirm_delete': true,
     'chat.message.confirm_regenerate': true,
     'chat.message.expand_live_process': false,

@@ -338,16 +338,16 @@
     {
       "targetKey": "chat.message.chrome.avatar.assistant",
       "type": "boolean",
-      "defaultValue": true,
+      "defaultValue": null,
       "status": "classified",
-      "description": "Show the avatar on assistant messages"
+      "description": "Show the avatar on assistant messages: null follows the simplified presentation, true shows it, false hides it"
     },
     {
       "targetKey": "chat.message.chrome.avatar.user",
       "type": "boolean",
-      "defaultValue": true,
+      "defaultValue": null,
       "status": "classified",
-      "description": "Show the avatar on user messages"
+      "description": "Show the avatar on user messages: null follows the simplified presentation, true shows it, false hides it"
     },
     {
       "targetKey": "chat.message.chrome.background.assistant",
@@ -373,16 +373,16 @@
     {
       "targetKey": "chat.message.chrome.timestamp.assistant",
       "type": "boolean",
-      "defaultValue": true,
+      "defaultValue": null,
       "status": "classified",
-      "description": "Show the timestamp on assistant messages"
+      "description": "Show the timestamp on assistant messages: null follows the simplified presentation, true shows it, false hides it"
     },
     {
       "targetKey": "chat.message.chrome.timestamp.user",
       "type": "boolean",
-      "defaultValue": true,
+      "defaultValue": null,
       "status": "classified",
-      "description": "Show the timestamp on user messages"
+      "description": "Show the timestamp on user messages: null follows the simplified presentation, true shows it, false hides it"
     },
     {
       "targetKey": "chat.web_search.default_search_keywords_provider",
