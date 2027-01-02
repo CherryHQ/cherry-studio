@@ -6,6 +6,7 @@ import { ENDPOINT_TYPE, MODEL_CAPABILITY } from '@shared/data/types/model'
 import type { ApiKeyEntry } from '@shared/data/types/provider'
 
 import {
+  canRunApiModelCheck,
   checkModelWithMultipleKeys,
   getModelCheckCredentialPolicy,
   getModelHealthCheckSkipReason,
@@ -52,14 +53,14 @@ describe('checkModelWithMultipleKeys', () => {
     vi.clearAllMocks()
   })
 
-  it('uses provider authentication with an explicit empty API-key override', async () => {
+  it('uses provider authentication without an empty API-key override', async () => {
     ipcRequestMock.mockResolvedValueOnce({ latency: 12 })
     const credential = { kind: 'provider-auth', id: 'provider-auth', key: '' } as const
 
     const results = await checkModelWithMultipleKeys(createModel('chat', []), [credential], 9000)
 
     expect(ipcRequestMock).toHaveBeenCalledWith('ai.provider.model.check', {
-      apiKeyOverride: '',
+      apiKeyOverride: undefined,
       uniqueModelId: 'openai::chat',
       timeout: 9000
     })
@@ -87,6 +88,21 @@ describe('getModelCheckCredentialPolicy', () => {
       canSelectApiKey: true,
       requiresApiKey: true
     })
+  })
+})
+
+describe('canRunApiModelCheck', () => {
+  it('rejects external-CLI providers whose login the API probe cannot use', () => {
+    expect(canRunApiModelCheck({ authMethods: ['external-cli'] })).toBe(false)
+  })
+
+  it('allows other providers', () => {
+    expect(canRunApiModelCheck({ authMethods: ['oauth'] })).toBe(true)
+    expect(canRunApiModelCheck({ authMethods: ['api-key'] })).toBe(true)
+  })
+
+  it('does not offer the probe before the provider loads', () => {
+    expect(canRunApiModelCheck(undefined)).toBe(false)
   })
 })
 

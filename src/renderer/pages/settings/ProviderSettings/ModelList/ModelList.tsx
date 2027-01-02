@@ -1,11 +1,14 @@
 import React, { memo } from 'react'
 
 import { ButtonGroup } from '@cherrystudio/ui'
+import { useProviderById } from '@renderer/hooks/useProvider'
 import { LOCAL_LLM_PROVIDER_ID } from '@shared/data/presets/localLlm'
 
 import { modelListClasses } from '../primitives/ProviderSettingsPrimitives'
+import { canRunApiModelCheck } from '../utils/healthCheck'
 import { useModelListHealthRun } from './modelListHealthContext'
 import ProviderModelAdd from './ProviderModelAdd'
+import ProviderModelCheck from './ProviderModelCheck'
 import ProviderModelDownload from './ProviderModelDownload'
 import ProviderModelList from './ProviderModelList'
 import ProviderModelPullReconcile from './ProviderModelPullReconcile'
@@ -28,7 +31,9 @@ function ModelListContent({
   modelPullGuideVersion?: number
   onContinueApiSetup?: () => void
 }) {
-  const { isModelChecking, completedModelStatuses } = useModelListHealthRun()
+  const { isModelChecking, canSelectApiKey, completedModelStatuses } = useModelListHealthRun()
+  const { provider } = useProviderById(providerId)
+  const showToolbarModelCheck = !canSelectApiKey && canRunApiModelCheck(provider)
   const disabled = isModelChecking
 
   return (
@@ -40,18 +45,21 @@ function ModelListContent({
         completedModelStatuses={completedModelStatuses}
         onContinueApiSetup={onContinueApiSetup}
         actions={({ disabled: toolbarDisabled }) => (
-          <ButtonGroup className={modelListClasses.toolbarButtonGroup}>
-            <ProviderModelPullReconcile
-              providerId={providerId}
-              disabled={toolbarDisabled}
-              guideVersion={modelPullGuideVersion}
-            />
-            {providerId === 'ovms' ? (
-              <ProviderModelDownload providerId={providerId} disabled={toolbarDisabled} />
-            ) : (
-              <ProviderModelAdd providerId={providerId} disabled={toolbarDisabled} />
-            )}
-          </ButtonGroup>
+          <>
+            {showToolbarModelCheck ? <ProviderModelCheck /> : null}
+            <ButtonGroup className={modelListClasses.toolbarButtonGroup}>
+              <ProviderModelPullReconcile
+                providerId={providerId}
+                disabled={toolbarDisabled}
+                guideVersion={modelPullGuideVersion}
+              />
+              {providerId === 'ovms' ? (
+                <ProviderModelDownload providerId={providerId} disabled={toolbarDisabled} />
+              ) : (
+                <ProviderModelAdd providerId={providerId} disabled={toolbarDisabled} />
+              )}
+            </ButtonGroup>
+          </>
         )}
       />
     </>

@@ -77,6 +77,7 @@ import {
 import { isDataApiNotFoundError } from '@shared/data/api/errors'
 import type { JobSnapshot } from '@shared/data/api/schemas/jobs'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { isCodexProviderId } from '@shared/data/presets/codex'
 import { type Assistant } from '@shared/data/types/assistant'
 import type { CleanupPolicy, FileEntry } from '@shared/data/types/file'
 import type { ImageGenerationMode, ListedModels } from '@shared/data/types/model'
@@ -1661,7 +1662,11 @@ export class AiService extends BaseService {
       agent.generate(
         request.prompt ? { prompt: request.prompt } : { messages: messages ?? [] },
         signal,
-        mode === 'stream' && model.supportsStreaming === false ? 'generate' : mode,
+        isCodexProviderId(provider.id)
+          ? 'stream'
+          : mode === 'stream' && model.supportsStreaming === false
+            ? 'generate'
+            : mode,
         onTextDelta
       )
     )
@@ -2442,9 +2447,17 @@ export class AiService extends BaseService {
           prompt: 'hi',
           reasoningEffort: useServerReasoningDefault ? undefined : ('none' as const)
         }
+        // A health check measures one credential against one model: no retries, and no
+        // cross-model fallback, or a working fallback would report a signed-out provider as
+        // reachable and persist it as enabled.
+        const singleShotRequest = {
+          ...textRequest,
+          allowCallerFallbacks: false,
+          requestOptions: { ...textRequest.requestOptions, maxRetries: 0 }
+        }
         probe = model.supportsStreaming
-          ? this.generateTextWithMode(textRequest, [], 'stream')
-          : this.generateText(textRequest)
+          ? this.generateTextWithMode(singleShotRequest, [], 'stream')
+          : this.generateText(singleShotRequest)
       }
 
       await Promise.race([probe, aborted])

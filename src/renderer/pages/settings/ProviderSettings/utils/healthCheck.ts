@@ -13,7 +13,7 @@ import {
   isSpeechToTextModel,
   isTextToSpeechModel
 } from '@shared/utils/model'
-import { isLoginBasedProvider } from '@shared/utils/provider'
+import { isExternalCliProvider, isLoginBasedProvider } from '@shared/utils/provider'
 
 import type {
   ApiKeyWithStatus,
@@ -48,6 +48,25 @@ export function getModelCheckCredentialPolicy(
   }
 
   return { canSelectApiKey: true, requiresApiKey: provider.authOptional !== true }
+}
+
+/**
+ * External-CLI providers (e.g. Claude Code) hold no app-side credential, so the
+ * ordinary API probe cannot test their models. Never offer it for them.
+ */
+export function canRunApiModelCheck(provider: Pick<Provider, 'authMethods'> | undefined): boolean {
+  return provider !== undefined && !isExternalCliProvider(provider)
+}
+
+/**
+ * Fired when a provider's OAuth session changes (sign-in, sign-out, account switch).
+ * Health-check results are per credential, so a session change invalidates them the
+ * same way an API-key edit does.
+ */
+export const OAUTH_SESSION_CHANGED_EVENT = 'provider-oauth-session-changed'
+
+export function notifyOAuthSessionChanged(providerId: string): void {
+  window.dispatchEvent(new CustomEvent(OAUTH_SESSION_CHANGED_EVENT, { detail: { providerId } }))
 }
 
 export function resolveModelCheckCredentials(
@@ -241,8 +260,12 @@ export async function checkApi(
   options?: { keyId?: string; apiKey?: string; timeout?: number; signal?: AbortSignal }
 ): Promise<{ latency: number }> {
   options?.signal?.throwIfAborted()
+  // An empty key is not a credential: sending `''` makes main resolve an override that matches
+  // no stored key, so bearer-key providers (Bedrock) fall back to another auth route instead of
+  // the credential the user saved. Omit the override so provider authentication is used.
+  const apiKeyOverride = options?.apiKey?.trim() || undefined
   return await ipcApi.request('ai.provider.model.check', {
-    apiKeyOverride: options?.apiKey,
+    apiKeyOverride,
     ...(options?.keyId ? { keyId: options.keyId } : {}),
     uniqueModelId,
     timeout: options?.timeout ?? 15000
