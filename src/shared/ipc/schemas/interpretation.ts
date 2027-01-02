@@ -1,17 +1,18 @@
 import * as z from 'zod'
 
-import type {
-  CaptionPlace,
-  CaptionWindowPlacement,
-  InterpretationCaptureRequest,
-  InterpretationEngineInfo,
-  InterpretationMicrophoneState,
-  InterpretationModelChoice,
-  InterpretationSessionEvent,
-  InterpretationSessionState,
-  InterpretationSnapshot,
-  InterpretationTranscript,
-  InterpretationTranscriptItem
+import {
+  type CaptionPlace,
+  type CaptionWindowPlacement,
+  type InterpretationCaptureRequest,
+  type InterpretationEngineInfo,
+  type InterpretationMicrophoneState,
+  type InterpretationModelChoice,
+  type InterpretationSessionEvent,
+  type InterpretationSessionState,
+  type InterpretationSnapshot,
+  type InterpretationTranscript,
+  type InterpretationTranscriptItem,
+  MAX_SPEAKER_NAME_LENGTH
 } from '@shared/ai/interpretation'
 
 import { defineRoute } from '../define'
@@ -74,7 +75,10 @@ export const interpretationRequestSchemas = {
    * Every window receives `speaker`. Refused for a speaker that has no caption.
    */
   'ai.interpretation.session.rename_speaker': defineRoute({
-    input: session.extend({ speakerId: z.string().min(1).max(256), name: z.string().trim().max(64) }),
+    input: session.extend({
+      speakerId: z.string().min(1).max(256),
+      name: z.string().trim().max(MAX_SPEAKER_NAME_LENGTH)
+    }),
     output: z.void()
   }),
   /** Kept transcripts of sessions that have ended, latest first. */

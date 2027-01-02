@@ -75,6 +75,8 @@ export interface CaptionText {
   readonly tentative: string
 }
 
+export const MAX_SPEAKER_NAME_LENGTH = 64
+
 export interface CaptionSpeaker {
   /** Stable within one session. */
   readonly id: string

@@ -16,7 +16,7 @@ import { ipcApi } from '@renderer/ipc'
 import { openRoute } from '@renderer/services/mainWindowNavigation'
 import { isLinux } from '@renderer/utils/platform'
 import { cn } from '@renderer/utils/style'
-import type { CaptionSegment, InterpretationSessionState } from '@shared/ai/interpretation'
+import type { CaptionSegment, CaptionSpeaker, InterpretationSessionState } from '@shared/ai/interpretation'
 import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 import { pairOf } from '@shared/utils/interpretationSetup'
 
@@ -24,6 +24,7 @@ import { CaptionEndCard } from './CaptionEndCard'
 import { CaptionNoticeBar, useCaptionMessage } from './CaptionNoticeBar'
 import { type CaptionPanel, CaptionToolbar } from './CaptionToolbar'
 import { CaptionTranscript } from './CaptionTranscript'
+import { SpeakerNameBar } from './SpeakerNameBar'
 import { useCaptionPlacement } from './useCaptionPlacement'
 import { SEE_THROUGH, useClickThrough } from './useClickThrough'
 import { useToolbarVisible } from './useToolbarVisible'
@@ -61,6 +62,7 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const { panel, setPanel, needsRoom } = useCaptionPanel()
   const toolbar = useToolbarVisible()
   const transcript = useTranscriptPanel(content)
+  const naming = useSpeakerNaming(content)
   const showsToolbar = toolbar.visible || panel !== undefined || transcript.open || state.phase === 'paused'
   // Set once someone reaches the toolbar, so that the window is large enough before a tooltip opens.
   const [reached, setReached] = useState(false)
@@ -100,7 +102,18 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
   const ignore = (error: unknown) => logger.warn('The session changed before a command reached it', error as Error)
   const refuse = (error: unknown) => setRefusal(refusalReason(error))
 
-  const strip = showsToolbar ? (
+  const strip = naming.speaker ? (
+    <SpeakerNameBar
+      key={naming.speaker.id}
+      speaker={naming.speaker}
+      onSave={(name) => {
+        naming.close()
+        const input = { sessionId, speakerId: naming.speaker!.id, name }
+        void ipcApi.request('ai.interpretation.session.rename_speaker', input).catch(ignore)
+      }}
+      onClose={naming.close}
+    />
+  ) : showsToolbar ? (
     <CaptionToolbar
       session={session}
       state={state}
@@ -168,7 +181,15 @@ const CaptionWindowContent: FC<{ session: CaptionSession; state: ActiveState }> 
           <div
             className="rounded-xl"
             style={{ background: style.background, padding: `${metrics.paddingY}px ${metrics.paddingX}px` }}>
-            <CaptionFlow segments={session.segments} style={style} metrics={metrics} />
+            <CaptionFlow
+              segments={session.segments}
+              style={style}
+              metrics={metrics}
+              onNameSpeaker={(speaker) => {
+                setPanel(undefined)
+                naming.open(speaker)
+              }}
+            />
           </div>
         )}
       </div>
@@ -229,17 +250,46 @@ function useCaptionPanel() {
   return { panel, setPanel, needsRoom }
 }
 
-/** Closing it hands the focus back to the button that opened it, or to the captions if that is gone. */
+/** Hands the focus back to the button that opened something, or to the captions if that is gone. */
+function useOpener(captions: RefObject<HTMLElement | null>) {
+  const opener = useRef<Element>(null)
+  return {
+    remember: () => {
+      opener.current = document.activeElement
+    },
+    focus: () => {
+      if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
+      else captions.current?.focus()
+    }
+  }
+}
+
 function useTranscriptPanel(captions: RefObject<HTMLElement | null>) {
   const [open, setOpen] = useState(false)
-  const opener = useRef<Element>(null)
+  const opener = useOpener(captions)
   return {
     open,
     toggle: () => {
-      if (!open) opener.current = document.activeElement
-      else if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus()
-      else captions.current?.focus()
+      if (open) opener.focus()
+      else opener.remember()
       setOpen(!open)
+    }
+  }
+}
+
+/** The speaker whose name is being typed. Their label may have gone by the time it is done. */
+function useSpeakerNaming(captions: RefObject<HTMLElement | null>) {
+  const [speaker, setSpeaker] = useState<CaptionSpeaker>()
+  const opener = useOpener(captions)
+  return {
+    speaker,
+    open: (named: CaptionSpeaker) => {
+      opener.remember()
+      setSpeaker(named)
+    },
+    close: () => {
+      opener.focus()
+      setSpeaker(undefined)
     }
   }
 }

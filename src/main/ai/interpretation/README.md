@@ -94,9 +94,11 @@ its limits and why no voice is stored.
 instead of counting. A caption without a `speaker` is one where nobody knows who spoke: say nothing rather than guess.
 
 `session.rename_speaker` names a speaker in all captions, also in later ones, until the text is deleted. An empty name
-brings back what was known before: the engine's name for them, or else the number. Main-process code that finds out who
-speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the service numbers new speakers and keeps the label when
-the engine corrects the text. Without a `speakerId` the call takes the label back.
+brings back what was known before: the engine's name for them, or else the number. In the caption window, a click on a
+label opens `SpeakerNameBar.tsx` in the place of the toolbar, because the caption itself may leave while somebody types.
+
+Main-process code that finds out who speaks calls `labelSpeaker(sessionId, segmentId, speakerId)`; the service numbers
+new speakers and keeps the label when the engine corrects the text. Without a `speakerId` the call takes the label back.
 
 `InterpretationSpeakerService` does that for engines whose `getInfo().speakers` is false, if
 `feature.interpretation.speakers.enabled` is on and the speaker model is installed when the session starts. The switch
@@ -144,6 +146,9 @@ owns the rules. Each session has a folder named by its ID, outside everything th
 - The last gap of a session can become known a moment after its end, even when the next session has started. The
   service stores it at once (`onLateGap`) and sends `transcript.changed` again, so what was read right after the end
   may lack it.
+- Who spoke, and their name, can also become known after the end. The service stores each `speaker` event from then on
+  at once too. A file holds the ID, number and name of a speaker and how certain it is, and nothing about their voice.
+  Older files have no number; reading one counts its speakers in the order of their captions.
 - `interpretation.transcript.result` in the shared cache says whether the last session could be stored. After a problem,
   `transcript.retry` tries again; so does the service, once a minute. `useTranscriptKeeping` turns it, together with
   the preference, into what the closing card and the transcript page say.

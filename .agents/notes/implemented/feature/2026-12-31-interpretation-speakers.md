@@ -127,6 +127,8 @@ Whoever puts the model on a server of ours or into an installer later has to inc
 | The model fails, or falls 30 s behind | No more labels in this session. Those of complete captions stay, early ones are taken back. | The next session loads it again |
 | Stop | While `stopping`, the model can finish labels using audio already accepted, within the existing stop window. The remaining work is cancelled when that window closes. | None needed |
 | The session ends in any way | Cancel remaining speaker work and confirm the process has exited before publishing `stopped` or `failed`. On failure, cancel immediately. Confirmed labels stay and unconfirmed labels are taken back. | None needed |
+| An already determined label, a retraction or a manual name arrives after the session ended | Save the kept transcript again immediately | None needed |
+| The label of a speaker leaves the screen while somebody types their name | The name can still be saved, because it is typed in the place of the toolbar | None needed |
 | The text of a session is deleted, or a new session starts | Names, numbers and labels are gone with it | None |
 
 After a failure the voices heard so far are unknown. A new start would give a second number to the same person, so there is none.
@@ -159,17 +161,19 @@ After a failure the voices heard so far are unknown. A new start would give a se
 2. **Speaker model.** A new task `diarization` with `nemotron-3-diarization-q4` in the model catalog, from Hugging Face and ModelScope. `DiarizationInferenceService` opens one stream at a time. The glue between the pieces of sound follows the one in sherpa-onnx.
 3. **Numbers.** The session service offers its sound and captions to further listeners. `InterpretationSpeakerService` runs the model, labels a caption as soon as one voice is clear for a second, and checks it again when the caption is complete. If no voice is clear then, or the model can no longer check it, the early label is taken back, also in stored and copied text. The preference belongs to this step.
 4. **Cuts.** An engine may offer `beginTurn()`, which tells it when another voice began. The local engine then ends its clause at the nearest word. An engine without it is not told.
+5. **Names.** A label in the caption window is a button. It opens a field in the place of the toolbar, because captions move on while somebody types. The number stays the placeholder, and an empty name brings it back. What becomes known after the end is stored with a kept transcript at once, because the next session replaces the text in memory.
 
 The switch is off at first, because telling voices apart is a choice that people should make themselves. Until the settings page has it, nothing changes for anybody.
 
 ## Compatibility and migration
 
-One preference is added, and no stored data changes. `CaptionSpeaker` gains a number, which the session service sets, so engines stay as they are. Windows that ignore the new event show what they show today. Whoever keeps transcripts has to take over the event as well, and stores numbers and names but nothing about voices.
+One preference is added. `CaptionSpeaker` gains a number, which the session service sets, so engines stay as they are. Kept transcripts store it too. A transcript from before has none, so whoever reads it counts its speakers in the order of their captions, as windows did then. Windows that ignore the new event show what they show today. Whoever keeps transcripts has to take over the event as well, and stores numbers and names but nothing about voices.
 
 ## Consequences
 
 - Once the preference is on and the model is installed, captions of the local engine say who speaks. Until then they look as before.
-- No page shows the switch yet, and people cannot type a name yet. The preference and the route exist; the settings page and the caption window need a place for them.
+- No page shows the switch yet. The preference exists; the settings page needs a place for it.
+- People name a speaker while the captions are on the screen. Once the session has ended, its transcript shows the names but offers no way to change them.
 - **One person can get two numbers.** In R8008, one of three people got a second number near the end. Giving both the same name repairs it.
 - **Headsets do not prevent mistakes.** In IS1009a, 8.7% of the speech went to a wrong number with headsets, more than in the same room with one microphone (2.6%). In the other four headset recordings it was at most 0.8%.
 - **Difficult rooms mix voices up more often.** 4.6% of the speech in ES2004a and 2.6% in IS1009a and R8008 went to a wrong number.
@@ -186,7 +190,7 @@ The recorded runs used the production session, speaker and model services and th
 
 - AC1 — `InterpretationSessionService.test.ts`, `captionSession.test.tsx`: a label on a caption that was shown, a later revision that keeps it, a label that is taken back, and windows that open in the middle
 - AC2 — `InterpretationSessionService.test.ts`, `CaptionWindow.test.tsx`: numbers in the order of being told apart, also after a late label for an earlier caption
-- AC3 — `InterpretationSessionService.test.ts`, `CaptionWindow.test.tsx`: a name for earlier and later captions and after the end, in copied text, taken away again, and refused for an unknown speaker
+- AC3 — `InterpretationSessionService.test.ts`, `CaptionWindow.test.tsx`: a name for earlier and later captions and after the end, in copied text, taken away again, and refused for an unknown speaker; typed in the caption window with the mouse and the keyboard, also after the label has left the screen
 - AC4 — `CaptionWindow.test.tsx`: a late label on a finished caption that is still on the screen
 - AC5 — `modelBundles.test.ts`, `DiarizationInferenceService.test.ts`, `LocalModelService.test.ts`, and a recorded run that installed the two model files with the real installer and ran it beside recognition
 - AC6 — `InterpretationSpeakerService.test.ts`, `SpeakerRun.test.ts`: engines with and without labels, unclear and shared captions, early labels that the complete caption does not confirm, and the switch before and during a session
@@ -195,3 +199,4 @@ The recorded runs used the production session, speaker and model services and th
 - AC9 — `VoiceTurns.test.ts`, `clauses.test.ts`, `LocalEngineRun.test.ts`: changes of voice, interjections, and no lost or repeated word wherever a change is and whenever it becomes known
 - AC10 — recorded runs of three meetings with 1,701 captions: 87.4% right, 2.3% wrong, 10.3% without a speaker, counted from the recorded labels with the three unconfirmed ones taken back; at normal speed 95% of the final labels were known within 0.7 seconds after the caption was complete
 - AC11 — `DiarizationInferenceService.test.ts` uses a process adapter to verify a pre-ready exit, one CPU attempt, CPU use in later sessions, the circuit breaker, and recovery after removal. `LocalModelsSection.test.tsx` verifies the recovery instruction in Settings.
+- Kept transcripts — `InterpretationTranscriptService.test.ts`: a label and a name that come after the end, a later gap that leaves them in place, nothing about voices in the file, a file from before speakers had numbers, and nothing that comes back after the text was deleted

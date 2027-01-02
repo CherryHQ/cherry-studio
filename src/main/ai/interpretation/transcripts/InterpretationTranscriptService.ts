@@ -71,6 +71,12 @@ export class InterpretationTranscriptService extends BaseService {
     const sessions = application.get('InterpretationSessionService')
     this.registerDisposable(sessions.onStateChanged((state) => this.follow(state)))
     this.registerDisposable(sessions.onLateGap((late) => this.addLateGap(late)))
+    this.registerDisposable(
+      sessions.onSessionEvent(({ type }) => {
+        // At once, because the next session replaces what is in memory.
+        if (type === 'speaker' && !this.current?.active) this.save()
+      })
+    )
     this.registerDisposable(sessions.onTextDropped((sessionId) => this.leaveMemory(sessionId)))
     this.registerDisposable(
       application.get('PreferenceService').subscribeChange(KEEP, (keep) => {

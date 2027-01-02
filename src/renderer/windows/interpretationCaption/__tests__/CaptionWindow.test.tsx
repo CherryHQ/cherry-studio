@@ -201,6 +201,98 @@ describe('CaptionWindow', () => {
     expect(announced()).toBe('你好')
   })
 
+  describe('naming a speaker', () => {
+    const said = (id: string, speaker: CaptionSpeaker) =>
+      segment(id, 1, `${id}.`, { speaker, translation: zh('好。'), final: true })
+    const label = (name: string) => within(screen.getByRole('list')).getByRole('button', { name })
+    const input = () => screen.queryByRole('textbox')
+    const names = () => captionIpc.requestsTo('ai.interpretation.session.rename_speaker')
+    const captions = () => screen.getByRole('group', { name: 'Live captions' })
+
+    it('asks for the name in the place of the toolbar and hands the focus back to the label', async () => {
+      await open(snapshot('running', { segments: [said('a', GUEST)] }))
+      await userEvent.click(label('Speaker 2'))
+      expect(input()).toHaveFocus()
+      expect(input()).toHaveAccessibleName('Name of Speaker 2')
+      expect(screen.queryByRole('toolbar')).not.toBeInTheDocument()
+
+      await userEvent.keyboard(' Anna {Enter}')
+      expect(names()).toEqual([{ sessionId: SESSION, speakerId: 's2', name: 'Anna' }])
+      expect(input()).not.toBeInTheDocument()
+      expect(label('Speaker 2')).toHaveFocus()
+      expect(screen.getByRole('toolbar')).toBeVisible()
+    })
+
+    it('starts with the name so far, and an empty one takes it away', async () => {
+      await open(snapshot('running', { segments: [said('a', ADA), said('b', GUEST)] }))
+      await userEvent.click(label('Speaker 2'))
+      await userEvent.click(label('Ada?'))
+      expect(input()).toHaveValue('Ada')
+      await userEvent.clear(input()!)
+      await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+      expect(names()).toEqual([{ sessionId: SESSION, speakerId: 's3', name: '' }])
+    })
+
+    it('stays while people look at another window, and closes without a change', async () => {
+      await open(snapshot('running', { segments: [said('a', GUEST)] }))
+      await userEvent.click(label('Speaker 2'))
+      await userEvent.keyboard('An')
+      fireEvent.blur(window)
+      await send({ type: 'segment', segment: said('b', LIN) })
+      expect(input()).toHaveValue('An')
+
+      // The input method takes its own text back first.
+      fireEvent.keyDown(input()!, { key: 'Escape', isComposing: true })
+      expect(input()).toBeVisible()
+      await userEvent.keyboard('{Escape}')
+      expect(input()).not.toBeInTheDocument()
+      expect(names()).toEqual([])
+    })
+
+    it('keeps what is typed when the only label of that speaker is taken back', async () => {
+      await open(snapshot('running', { segments: [said('a', GUEST)] }))
+      await userEvent.click(label('Speaker 2'))
+      await userEvent.keyboard('An')
+      await send({ type: 'speaker', segmentIds: ['a'] })
+      expect(groups()).toEqual(['a.好。'])
+      await userEvent.keyboard('na{Enter}')
+      expect(names()).toEqual([{ sessionId: SESSION, speakerId: 's2', name: 'Anna' }])
+      expect(captions()).toHaveFocus()
+    })
+
+    describe('whose label leaves the screen', () => {
+      // jsdom has no layout: every text is one line high, so new captions push the first one out.
+      beforeEach(() => void vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(30))
+      afterEach(() => void vi.restoreAllMocks())
+
+      const leave = async () => {
+        for (const id of ['b', 'c', 'd', 'e', 'f']) await send({ type: 'segment', segment: said(id, LIN) })
+        await waitFor(() => expect(groups()).not.toContain('Speaker 2a.好。'), { timeout: 5_000 })
+      }
+
+      it('hands the focus to the captions once the name is saved', async () => {
+        await open(snapshot('running', { segments: [said('a', GUEST)] }))
+        await userEvent.click(label('Speaker 2'))
+        await leave()
+        await userEvent.keyboard('Anna{Enter}')
+        expect(names()).toEqual([{ sessionId: SESSION, speakerId: 's2', name: 'Anna' }])
+        expect(captions()).toHaveFocus()
+      })
+
+      it('keeps the keyboard in the window when that label had the focus', async () => {
+        await open(snapshot('running', { segments: [said('a', GUEST)] }))
+        act(() => label('Speaker 2').focus())
+        await leave()
+        expect(captions()).toHaveFocus()
+      })
+    })
+
+    it('offers nothing where nobody knows who spoke', async () => {
+      await open(snapshot('running', { segments: [segment('a', 1, 'Hi.', { final: true })] }))
+      expect(within(screen.getByRole('list')).queryByRole('button')).not.toBeInTheDocument()
+    })
+  })
+
   describe('states', () => {
     it.each([
       ['starting', {}, 'Getting ready…'],
