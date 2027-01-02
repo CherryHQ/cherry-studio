@@ -646,6 +646,41 @@ it('renders the prefixed material icon for a workbench file tab', async () => {
   expect(fileTab.querySelector('[data-icon]')).toHaveAttribute('data-icon', 'material-icon-theme:readme')
 })
 
+it('clears the docking hint when terminal find takes focus and keeps it dismissed after closing find', async () => {
+  resources = [{ ...original, cleanup: 'confirmed', process: { kind: 'exited', exitCode: 0, signal: null } }]
+  mockPreferenceState.set('agent.workbench.hints', {
+    launcherHintDismissed: true,
+    terminalDockHintDismissed: false,
+    hasMovedDock: false,
+    tipsDisabled: false,
+    seenToolIds: ['files', 'changes', 'browser', 'terminal', 'trace']
+  })
+  const request = window.api.ipcApi.request
+  window.api.ipcApi.request = vi.fn(async (route, payload) =>
+    route === 'terminal.read'
+      ? { ok: true, data: { output: 'searchable terminal output', next: 25, truncated: false } }
+      : request(route, payload)
+  )
+  const user = userEvent.setup()
+  mount()
+  await screen.findByRole('tab', { name: 'zsh 1' })
+  await user.click(screen.getByTestId('workbench-pin-terminal'))
+  expect(await screen.findByTestId('workbench-terminal-dock-hint')).toBeVisible()
+  const output = screen.getByLabelText(t('terminal.output'))
+  output.tabIndex = 0
+  await user.click(output)
+  expect(screen.getByTestId('workbench-terminal-dock-hint')).toBeVisible()
+  await user.keyboard('{Control>}f{/Control}')
+  const input = within(await screen.findByRole('search')).getByRole('textbox')
+  expect(input).toHaveFocus()
+  await waitFor(() => expect(screen.queryByTestId('workbench-terminal-dock-hint')).not.toBeInTheDocument())
+  await user.type(input, 'searchable')
+  expect(input).toHaveValue('searchable')
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('search')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('workbench-terminal-dock-hint')).not.toBeInTheDocument()
+})
+
 it('distinguishes a read-only attachment from an editable file at the same physical path', async () => {
   const user = userEvent.setup()
   mount({ attachment: true })
