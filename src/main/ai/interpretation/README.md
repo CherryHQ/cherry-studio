@@ -152,7 +152,9 @@ counters moving so lost audio is reported as an `audio-lost` gap.
 
 ## React in the main process
 
-`onStateChanged` fires with every state that windows receive. It carries no captions.
+`onStateChanged` fires with every state that windows receive. It carries no captions. `onTextDropped` names a session
+once its text is gone from memory, because it was cleared or the next session began. Whatever was made from that text
+has to go as well.
 
 ## Add an engine
 
@@ -208,3 +210,32 @@ await window.api.ipcApi.request('ai.interpretation.session.start', {
   directions: [{ source: 'zh', target: 'en' }, { source: 'en', target: 'zh' }]
 })
 ```
+
+## Minutes of a session
+
+`InterpretationMinutesService` turns the text of a session that has ended into minutes. The
+[minutes Spec](../../../../.agents/notes/proposed/feature/2026-12-31-smart-minutes.md) owns the rules. Types are in
+`src/shared/ai/interpretationMinutes.ts`. There are no routes yet; they come with the page.
+
+1. Show `getReceiver()` before the first run: the model, the service, its address, and whether the text leaves this
+   computer.
+2. Call `start` with the ID of the session, the options and the `id` of that receiver. Set `confirm` only if the
+   person has just agreed. A run that does not begin throws a `MinutesRefusedError`, and nothing was sent.
+3. Follow `onStateChanged`. `failed` and `cancelled` can have `minutes` as well. Name their `missing` stretches, and
+   offer `retry`, which sends only those.
+
+The service reads the text itself and never takes it from a caller: from memory while it is there, and otherwise with
+`InterpretationTranscriptService.read`. Finished minutes are read with `readMinutes`. [`MinutesStore`](minutes/MinutesStore.ts)
+keeps them, and those they replaced, as `minutes.json` in the folder of their transcript. It never creates that folder.
+Without it, minutes stay in memory until the transcript is stored or its text is gone.
+
+`InterpretationTranscriptService.onDeleted` is the only signal that a text is gone. It stops a run for it and deletes its
+minutes. Switching the plugin off stops a run as well, but leaves what is kept.
+
+Everything in [`minutes`](minutes) that writes and checks is a plain function. `writeMinutes.ts` leads through it:
+`planParts` splits, `minutesRequest` asks, `readAnswer` reads, `checkPoints` checks, `correctLines` asks once more, and
+`mergeParts` joins. Only `minutesModel.ts` reaches a model. Its requests keep `maxRetries: 0`, because any other number
+lets a failed request move on to a fallback model of another service.
+
+A new rule for what a point may say belongs into `checkPoints.ts`, so that corrected and merged points follow it, too.
+Errors of a request can hold its text, so never log one; log its reason.
