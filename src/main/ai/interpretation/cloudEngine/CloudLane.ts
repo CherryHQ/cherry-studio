@@ -290,12 +290,7 @@ export class CloudLane {
     this.held.dropBefore(fromMs)
     this.makeRoom()
     if (!this.open.size) return
-    for (const { utterance } of this.open.values()) {
-      const words = fixedOf(utterance.words ?? [])
-      const endMs = words.at(-1)?.endMs ?? utterance.startMs
-      const original = textOf(words)
-      this.listener.utterance({ ...utterance, endMs, words, original, originalState: 'complete' })
-    }
+    for (const { utterance } of this.open.values()) this.closeFixed(utterance)
     this.open.clear()
     this.answeredMs = this.held.startMs ?? fromMs
     if (this.answeredMs > fromMs) this.lost = span(this.lost, { fromMs, toMs: this.answeredMs })
@@ -314,6 +309,11 @@ export class CloudLane {
       // The next link must not hear any of these words again.
       const captionedMs = wordsOf(utterance) ? lastWords.toMs : startMs
       const spokenUntilMs = utterance.endMs ?? Math.max(captionedMs, this.answeredMs ?? 0)
+      if (this.service.translator && !isHeard) {
+        const endMs = this.closeFixed(utterance)
+        missed = span(missed, { fromMs: endMs, toMs: spokenUntilMs })
+        continue
+      }
       const surelyUntilMs = this.surelyHeardUntil(open)
       const lastWordMs = surelyUntilMs > startMs ? surelyUntilMs : lastWords.toMs
       const endMs = isHeard ? spokenUntilMs : original ? Math.min(lastWordMs, spokenUntilMs) : startMs
@@ -331,6 +331,13 @@ export class CloudLane {
     }
     this.open.clear()
     return missed
+  }
+
+  private closeFixed(utterance: Utterance): number {
+    const words = fixedOf(utterance.words ?? [])
+    const endMs = words.at(-1)?.endMs ?? utterance.startMs
+    this.listener.utterance({ ...utterance, endMs, words, original: textOf(words), originalState: 'complete' })
+    return endMs
   }
 
   /**

@@ -29,6 +29,7 @@ export class CloudEngineRun implements InterpretationEngineRun {
     private readonly service: CloudService
   ) {
     this.directions = request.directions
+    void service.translator?.unavailable.then(() => this.fail('translation_unavailable'))
   }
 
   /** Rejects when the service cannot be used. */
@@ -60,11 +61,16 @@ export class CloudEngineRun implements InterpretationEngineRun {
   async stop(): Promise<void> {
     this.stopping = true
     this.finishCurrent()
-    await Promise.all([...this.finishing].map((stretch) => stretch.stop(STOP_LIMIT_MS)))
+    try {
+      await Promise.all([...this.finishing].map((stretch) => stretch.stop(STOP_LIMIT_MS)))
+    } finally {
+      this.service.translator?.dispose()
+    }
   }
 
   /** The session ends with this, so what is missing comes first. During a stop, the service may still finish. */
   private fail(reason: InterpretationErrorReason): void {
+    this.service.translator?.dispose()
     if (!this.stopping) for (const stretch of [...this.finishing, this.current]) stretch?.giveUp()
     this.request.emit({ type: 'failed', reason })
   }

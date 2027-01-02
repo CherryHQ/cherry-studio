@@ -56,7 +56,12 @@ describe('a lane whose service only recognises', () => {
       [ZH_EN, EN_ZH],
       {
         // Lanes only ask whether there is one.
-        translator: { translate: async () => '', afterFailure: () => 'skip' },
+        translator: {
+          translate: async () => '',
+          afterFailure: () => 'skip',
+          unavailable: Promise.withResolvers<void>().promise,
+          dispose: () => {}
+        },
         open: (directions, ...rest) =>
           openQwenAsrLink(
             { url: service.url, key: KEY },
@@ -205,7 +210,7 @@ describe('a lane whose service only recognises', () => {
     ])
   })
 
-  it('keeps all words when nothing can be sent again, and reports what came after them', async () => {
+  it('keeps the fixed words on an interrupted finish and reports the rest', async () => {
     await listen(3_000)
     service.latest.hears(1, 'see you then', [
       ['see', 200, 500, true],
@@ -217,11 +222,11 @@ describe('a lane whose service only recognises', () => {
     await settleNetwork()
     service.latest.drop()
     await finished
-    expect(captions()).toEqual([{ original: 'see you then', originalState: 'complete', startMs: 200, endMs: 1_400 }])
-    expect(log).toEqual(['up', 'connection-lost 1400-3000'])
+    expect(captions()).toEqual([{ original: 'see', originalState: 'complete', startMs: 200, endMs: 500 }])
+    expect(log).toEqual(['up', 'connection-lost 500-3000'])
   })
 
-  it('ends an open sentence with all its words when the service takes too long', async () => {
+  it('reports the open sentence as missing when the service never fixes its words', async () => {
     await listen(2_000)
     service.latest.hears(1, '再见', [['再见', 1_000, 1_800]])
     await settleNetwork()
@@ -229,7 +234,7 @@ describe('a lane whose service only recognises', () => {
     await settleNetwork()
     vi.advanceTimersByTime(4_000)
     await finished
-    expect(captions()).toEqual([{ original: '再见', originalState: 'complete', startMs: 1_000, endMs: 1_800 }])
-    expect(log).toEqual(['up', 'not-recognized 1800-2000'])
+    expect(captions()).toEqual([])
+    expect(log).toEqual(['up', 'not-recognized 1000-2000'])
   })
 })
