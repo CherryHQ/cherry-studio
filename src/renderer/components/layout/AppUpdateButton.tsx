@@ -2,11 +2,9 @@ import { CircleArrowUp } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button, Tooltip, type TooltipProps } from '@cherrystudio/ui'
-import { loggerService } from '@logger'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
+import { appUpdateCheckService } from '@renderer/services/AppUpdateCheckService'
 import { cn } from '@renderer/utils/style'
-
-const logger = loggerService.withContext('AppUpdateButton')
 
 export function AppUpdateButton({
   className,
@@ -21,9 +19,7 @@ export function AppUpdateButton({
   if (!appUpdateState.available || !appUpdateState.downloaded || !releaseInfo) return null
 
   const handleUpdateClick = () => {
-    void import('@renderer/components/UpdateDialogPopup')
-      .then(({ default: UpdateDialogPopup }) => UpdateDialogPopup.show({ releaseInfo }))
-      .catch((error) => logger.error('Failed to open update dialog', error as Error))
+    void appUpdateCheckService.presentDownloadedUpdate(releaseInfo)
   }
 
   const updateLabel = t('settings.about.updateAvailable', { version: releaseInfo.version })

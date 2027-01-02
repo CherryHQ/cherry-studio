@@ -20,7 +20,7 @@ Each HTML entry loads its window's `entryPoint.tsx`. A foreground database worke
 
 `prepareWindow.ts` is the shared L1 prologue: `await prepareWindow({ preference: 'all' | [keys] })` initializes i18n and warms the preference cache **before** the first render, so `usePreference` reads saved values on frame one instead of defaults (no theme flash). `main`/`subWindow` warm the full cache (`'all'`, one in-memory IPC fetch); light windows list exactly the keys their first frame reads. `userDataRelocation` is a preboot special case (own i18n, no preferences) and stay standalone. CSS side-effect imports stay per-entry — `selection/toolbar` deliberately omits `index.css` (fonts / markdown / chat styles) to keep the lightest window minimal.
 
-Windows that use the desktop edition on first render set `appEdition: true`. The edition service subscribes before reading the snapshot so it can keep a newer region change. If the snapshot is unavailable, the window starts with the build default and can still receive region changes.
+Windows that use the desktop edition on first render set `appEdition: true`. Every other window still loads the edition in the background without delaying its first render, because its error surfaces link to the edition's download page. The edition service subscribes before reading the snapshot so it can keep a newer region change. If the snapshot is unavailable, the window starts with the build default and can still receive region changes.
 
 ## Window runtime leaf
 

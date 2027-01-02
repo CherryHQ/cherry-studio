@@ -64,7 +64,6 @@ function createController(state: DoctorState) {
       downloadProgress: 0,
       available: false,
       ignore: false,
-      manualCheck: false,
       lastErrorKey: null
     },
     actionError: null,

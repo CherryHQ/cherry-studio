@@ -141,6 +141,15 @@ describe('install-update-available', () => {
     await expect(installUpdateAvailable.run(ctx)).resolves.toEqual({ status: 'pass' })
   })
 
+  it('does not report a release withheld from this installation as an available update', async () => {
+    services.queryUpdateAvailability.mockResolvedValue({
+      currentVersion: '2.0.0',
+      status: 'withheld',
+      version: '2.1.0'
+    })
+    await expect(installUpdateAvailable.run(ctx)).resolves.toEqual({ status: 'pass' })
+  })
+
   it('warns with the available version and an About settings action', async () => {
     services.queryUpdateAvailability.mockResolvedValue({
       currentVersion: '2.0.0',

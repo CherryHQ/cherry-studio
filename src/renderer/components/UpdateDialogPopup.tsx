@@ -16,7 +16,7 @@ import { loggerService } from '@logger'
 import { useAppUpdateState } from '@renderer/hooks/useAppUpdateState'
 import { ipcApi } from '@renderer/ipc'
 import { createPopup, type PopupInjectedProps } from '@renderer/services/popup'
-import { toast } from '@renderer/services/toast'
+import { isAppUpdateRestartRequiredError } from '@shared/ipc/errors/appUpdate'
 
 import { UpgradeReleaseNotes } from './UpgradeReleaseNotes'
 
@@ -31,6 +31,7 @@ type Props = ShowParams & PopupInjectedProps<Record<string, never>>
 const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
   const { t } = useTranslation()
   const [isInstalling, setIsInstalling] = useState(false)
+  const [installError, setInstallError] = useState<string | null>(null)
   const { updateAppUpdateState } = useAppUpdateState()
   useEffect(() => {
     if (releaseInfo) {
@@ -40,25 +41,25 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
 
   const handleInstall = async () => {
     setIsInstalling(true)
+    setInstallError(null)
     try {
-      // [v2] Removed: Redux persistor flush is no longer needed after v2 data refactoring
-      // await handleSaveData()
-      await ipcApi.request('app.updater.quit_and_install')
+      await ipcApi.request('app.updater.quit_and_install', { version: releaseInfo?.version ?? '' })
       resolve({})
     } catch (error) {
-      logger.error('Failed to save data before update', error as Error)
+      logger.error('Failed to install the downloaded update', error as Error)
       setIsInstalling(false)
-      toast.error(t('update.saveDataError'))
+      setInstallError(
+        t(isAppUpdateRestartRequiredError(error) ? 'update.installRestartRequired' : 'update.installFailed')
+      )
     }
   }
 
   const onCancel = () => {
-    updateAppUpdateState({ manualCheck: false })
     resolve({})
   }
 
   const onIgnore = () => {
-    updateAppUpdateState({ ignore: true, manualCheck: false })
+    updateAppUpdateState({ ignore: true })
     resolve({})
   }
 
@@ -85,6 +86,11 @@ const PopupContainer: React.FC<Props> = ({ releaseInfo, open, resolve }) => {
           {releaseInfo ? <UpgradeReleaseNotes releaseInfo={releaseInfo} /> : t('update.noReleaseNotes')}
         </ScrollArea>
         <Divider className="my-0" />
+        {installError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {installError}
+          </p>
+        ) : null}
         <DialogFooter>
           <Button variant="outline" onClick={onIgnore} disabled={isInstalling}>
             {t('update.later')}
