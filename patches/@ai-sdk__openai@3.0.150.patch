@@ -10,6 +10,19 @@ index aa69e03..47ac441 100644
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
+@@ -945,9 +946,9 @@ type OpenAIResponsesChunk = InferSchema<typeof openaiResponsesChunkSchema>;
+     delta: string;
+ } | {
+     type: "response.function_call_arguments.done";
+-    item_id: string;
+-    output_index: number;
+-    arguments: string;
++    item_id?: string;
++    output_index?: number;
++    arguments?: string;
+ } | {
+     type: "response.custom_tool_call_input.delta";
+     item_id: string;
 @@ -1767,6 +1768,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
@@ -30,6 +43,19 @@ index aa69e03..47ac441 100644
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
+@@ -945,9 +946,9 @@ type OpenAIResponsesChunk = InferSchema<typeof openaiResponsesChunkSchema>;
+     delta: string;
+ } | {
+     type: "response.function_call_arguments.done";
+-    item_id: string;
+-    output_index: number;
+-    arguments: string;
++    item_id?: string;
++    output_index?: number;
++    arguments?: string;
+ } | {
+     type: "response.custom_tool_call_input.delta";
+     item_id: string;
 @@ -1767,6 +1768,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
@@ -780,7 +806,8 @@ index 8f83a60..0605e9f 100644
 -        output_index: import_v425.z.number(),
 +        item_id: import_v425.z.string().optional(),
 +        output_index: import_v425.z.number().optional(),
-         arguments: import_v425.z.string()
+-        arguments: import_v425.z.string()
++        arguments: import_v425.z.string().optional()
        }),
        import_v425.z.object({
 @@ -6418,50 +6487,66 @@ var openaiResponsesChunkSchema = (0, import_provider_utils30.lazySchema)(
@@ -2562,7 +2589,8 @@ index 700ba5f..b006a6f 100644
 -        output_index: z25.number(),
 +        item_id: z25.string().optional(),
 +        output_index: z25.number().optional(),
-         arguments: z25.string()
+-        arguments: z25.string()
++        arguments: z25.string().optional()
        }),
        z25.object({
 @@ -6545,50 +6614,66 @@ var openaiResponsesChunkSchema = lazySchema24(
@@ -3614,6 +3642,19 @@ index 2840809..a2d1959 100644
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
+@@ -1044,9 +1045,9 @@ type OpenAIResponsesChunk = InferSchema<typeof openaiResponsesChunkSchema>;
+     delta: string;
+ } | {
+     type: "response.function_call_arguments.done";
+-    item_id: string;
+-    output_index: number;
+-    arguments: string;
++    item_id?: string;
++    output_index?: number;
++    arguments?: string;
+ } | {
+     type: "response.custom_tool_call_input.delta";
+     item_id: string;
 @@ -1179,6 +1180,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
@@ -3634,6 +3675,19 @@ index 2840809..a2d1959 100644
      logprobs?: number | boolean | undefined;
      parallelToolCalls?: boolean | undefined;
      user?: string | undefined;
+@@ -1044,9 +1045,9 @@ type OpenAIResponsesChunk = InferSchema<typeof openaiResponsesChunkSchema>;
+     delta: string;
+ } | {
+     type: "response.function_call_arguments.done";
+-    item_id: string;
+-    output_index: number;
+-    arguments: string;
++    item_id?: string;
++    output_index?: number;
++    arguments?: string;
+ } | {
+     type: "response.custom_tool_call_input.delta";
+     item_id: string;
 @@ -1179,6 +1180,7 @@ type ResponsesProviderMetadata = {
  type ResponsesReasoningProviderMetadata = {
      itemId: string;
@@ -4384,7 +4438,8 @@ index a78fec1..000029a 100644
 -        output_index: import_v422.z.number(),
 +        item_id: import_v422.z.string().optional(),
 +        output_index: import_v422.z.number().optional(),
-         arguments: import_v422.z.string()
+-        arguments: import_v422.z.string()
++        arguments: import_v422.z.string().optional()
        }),
        import_v422.z.object({
 @@ -6431,50 +6500,66 @@ var openaiResponsesChunkSchema = (0, import_provider_utils29.lazySchema)(
@@ -6166,7 +6221,8 @@ index a957462..7f10fe1 100644
 -        output_index: z22.number(),
 +        item_id: z22.string().optional(),
 +        output_index: z22.number().optional(),
-         arguments: z22.string()
+-        arguments: z22.string()
++        arguments: z22.string().optional()
        }),
        z22.object({
 @@ -6504,50 +6573,66 @@ var openaiResponsesChunkSchema = lazySchema21(
@@ -7550,6 +7606,20 @@ index bb5ee57..f52fb2c 100644
            }),
            z.object({
              type: z.literal('function_call'),
+@@ -1466,10 +1468,10 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
+       z.object({
+         // `name` is documented as required but omitted from live API events:
+         // https://github.com/openai/openai-openapi/issues/545
+         type: z.literal('response.function_call_arguments.done'),
+-        item_id: z.string(),
+-        output_index: z.number(),
+-        arguments: z.string(),
++        item_id: z.string().optional(),
++        output_index: z.number().optional(),
++        arguments: z.string().optional(),
+       }),
+       z.object({
+         type: z.literal('response.custom_tool_call_input.delta'),
 @@ -1500,8 +1502,8 @@ export const openaiResponsesChunkSchema = lazySchema(() =>
          annotation: z.discriminatedUnion('type', [
            z.object({

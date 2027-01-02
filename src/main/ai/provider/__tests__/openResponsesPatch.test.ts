@@ -221,4 +221,74 @@ describe('patched @ai-sdk/open-responses', () => {
       'rs_real'
     ])
   })
+
+  it('preserves accumulated delta arguments when function_call_arguments.done and output_item.done omit arguments', async () => {
+    const chunks = await collect(
+      (
+        await sseModel([
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'Bash', arguments: '' }
+          },
+          { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"cmd":' },
+          { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '"ls"}' },
+          { type: 'response.function_call_arguments.done', item_id: 'fc_1', output_index: 0 },
+          {
+            type: 'response.output_item.done',
+            output_index: 0,
+            item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'Bash', status: 'completed' }
+          },
+          { type: 'response.completed', response: { id: 'resp_1', usage: { input_tokens: 1, output_tokens: 1 } } }
+        ]).doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
+      ).stream
+    )
+
+    expect(chunks.map((chunk) => chunk.type)).not.toContain('error')
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-call',
+        toolCallId: 'call_1',
+        toolName: 'Bash',
+        input: '{"cmd":"ls"}'
+      })
+    )
+  })
+
+  it('applies string arguments when function_call_arguments.done includes arguments', async () => {
+    const chunks = await collect(
+      (
+        await sseModel([
+          {
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'Bash', arguments: '' }
+          },
+          { type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"cmd":"partial"}' },
+          {
+            type: 'response.function_call_arguments.done',
+            item_id: 'fc_1',
+            output_index: 0,
+            arguments: '{"cmd":"pwd"}'
+          },
+          {
+            type: 'response.output_item.done',
+            output_index: 0,
+            item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'Bash', status: 'completed' }
+          },
+          { type: 'response.completed', response: { id: 'resp_1', usage: { input_tokens: 1, output_tokens: 1 } } }
+        ]).doStream({ prompt: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }] })
+      ).stream
+    )
+
+    expect(chunks.map((chunk) => chunk.type)).not.toContain('error')
+    expect(chunks).toContainEqual(
+      expect.objectContaining({
+        type: 'tool-call',
+        toolCallId: 'call_1',
+        toolName: 'Bash',
+        input: '{"cmd":"pwd"}'
+      })
+    )
+  })
 })

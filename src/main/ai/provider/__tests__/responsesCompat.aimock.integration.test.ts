@@ -209,6 +209,173 @@ describe('Responses API protocol compatibility end-to-end (@copilotkit/aimock)',
         message: 'We were unable to start processing within 900s'
       })
     })
+
+    it('completes tool call and keeps preceding text when function_call_arguments.done omits arguments (#31818)', async () => {
+      const fcId = 'fc_0123456789012345678901234567890123'
+      ai.onResponses('compat-fn-done-no-args', [
+        { type: 'response.created', response: { id: 'resp_31818_no_args' } },
+        { type: 'response.output_text.delta', item_id: 'msg_1', delta: 'Opening URL...' },
+        {
+          type: 'response.output_item.added',
+          output_index: 1,
+          item: {
+            type: 'function_call',
+            id: fcId,
+            call_id: 'call_31818_1',
+            name: 'browser_open',
+            arguments: '',
+            status: 'in_progress'
+          }
+        },
+        {
+          type: 'response.function_call_arguments.delta',
+          item_id: fcId,
+          output_index: 1,
+          delta: '{"url":"https://example.com"}'
+        },
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 1,
+          item_id: fcId
+        },
+        {
+          type: 'response.output_item.done',
+          output_index: 1,
+          item: {
+            type: 'function_call',
+            id: fcId,
+            call_id: 'call_31818_1',
+            name: 'browser_open',
+            arguments: '{"url":"https://example.com"}',
+            status: 'completed'
+          }
+        },
+        { type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 20 } } }
+      ])
+
+      const run = await ai.stream({
+        modelId: 'compat-fn-done-no-args',
+        contextOwner: 'caller',
+        tools: {
+          browser_open: tool({
+            description: 'Open URL',
+            inputSchema: z.object({ url: z.string() })
+          })
+        }
+      })
+
+      expect(run.threw).toBeUndefined()
+      expect(run.error).toBeUndefined()
+      expect(run.streamErrorText).toBeUndefined()
+      expect(run.text).toBe('Opening URL...')
+      expect(run.toolCalls).toContainEqual({
+        toolCallId: 'call_31818_1',
+        toolName: 'browser_open',
+        input: { url: 'https://example.com' }
+      })
+    })
+
+    it('keeps working when function_call_arguments.done includes arguments (#31818)', async () => {
+      const fcId = 'fc_0123456789012345678901234567890123'
+      ai.onResponses('compat-fn-done-with-args', [
+        { type: 'response.created', response: { id: 'resp_31818_with_args' } },
+        {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: {
+            type: 'function_call',
+            id: fcId,
+            call_id: 'call_31818_2',
+            name: 'browser_open',
+            arguments: '',
+            status: 'in_progress'
+          }
+        },
+        {
+          type: 'response.function_call_arguments.delta',
+          item_id: fcId,
+          output_index: 0,
+          delta: '{"url":"https://example.com"}'
+        },
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 0,
+          item_id: fcId,
+          arguments: '{"url":"https://example.com"}'
+        },
+        {
+          type: 'response.output_item.done',
+          output_index: 0,
+          item: {
+            type: 'function_call',
+            id: fcId,
+            call_id: 'call_31818_2',
+            name: 'browser_open',
+            arguments: '{"url":"https://example.com"}',
+            status: 'completed'
+          }
+        },
+        { type: 'response.completed', response: { usage: { input_tokens: 10, output_tokens: 20 } } }
+      ])
+
+      const run = await ai.stream({
+        modelId: 'compat-fn-done-with-args',
+        contextOwner: 'caller',
+        tools: {
+          browser_open: tool({
+            description: 'Open URL',
+            inputSchema: z.object({ url: z.string() })
+          })
+        }
+      })
+
+      expect(run.threw).toBeUndefined()
+      expect(run.error).toBeUndefined()
+      expect(run.streamErrorText).toBeUndefined()
+      expect(run.toolCalls).toContainEqual({
+        toolCallId: 'call_31818_2',
+        toolName: 'browser_open',
+        input: { url: 'https://example.com' }
+      })
+    })
+
+    it('surfaces failure when function_call_arguments.done has malformed null arguments (#31818)', async () => {
+      const fcId = 'fc_0123456789012345678901234567890123'
+      ai.onResponses('compat-fn-done-null-args', [
+        { type: 'response.created', response: { id: 'resp_31818_null_args' } },
+        {
+          type: 'response.output_item.added',
+          output_index: 0,
+          item: {
+            type: 'function_call',
+            id: fcId,
+            call_id: 'call_31818_3',
+            name: 'browser_open',
+            arguments: '',
+            status: 'in_progress'
+          }
+        },
+        {
+          type: 'response.function_call_arguments.done',
+          output_index: 0,
+          item_id: fcId,
+          arguments: null
+        }
+      ])
+
+      const run = await ai.stream({
+        modelId: 'compat-fn-done-null-args',
+        contextOwner: 'caller',
+        tools: {
+          browser_open: tool({
+            description: 'Open URL',
+            inputSchema: z.object({ url: z.string() })
+          })
+        }
+      })
+
+      expect(run.error).toMatchObject({ name: 'AI_TypeValidationError' })
+    })
   })
 
   describe('P1: SSE normalizer, non-streaming Agent.generate, Azure & open-responses through Cherry pipeline', () => {
