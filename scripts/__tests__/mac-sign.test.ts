@@ -22,6 +22,8 @@ describe('macOS signing policy', () => {
     expect(entitlements).toMatch(/<key>com\.apple\.security\.device\.audio-input<\/key>\s*<true\s*\/>/)
     expect(builder.mac.extendInfo.NSMicrophoneUsageDescription).toEqual(expect.any(String))
     expect(builder.mac.extendInfo.NSMicrophoneUsageDescription.trim()).not.toBe('')
+    // Without it macOS refuses system sound and never asks.
+    expect(builder.mac.extendInfo.NSAudioCaptureUsageDescription).toMatch(/\S/)
   })
 
   it('declares macOS privacy access required by local MCP servers', () => {

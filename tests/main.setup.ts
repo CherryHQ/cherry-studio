@@ -180,6 +180,7 @@ vi.mock('electron', async () => {
           setPermissionRequestHandler: vi.fn(),
           setPermissionCheckHandler: vi.fn(),
           setDisplayMediaRequestHandler: vi.fn(),
+          setDisplayMediaRequestHandler: vi.fn(),
           setDevicePermissionHandler: vi.fn(),
           protocol: { handle: vi.fn(), unhandle: vi.fn() },
           webRequest: {

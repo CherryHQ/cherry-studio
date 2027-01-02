@@ -26,6 +26,14 @@ export type {
   SpeechPlaybackStartInput,
   SpeechPlaybackStartResult
 } from './SpeechPlaybackService'
+export {
+  answerSystemSoundCheck,
+  checkSystemSound,
+  deliveredFrames,
+  getSystemDefaultOutput,
+  isOwnSoundExcluded,
+  openSystemSound
+} from './systemSound'
 export { readMessageAloud } from './messagePlayback'
 export type { ReadMessageAloudInput } from './messagePlayback'
 export { readTextAloud } from './manualPlayback'
@@ -40,3 +48,10 @@ export {
   subscribeMicrophoneChanges
 } from './microphoneDevices'
 export type { MicrophoneDevice } from './microphoneDevices'
+export {
+  enumerateOutputDevices,
+  resolveOutputDevice,
+  subscribeOutputDevices,
+  UNKNOWN_DEFAULT_OUTPUT
+} from './outputDevices'
+export type { OutputDevice } from './outputDevices'

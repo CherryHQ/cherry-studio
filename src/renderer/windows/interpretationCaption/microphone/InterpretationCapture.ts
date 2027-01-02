@@ -1,10 +1,14 @@
 import {
+  deliveredFrames,
   getSystemDefaultMicrophone,
+  getSystemDefaultOutput,
+  isOwnSoundExcluded,
   microphoneErrorReason,
+  openSystemSound,
   subscribeMicrophoneChanges,
   type MicrophoneDevice
 } from '@renderer/services/voice'
-import type { InterpretationCaptureEvent } from '@shared/ai/interpretation'
+import type { InterpretationCaptureEvent, InterpretationCaptureRequest } from '@shared/ai/interpretation'
 
 const SAMPLE_RATE = 16_000
 const DELIVERY_CHECK_MS = 1_000
@@ -40,32 +44,29 @@ export interface CaptureAudioContext {
 }
 
 export interface InterpretationCaptureDeps {
-  readonly mediaDevices?: Pick<MediaDevices, 'getUserMedia'>
+  readonly mediaDevices?: Pick<MediaDevices, 'getUserMedia' | 'getDisplayMedia'>
   readonly createAudioContext?: () => CaptureAudioContext
   readonly createWorkletNode?: (context: CaptureAudioContext) => CaptureWorkletNode
   readonly loadProcessorUrl?: () => Promise<string>
-  readonly resolveDefaultMicrophone?: () => Promise<MicrophoneDevice | null>
+  /** Of the source: the default microphone, or what the system plays on. */
+  readonly resolveDefaultDevice?: () => Promise<MicrophoneDevice | null>
   readonly subscribeDevices?: (onChange: () => void) => () => void
 }
-
-/** Missing in TypeScript's types. The audio graph hides a track that stopped delivering: it goes on with silence. */
-const deliveredFrames = (track?: MediaStreamTrack) =>
-  (track as { readonly stats?: { readonly deliveredFrames?: number } } | undefined)?.stats?.deliveredFrames
 
 const sameDevice = (a: MicrophoneDevice | null, b: MicrophoneDevice | null) =>
   a?.deviceId === b?.deviceId && a?.label === b?.label
 
 /**
- * Owns one opening of one microphone for the caption window.
+ * Owns one opening of one source for the caption window: a microphone, or what the computer plays.
  * Disables browser gain, noise suppression, and echo cancellation so the main
  * process applies the measured automatic gain without touching system volume.
  */
 export class InterpretationCapture {
-  private readonly mediaDevices: Pick<MediaDevices, 'getUserMedia'>
+  private readonly mediaDevices: Pick<MediaDevices, 'getUserMedia' | 'getDisplayMedia'>
   private readonly createAudioContext: () => CaptureAudioContext
   private readonly createWorkletNode: (context: CaptureAudioContext) => CaptureWorkletNode
   private readonly loadProcessorUrl: () => Promise<string>
-  private readonly resolveDefaultMicrophone: () => Promise<MicrophoneDevice | null>
+  private readonly resolveDefaultDevice: () => Promise<MicrophoneDevice | null>
   private readonly subscribeDevices: (onChange: () => void) => () => void
 
   private context?: CaptureAudioContext
@@ -81,8 +82,7 @@ export class InterpretationCapture {
   private closing?: Promise<void>
 
   constructor(
-    readonly captureId: string,
-    readonly deviceId: string | null,
+    private readonly request: InterpretationCaptureRequest,
     private readonly write: (chunk: Omit<PcmMessage, 'type'>) => Promise<boolean>,
     private readonly onEvent: (event: InterpretationCaptureEvent) => void,
     deps: InterpretationCaptureDeps = {}
@@ -101,8 +101,14 @@ export class InterpretationCapture {
         }))
     this.loadProcessorUrl =
       deps.loadProcessorUrl ?? (async () => (await import('./interpretationCaptureProcessor.ts?worker&url')).default)
-    this.resolveDefaultMicrophone = deps.resolveDefaultMicrophone ?? getSystemDefaultMicrophone
+    this.resolveDefaultDevice =
+      deps.resolveDefaultDevice ??
+      (request.source === 'microphone' ? getSystemDefaultMicrophone : getSystemDefaultOutput)
     this.subscribeDevices = deps.subscribeDevices ?? subscribeMicrophoneChanges
+  }
+
+  private get deviceId(): string | null {
+    return this.request.deviceId
   }
 
   async start(): Promise<void> {
@@ -124,26 +130,25 @@ export class InterpretationCapture {
 
       if (this.deviceId === null) {
         // Before opening, which can take seconds: a default that changes meanwhile has to be noticed.
-        this.currentDefault = await this.resolveDefaultMicrophone()
+        this.currentDefault = await this.resolveDefaultDevice()
         if (this.closed) return
         this.unsubscribeDevices = this.subscribeDevices(() => {
           void this.handleDeviceChange()
         })
       }
 
-      const audio: MediaTrackConstraints = {
-        ...(this.deviceId !== null && { deviceId: { exact: this.deviceId } }),
-        autoGainControl: false,
-        noiseSuppression: false,
-        echoCancellation: false
-      }
-      const stream = await this.mediaDevices.getUserMedia({ audio, video: false })
+      const stream = await this.openStream()
       if (this.closed) {
         this.stopTracks(stream)
         return
       }
       this.stream = stream
 
+      // Without permission for system sound there is no error, only a track that has ended.
+      if (this.endedUnheard()) {
+        this.finishWith({ type: 'denied' })
+        return
+      }
       for (const track of stream.getTracks()) {
         track.onended = () => {
           void this.handleTrackEnded()
@@ -153,7 +158,7 @@ export class InterpretationCapture {
       if (this.deviceId === null) {
         // Without permission the system names no default until the device has opened.
         if (this.currentDefault) await this.handleDeviceChange()
-        else this.currentDefault = await this.resolveDefaultMicrophone()
+        else this.currentDefault = await this.resolveDefaultDevice()
         if (this.closed) return
       }
 
@@ -163,7 +168,7 @@ export class InterpretationCapture {
       node.port.onmessage = ({ data }: MessageEvent<WorkletMessage>) => {
         if (this.closed || data.type !== 'pcm') return
         // Silence from a device that has not delivered yet would pass for its return.
-        if (deliveredFrames(stream.getTracks()[0]) === 0) {
+        if (this.request.source === 'microphone' && deliveredFrames(stream.getTracks()[0]) === 0) {
           node.port.postMessage({ type: 'ack', frames: data.samples.length })
           return
         }
@@ -196,8 +201,15 @@ export class InterpretationCapture {
       const device = stream.getTracks()[0]?.label ?? ''
       // The system's own entry `default` can be any device.
       const deviceId = this.deviceId ?? this.currentDefault?.deviceId
-      this.onEvent({ type: 'opened', device, ...(deviceId && deviceId !== 'default' && { deviceId }) })
-      this.checkDelivery(stream.getTracks()[0])
+      this.onEvent({
+        type: 'opened',
+        device,
+        ...(this.request.source === 'system'
+          ? { ownSoundExcluded: isOwnSoundExcluded(stream) }
+          : deviceId && deviceId !== 'default' && { deviceId })
+      })
+      // Not confirmed for system sound, which may deliver nothing while nothing plays.
+      if (this.request.source === 'microphone') this.checkDelivery(stream.getTracks()[0])
     } catch (error) {
       if (this.closed) return
       const reason = microphoneErrorReason(error)
@@ -205,7 +217,7 @@ export class InterpretationCapture {
     }
   }
 
-  /** Turns the microphone off at once. Then says how much was captured, unless another event already ended it. */
+  /** Turns the source off at once. Then says how much was captured, unless another event already ended it. */
   close(): Promise<void> {
     if (this.closed) return this.closing ?? Promise.resolve()
     this.closed = true
@@ -247,6 +259,22 @@ export class InterpretationCapture {
     })
   }
 
+  private openStream(): Promise<MediaStream> {
+    if (this.request.source === 'system') return openSystemSound(this.mediaDevices)
+    const audio: MediaTrackConstraints = {
+      ...(this.deviceId !== null && { deviceId: { exact: this.deviceId } }),
+      autoGainControl: false,
+      noiseSuppression: false,
+      echoCancellation: false
+    }
+    return this.mediaDevices.getUserMedia({ audio, video: false })
+  }
+
+  private endedUnheard(): boolean {
+    const track = this.stream?.getTracks()[0]
+    return this.request.source === 'system' && track?.readyState === 'ended' && !deliveredFrames(track)
+  }
+
   /** A device can stop delivering without ending its track. */
   private checkDelivery(track?: MediaStreamTrack): void {
     let frames = deliveredFrames(track)
@@ -266,18 +294,22 @@ export class InterpretationCapture {
 
   private async handleDeviceChange(): Promise<void> {
     if (this.closed || this.deviceId !== null) return
-    const next = await this.resolveDefaultMicrophone().catch(() => null)
+    const next = await this.resolveDefaultDevice().catch(() => null)
     if (this.closed || !next || sameDevice(next, this.currentDefault)) return
     this.finishWith({ type: 'default-changed' })
   }
 
   private async handleTrackEnded(): Promise<void> {
     if (this.closed) return
+    if (this.endedUnheard()) {
+      this.finishWith({ type: 'denied' })
+      return
+    }
     if (this.deviceId !== null) {
       this.finishWith({ type: 'unavailable' })
       return
     }
-    const next = await this.resolveDefaultMicrophone().catch(() => null)
+    const next = await this.resolveDefaultDevice().catch(() => null)
     if (this.closed) return
     if (next && !sameDevice(next, this.currentDefault)) {
       this.finishWith({ type: 'default-changed' })

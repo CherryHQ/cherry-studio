@@ -2,74 +2,89 @@ import { useEffect, useRef } from 'react'
 
 import { loggerService } from '@logger'
 import { ipcApi, useIpcOn } from '@renderer/ipc'
-import type { InterpretationCaptureRequest } from '@shared/ai/interpretation'
+import { answerSystemSoundCheck } from '@renderer/services/voice'
+import type { InterpretationCaptureRequest, InterpretationSoundSource } from '@shared/ai/interpretation'
 
 import { InterpretationCapture } from './InterpretationCapture'
 
 const logger = loggerService.withContext('InterpretationCaption')
 
-/** Follows main-process capture requests inside the caption window. */
-export function useInterpretationCapture(): void {
-  const activeRef = useRef<InterpretationCapture | undefined>(undefined)
-  const generationRef = useRef(0)
-  const chainRef = useRef<Promise<void>>(Promise.resolve())
-  const receivedEventRef = useRef(false)
+const SOURCES: readonly InterpretationSoundSource[] = ['microphone', 'system']
 
-  const applyRequest = (request: InterpretationCaptureRequest | null) => {
-    const previous = activeRef.current
-    if (previous && previous.captureId === request?.captureId) return
-    const generation = ++generationRef.current
-    activeRef.current = undefined
+/** The captures of one source, which follow each other. */
+class CaptureSlot {
+  private captureId?: string
+  private active?: InterpretationCapture
+  private generation = 0
+  private queue: Promise<void> = Promise.resolve()
+
+  apply(request: InterpretationCaptureRequest | undefined): void {
+    if (this.captureId === request?.captureId) return
+    this.captureId = request?.captureId
+    const generation = ++this.generation
     // Close now, not in the queue: the device may still be opening and must not come on after a pause.
-    const closed = previous?.close()
-    chainRef.current = chainRef.current.then(async () => {
+    const closed = this.active?.close()
+    this.active = undefined
+    this.queue = this.queue.then(async () => {
       await closed
-      if (generation !== generationRef.current || !request) return
+      if (generation !== this.generation || !request) return
 
-      const capture = new InterpretationCapture(
-        request.captureId,
-        request.deviceId,
-        (chunk) => ipcApi.request('ai.interpretation.capture.write', { captureId: request.captureId, ...chunk }),
+      const { captureId } = request
+      this.active = new InterpretationCapture(
+        request,
+        (chunk) => ipcApi.request('ai.interpretation.capture.write', { captureId, ...chunk }),
         (event) => {
           void ipcApi
-            .request('ai.interpretation.capture.report', { captureId: request.captureId, event })
+            .request('ai.interpretation.capture.report', { captureId, event })
             .catch((error: unknown) => logger.warn('Failed to report capture event', error as Error))
         }
       )
-      activeRef.current = capture
       // A device that never opens must not hold up the next request.
-      void capture.start()
+      void this.active.start()
     })
+  }
+}
+
+/** Follows main-process capture requests inside the caption window. */
+export function useInterpretationCapture(): void {
+  const slotsRef = useRef({ microphone: new CaptureSlot(), system: new CaptureSlot() })
+  const receivedEventRef = useRef(false)
+
+  const applyRequests = (requests: readonly InterpretationCaptureRequest[]) => {
+    for (const source of SOURCES) slotsRef.current[source].apply(requests.find((request) => request.source === source))
   }
 
   // Subscribe before attach so a request pushed during attach is never dropped.
-  useIpcOn('ai.interpretation.capture.requested', (request) => {
+  useIpcOn('ai.interpretation.capture.requested', (requests) => {
     receivedEventRef.current = true
-    applyRequest(request)
+    applyRequests(requests)
+  })
+  useIpcOn('ai.interpretation.system_sound.check_requested', ({ checkId }) => {
+    void answerSystemSoundCheck(checkId).catch((error: unknown) =>
+      logger.error('Failed to check system sound', error as Error)
+    )
   })
 
   useEffect(() => {
     let cancelled = false
-    const onBeforeUnload = () => {
-      generationRef.current += 1
-      const current = activeRef.current
-      activeRef.current = undefined
-      void current?.close()
+    const slots = slotsRef.current
+    const closeAll = () => {
+      for (const source of SOURCES) slots[source].apply(undefined)
     }
-    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('beforeunload', closeAll)
 
     ipcApi
       .request('ai.interpretation.capture.attach')
-      .then((request) => {
+      .then((requests) => {
         if (cancelled || receivedEventRef.current) return
-        applyRequest(request)
+        applyRequests(requests)
       })
       .catch((error: unknown) => logger.error('Failed to attach interpretation capture', error as Error))
 
     return () => {
       cancelled = true
-      window.removeEventListener('beforeunload', onBeforeUnload)
-      onBeforeUnload()
+      window.removeEventListener('beforeunload', closeAll)
+      closeAll()
     }
   }, [])
 }

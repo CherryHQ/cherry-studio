@@ -96,6 +96,8 @@ export enum SelectionFilterMode {
 export type InterpretationCaptionContent = 'bilingual' | 'translation' | 'original'
 /** Colours only. Size, lines and opacity are separate choices. */
 export type InterpretationCaptionPreset = 'dark' | 'clear' | 'light'
+/** What a session listens to. */
+export type InterpretationAudioSource = 'microphone' | 'system' | 'both'
 /** How easily a sound counts as speech, from distant voices to noisy rooms. */
 export type InterpretationMicrophoneSensitivity = 'sensitive' | 'medium' | 'noise-resistant'
 

@@ -9,27 +9,24 @@ import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretatio
 import { ERROR_KEYS } from './captionErrors'
 import { formatDuration } from './formatDuration'
 
+type PermissionProblem = Extract<InterpretationErrorReason, 'microphone_permission' | 'system_sound_permission'>
+
 interface CaptionEndCardProps {
   readonly session: InterpretationSnapshot
   /** Why the session failed, or why another one could not start. */
   readonly problem?: InterpretationErrorReason
   readonly onRestart: () => void
-  readonly onOpenMicrophoneSettings?: () => void
+  /** Opens the system's page for the permission that is missing. */
+  readonly onOpenPermission?: (missing: PermissionProblem) => void
   readonly onClose: () => void
 }
 
 /** Takes the place of the captions once the session has ended. */
-export const CaptionEndCard: FC<CaptionEndCardProps> = ({
-  session,
-  problem,
-  onRestart,
-  onOpenMicrophoneSettings,
-  onClose
-}) => {
+export const CaptionEndCard: FC<CaptionEndCardProps> = ({ session, problem, onRestart, onOpenPermission, onClose }) => {
   const { t } = useTranslation()
   const Icon = problem ? TriangleAlert : CircleCheck
   const failed = session.state.phase === 'failed'
-  const needsPermission = problem === 'microphone_permission' && onOpenMicrophoneSettings !== undefined
+  const missing = problem === 'microphone_permission' || problem === 'system_sound_permission' ? problem : undefined
 
   return (
     <div className="flex items-center gap-3 rounded-xl border border-border bg-popover p-3 text-foreground">
@@ -47,12 +44,12 @@ export const CaptionEndCard: FC<CaptionEndCardProps> = ({
               })}
         </p>
       </div>
-      {needsPermission && (
-        <Button size="sm" onClick={onOpenMicrophoneSettings}>
+      {missing && onOpenPermission && (
+        <Button size="sm" onClick={() => onOpenPermission(missing)}>
           {t('interpretation.caption.action.open_microphone_settings')}
         </Button>
       )}
-      <Button size="sm" variant={needsPermission ? 'outline' : 'default'} onClick={onRestart}>
+      <Button size="sm" variant={missing && onOpenPermission ? 'outline' : 'default'} onClick={onRestart}>
         {t('interpretation.caption.action.restart')}
       </Button>
       <Button size="sm" variant="outline" onClick={onClose}>

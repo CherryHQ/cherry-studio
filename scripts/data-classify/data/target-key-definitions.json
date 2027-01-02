@@ -2041,6 +2041,13 @@
       "description": "Configuration for local privacy redaction layers, custom rules, whitelist, exemptions, retention, and failure degradation mode"
     },
     {
+      "targetKey": "feature.interpretation.audio_source",
+      "type": "PreferenceTypes.InterpretationAudioSource",
+      "defaultValue": "microphone",
+      "status": "classified",
+      "description": "What live interpretation listens to; read when a session starts"
+    },
+    {
       "targetKey": "feature.interpretation.caption.background_opacity",
       "type": "number",
       "defaultValue": 74,
