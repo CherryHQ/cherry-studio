@@ -70,6 +70,35 @@ describe('HeaderNavbar accessibility', () => {
     expect(screen.getByRole('button', { name: 'Hide Sidebar' })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('opens parent folders in path order with Enter and Space before reaching the note title', async () => {
+    const user = userEvent.setup()
+    const note: NotesTreeNode = {
+      id: 'plan',
+      name: 'Plan.md',
+      type: 'file',
+      treePath: '/Projects/Release/Plan.md',
+      externalPath: '/notes/Projects/Release/Plan.md',
+      createdAt: '2026-09-03T00:00:00.000Z',
+      updatedAt: '2026-09-03T00:00:00.000Z'
+    }
+    notesQueryMock.activeNode = note
+    const paths: string[] = []
+    render(<HeaderNavbar notesTree={[note]} onExpandPath={(path) => paths.push(path)} />)
+
+    await user.tab()
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Projects' })).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(paths).toEqual(['/Projects'])
+
+    await user.tab()
+    expect(screen.getByRole('button', { name: 'Release' })).toHaveFocus()
+    await user.keyboard(' ')
+    expect(paths).toEqual(['/Projects', '/Projects/Release'])
+    await user.tab()
+    expect(screen.getByRole('textbox')).toHaveFocus()
+  })
+
   it('reflects the active note favorite state', () => {
     const note: NotesTreeNode = {
       id: 'note-1',

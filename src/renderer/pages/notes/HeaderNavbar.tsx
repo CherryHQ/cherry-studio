@@ -7,6 +7,7 @@ import {
   BreadcrumbItem,
   BreadcrumbList,
   BreadcrumbSeparator,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -176,15 +177,6 @@ const HeaderNavbar = ({
     }
   }, [])
 
-  const handleBreadcrumbClick = useCallback(
-    (item: { treePath: string; isFolder: boolean }) => {
-      if (item.isFolder && onExpandPath) {
-        onExpandPath(item.treePath)
-      }
-    },
-    [onExpandPath]
-  )
-
   const handleTitleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     setTitleValue(e.target.value)
   }, [])
@@ -349,15 +341,19 @@ const HeaderNavbar = ({
                             className="h-auto min-w-0 flex-1 border-0! bg-transparent! p-0 font-[inherit] leading-[inherit] text-inherit shadow-none outline-none focus-visible:border-transparent! focus-visible:ring-0! dark:bg-transparent!"
                           />
                         </div>
-                      ) : (
-                        <span
+                      ) : onExpandPath ? (
+                        <Button
+                          type="button"
+                          variant="link"
                           className={cn(
-                            'inline-block max-w-37.5 min-w-0 shrink overflow-hidden text-ellipsis whitespace-nowrap',
-                            item.isFolder && !isLastItem && 'cursor-pointer text-link hover:underline'
+                            'inline-block max-w-37.5 min-h-0 min-w-0 shrink truncate p-0 text-[length:inherit] font-bold',
+                            isLastItem ? 'text-inherit' : 'text-link'
                           )}
-                          onClick={() => handleBreadcrumbClick(item)}>
+                          onClick={() => onExpandPath(item.treePath)}>
                           {item.title}
-                        </span>
+                        </Button>
+                      ) : (
+                        <span className="inline-block max-w-37.5 min-w-0 shrink truncate">{item.title}</span>
                       )}
                     </BreadcrumbItem>
                     {!isLastItem && (
