@@ -25,6 +25,7 @@ import {
   TopicListOptionsMenu,
   useResourceListPinnedState
 } from '@renderer/components/chat/resourceList/base'
+import { ConversationListSelectionToggle } from '@renderer/components/chat/resourceList/ConversationListSelection'
 import {
   buildCustomGroupMenuItems,
   CustomGroupHeaderMoreMenu,
@@ -124,6 +125,7 @@ import { type AssistantGroupActionContext, assistantGroupMenu } from './assistan
 import { AssistantGroupMoreMenu } from './AssistantGroupMoreMenu'
 import { TopicListBody } from './TopicListBody'
 import { EMPTY_TOPIC_LIST_ITEM_RECONCILIATION, reconcileTopicListItems } from './topicListItemSharing'
+import { useTopicSelection } from './useTopicSelection'
 
 const logger = loggerService.withContext('Topics')
 
@@ -234,6 +236,7 @@ export function Topics({
   const {
     updateTopic: patchTopic,
     deleteTopic: deleteTopicById,
+    deleteTopics: deleteTopicsByIds,
     deleteTopicsByAssistantId,
     moveTopic,
     refreshTopics,
@@ -748,6 +751,25 @@ export function Topics({
     [clearActiveTopic, deleteTopicById, refreshTopics, restoreTopic, setActiveTopic, t]
   )
 
+  const {
+    isTopicSelectionMode,
+    setIsTopicSelectionMode,
+    selectedTopicIds,
+    isBulkArchivingTopics,
+    handleToggleTopicSelection,
+    handleSelectAllFilteredTopics,
+    handleCancelTopicSelection,
+    handleArchiveSelectedTopics
+  } = useTopicSelection({
+    activeTopicIdRef,
+    clearActiveTopic,
+    deleteTopicsByIds,
+    refreshTopics,
+    restoreTopic,
+    setActiveTopic,
+    t,
+    topicsRef
+  })
   const handlePermanentDeleteTopic = useCallback(
     async (topic: Topic) => {
       if (permanentDeleteLockRef.current) return
@@ -2013,12 +2035,18 @@ export function Topics({
         onGroupHeaderSelectItem={handleGroupHeaderSelectTopic}
         onReorder={handleTopicReorder}
         onCollapsedStateChange={handleTopicCollapsedStateChange}>
-        <ResourceList.Header>
+        <ResourceList.Header className={isRightPanel ? 'flex-row items-center gap-1' : undefined}>
           {isRightPanel ? (
-            <ResourceList.Search
-              aria-label={t('chat.topics.search.title')}
-              placeholder={t('chat.topics.search.placeholder')}
-            />
+            <>
+              <ResourceList.Search
+                aria-label={t('chat.topics.search.title')}
+                placeholder={t('chat.topics.search.placeholder')}
+                wrapperClassName="min-w-0 flex-1"
+              />
+              {!isTopicSelectionMode && (
+                <ConversationListSelectionToggle onSelect={() => setIsTopicSelectionMode(true)} />
+              )}
+            </>
           ) : showHeaderCreateItem && isAssistantDisplayMode ? (
             <ResourceList.HeaderItem
               type="button"
@@ -2028,16 +2056,21 @@ export function Topics({
               label={headerCreateLabel}
               onClick={handleHeaderCreate}
               actions={
-                <TopicListOptionsMenu
-                  historyRecordsActive={historyRecordsActive}
-                  manageAssistantsActive={manageAssistantsActive}
-                  mode={displayMode}
-                  onChange={handleTopicDisplayModeChange}
-                  onCreateGroup={() => handleOpenCreateGroupDialog()}
-                  onManageAssistants={onManageAssistants}
-                  onOpenHistoryRecords={onOpenHistoryRecords}
-                  sectionIds={topicAssistantSectionIds}
-                />
+                <div className="flex items-center gap-1">
+                  {!isTopicSelectionMode && (
+                    <ConversationListSelectionToggle onSelect={() => setIsTopicSelectionMode(true)} />
+                  )}
+                  <TopicListOptionsMenu
+                    historyRecordsActive={historyRecordsActive}
+                    manageAssistantsActive={manageAssistantsActive}
+                    mode={displayMode}
+                    onChange={handleTopicDisplayModeChange}
+                    onCreateGroup={() => handleOpenCreateGroupDialog()}
+                    onManageAssistants={onManageAssistants}
+                    onOpenHistoryRecords={onOpenHistoryRecords}
+                    sectionIds={topicAssistantSectionIds}
+                  />
+                </div>
               }
             />
           ) : showHeaderCreateItem ? (
@@ -2050,28 +2083,38 @@ export function Topics({
               label={headerCreateLabel}
               onClick={handleHeaderCreate}
               actions={
-                <TopicListOptionsMenu
-                  historyRecordsActive={historyRecordsActive}
-                  manageAssistantsActive={manageAssistantsActive}
-                  mode={displayMode}
-                  onChange={handleTopicDisplayModeChange}
-                  onCreateGroup={() => handleOpenCreateGroupDialog()}
-                  onManageAssistants={onManageAssistants}
-                  onOpenHistoryRecords={onOpenHistoryRecords}
-                />
+                <div className="flex items-center gap-1">
+                  {!isTopicSelectionMode && (
+                    <ConversationListSelectionToggle onSelect={() => setIsTopicSelectionMode(true)} />
+                  )}
+                  <TopicListOptionsMenu
+                    historyRecordsActive={historyRecordsActive}
+                    manageAssistantsActive={manageAssistantsActive}
+                    mode={displayMode}
+                    onChange={handleTopicDisplayModeChange}
+                    onCreateGroup={() => handleOpenCreateGroupDialog()}
+                    onManageAssistants={onManageAssistants}
+                    onOpenHistoryRecords={onOpenHistoryRecords}
+                  />
+                </div>
               }
             />
           ) : (
-            <TopicListOptionsMenu
-              historyRecordsActive={historyRecordsActive}
-              manageAssistantsActive={manageAssistantsActive}
-              mode={displayMode}
-              onChange={handleTopicDisplayModeChange}
-              onCreateGroup={() => handleOpenCreateGroupDialog()}
-              onManageAssistants={onManageAssistants}
-              onOpenHistoryRecords={onOpenHistoryRecords}
-              sectionIds={isAssistantDisplayMode ? topicAssistantSectionIds : undefined}
-            />
+            <div className="flex items-center gap-1">
+              {!isTopicSelectionMode && (
+                <ConversationListSelectionToggle onSelect={() => setIsTopicSelectionMode(true)} />
+              )}
+              <TopicListOptionsMenu
+                historyRecordsActive={historyRecordsActive}
+                manageAssistantsActive={manageAssistantsActive}
+                mode={displayMode}
+                onChange={handleTopicDisplayModeChange}
+                onCreateGroup={() => handleOpenCreateGroupDialog()}
+                onManageAssistants={onManageAssistants}
+                onOpenHistoryRecords={onOpenHistoryRecords}
+                sectionIds={isAssistantDisplayMode ? topicAssistantSectionIds : undefined}
+              />
+            </div>
           )}
         </ResourceList.Header>
 
@@ -2100,6 +2143,14 @@ export function Topics({
             onPinTopic={handlePinTopic}
             onToggleSidebar={handleToggleTopicSidebar}
             onRequestTopicImageAction={handleTopicImageAction}
+            isSelectionMode={isTopicSelectionMode}
+            isBulkArchiving={isBulkArchivingTopics}
+            selectedIds={selectedTopicIds}
+            canSelectAll={isFullyLoaded}
+            onToggleSelection={handleToggleTopicSelection}
+            onSelectAllFiltered={handleSelectAllFilteredTopics}
+            onArchiveSelected={() => void handleArchiveSelectedTopics()}
+            onCancelSelection={handleCancelTopicSelection}
             onSetPanePosition={canSetPanePosition ? setResolvedPanePosition : undefined}
             onSwitchTopic={setActiveTopic}
             panePosition={canSetPanePosition ? resolvedPanePosition : undefined}

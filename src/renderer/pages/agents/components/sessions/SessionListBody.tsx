@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Button } from '@cherrystudio/ui'
 import type { SessionCustomGroupTarget } from '@renderer/components/chat/actions/sessionItemActions'
 import { ResourceList } from '@renderer/components/chat/resourceList/base'
+import { ConversationListSelectionToolbar } from '@renderer/components/chat/resourceList/ConversationListSelection'
 import { useConversationListShortcuts } from '@renderer/components/chat/resourceList/useConversationListShortcuts'
 import { useTaskConversations } from '@renderer/hooks/agent/useTaskRuns'
 import type { RegisteredExtension } from '@renderer/services/plugins/uiContributions'
@@ -24,6 +25,7 @@ import SessionItem, { type SessionItemMenuActions } from './SessionItem'
 
 interface SessionListBodyProps {
   activeSessionId: string | null
+  canSelectAll: boolean
   agentById?: ReadonlyMap<string, AgentEntity>
   agentIconType?: AssistantIconType
   channelTypeMap: Record<string, string>
@@ -34,13 +36,19 @@ interface SessionListBodyProps {
   groupNow: number
   enabledSidebarBadgeEntries?: readonly RegisteredExtension<AgentSessionSidebarBadgeSlotContribution>[]
   error?: unknown
+  isBulkArchiving: boolean
   isDraggable: boolean
   isValidating: boolean
+  isSelectionMode: boolean
   listRef: RefObject<HTMLDivElement | null>
   modelNameById?: ReadonlyMap<string, string>
   onCreateCustomGroup?: (session: AgentSessionEntity) => void
   onMoveToCustomGroup?: (session: AgentSessionEntity, groupId: string | null) => void | Promise<void>
   onDeleteSession: (id: string) => Promise<void>
+  onArchiveSelected: () => void
+  onCancelSelection: () => void
+  onSelectAllFiltered: (sessions: readonly SessionListItem[]) => void
+  onToggleSelection: (sessionId: string, selected: boolean) => void
   onDeletePermanently: (id: string) => Promise<void>
   permanentDeleteShortcut: string
   deletingSessionId: string | null
@@ -54,6 +62,7 @@ interface SessionListBodyProps {
   onToggleSidebar: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
   sidebarSessionFavoriteIdSet: ReadonlySet<string>
+  selectedIds: ReadonlySet<string>
   sessionMenuActions: SessionItemMenuActions
   setActiveSessionId: (id: string | null) => void
   sortBy?: ConversationListSortBy
@@ -61,6 +70,7 @@ interface SessionListBodyProps {
 
 export function SessionListBody({
   activeSessionId,
+  canSelectAll,
   agentById,
   agentIconType,
   channelTypeMap,
@@ -71,13 +81,19 @@ export function SessionListBody({
   groupNow,
   enabledSidebarBadgeEntries,
   error,
+  isBulkArchiving,
   isDraggable,
   isValidating,
+  isSelectionMode,
   listRef,
   modelNameById,
   onCreateCustomGroup,
   onMoveToCustomGroup,
   onDeleteSession,
+  onArchiveSelected,
+  onCancelSelection,
+  onSelectAllFiltered,
+  onToggleSelection,
   onDeletePermanently,
   permanentDeleteShortcut,
   deletingSessionId,
@@ -91,6 +107,7 @@ export function SessionListBody({
   onToggleSidebar,
   panePosition,
   sidebarSessionFavoriteIdSet,
+  selectedIds,
   sessionMenuActions,
   setActiveSessionId,
   sortBy
@@ -131,6 +148,9 @@ export function SessionListBody({
           shortcutHint={shortcutHints.get(session.id)}
           active={session.id === activeSessionId}
           channelType={channelTypeMap[session.id]}
+          isSelectionMode={isSelectionMode}
+          isSelected={selectedIds.has(session.id)}
+          onToggleSelection={onToggleSelection}
           customGroupTargets={customGroupTargets}
           pinned={session.pinned}
           reserveLeadingIconSlot={
@@ -168,12 +188,14 @@ export function SessionListBody({
       defaultModelId,
       deletingSessionId,
       displayMode,
+      isSelectionMode,
       enabledSidebarBadgeEntries,
       groupNow,
       modelNameById,
       onCreateCustomGroup,
       onDeletePermanently,
       onDeleteSession,
+      onToggleSelection,
       onMoveToCustomGroup,
       permanentDeleteShortcut,
       onOpenInNewTab,
@@ -193,36 +215,50 @@ export function SessionListBody({
       setActiveSessionId,
       shortcutHints,
       sortBy,
-      taskConversations
+      taskConversations,
+      selectedIds
     ]
   )
 
   return (
-    <ResourceList.Body<SessionListItem>
-      listRef={listRef}
-      draggable={isDraggable}
-      errorFallback={
-        <ResourceList.ErrorState>
-          <div className="flex flex-col gap-2">
-            <div className="font-medium text-destructive">{t('agent.session.get.error.failed')}</div>
-            <div className="text-muted-foreground">{formatErrorMessage(error)}</div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="w-fit"
-              onClick={() => void onRetry()}
-              disabled={isValidating}>
-              {t('common.retry')}
-            </Button>
+    <>
+      {isSelectionMode && (
+        <ConversationListSelectionToolbar<SessionListItem>
+          archiveDisabled={isBulkArchiving}
+          canSelectAll={canSelectAll}
+          canSelectItem={(session) => !session.pinned}
+          onArchive={onArchiveSelected}
+          onCancel={onCancelSelection}
+          onSelectAll={onSelectAllFiltered}
+          selectedCount={selectedIds.size}
+        />
+      )}
+      <ResourceList.Body<SessionListItem>
+        listRef={listRef}
+        draggable={isDraggable}
+        errorFallback={
+          <ResourceList.ErrorState>
+            <div className="flex flex-col gap-2">
+              <div className="font-medium text-destructive">{t('agent.session.get.error.failed')}</div>
+              <div className="text-muted-foreground">{formatErrorMessage(error)}</div>
+              <Button
+                size="sm"
+                variant="outline"
+                className="w-fit"
+                onClick={() => void onRetry()}
+                disabled={isValidating}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          </ResourceList.ErrorState>
+        }
+        emptyFallback={
+          <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
+            {t('agent.session.empty.title')}
           </div>
-        </ResourceList.ErrorState>
-      }
-      emptyFallback={
-        <div className="mx-auto flex h-full w-full max-w-sm items-center justify-center px-5 py-10 text-center text-xs break-words text-muted-foreground">
-          {t('agent.session.empty.title')}
-        </div>
-      }
-      renderItem={renderItem}
-    />
+        }
+        renderItem={renderItem}
+      />
+    </>
   )
 }

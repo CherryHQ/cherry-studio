@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { AgentSessionScope } from '@cherrystudio/protocol/domain/agent-session'
-import { Kbd, Tooltip } from '@cherrystudio/ui'
+import { Checkbox, Kbd, Tooltip } from '@cherrystudio/ui'
 import { menuEntries } from '@renderer/components/chat/actions/bindMenu'
 import {
   CONVERSATION_ROW_MENU_CLASS_NAME,
@@ -87,6 +87,9 @@ interface SessionItemProps {
   agent?: Parameters<typeof renderAgentEntityIcon>[1]
   agentIconType?: AssistantIconType
   channelType?: string
+  /** Selection affordances are opt-in: a row rendered outside a selecting list has neither. */
+  isSelected?: boolean
+  isSelectionMode?: boolean
   customGroupTargets?: readonly SessionCustomGroupTarget[]
   defaultModelId?: string | null
   onCreateCustomGroup?: (session: AgentSessionEntity) => void
@@ -102,6 +105,7 @@ interface SessionItemProps {
   onSetPanePosition?: (position: TopicTabPosition) => void | Promise<void>
   onToggleDone?: (session: AgentSessionEntity, completed: boolean) => void | Promise<void>
   onTogglePin?: (id: string) => void | Promise<unknown>
+  onToggleSelection?: (sessionId: string, selected: boolean) => void
   onToggleSidebar?: (session: AgentSessionEntity) => void
   panePosition?: TopicTabPosition
   pinned?: boolean
@@ -128,6 +132,8 @@ const SessionItem = ({
   agent,
   agentIconType,
   channelType,
+  isSelected = false,
+  isSelectionMode = false,
   customGroupTargets,
   defaultModelId,
   onCreateCustomGroup,
@@ -144,6 +150,7 @@ const SessionItem = ({
   panePosition,
   onToggleDone,
   onTogglePin,
+  onToggleSelection = () => {},
   onToggleSidebar,
   pinned = false,
   reserveLeadingIconSlot = true,
@@ -395,6 +402,10 @@ const SessionItem = ({
   const selectSession = useCallback(() => onPress(session.id), [onPress, session.id])
   const handlePress = useCallback(
     (event: MouseEvent) => {
+      if (isSelectionMode && !pinned) {
+        onToggleSelection(session.id, !isSelected)
+        return
+      }
       // ⌘/Ctrl-click opens the session in a new tab (browser-style), matching the hover action.
       if ((event.metaKey || event.ctrlKey) && onOpenInNewTab && !active) {
         handleOpenInNewTab()
@@ -402,16 +413,30 @@ const SessionItem = ({
       }
       selectSession()
     },
-    [active, handleOpenInNewTab, onOpenInNewTab, selectSession]
+    [
+      active,
+      handleOpenInNewTab,
+      isSelected,
+      isSelectionMode,
+      onOpenInNewTab,
+      onToggleSelection,
+      pinned,
+      selectSession,
+      session.id
+    ]
   )
 
   // Cancel the press only on rows that open a new tab so Windows middle-click autoscroll works elsewhere.
   const handleMiddleMouseDown = useCallback(
     (event: MouseEvent) => {
+      if (isSelectionMode && event.button === 1) {
+        event.preventDefault()
+        return
+      }
       if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
     },
-    [canOpenInNewTab, rowState.renaming]
+    [canOpenInNewTab, isSelectionMode, rowState.renaming]
   )
 
   // Cancel the release to stop Blink's Linux PRIMARY-selection paste.
@@ -425,12 +450,12 @@ const SessionItem = ({
 
   const handleAuxClick = useCallback(
     (event: MouseEvent) => {
-      // Middle-click opens in a new tab.
-      if (event.button !== 1 || !canOpenInNewTab || rowState.renaming) return
+      // Middle-click opens in a new tab, except in selection mode where the gesture toggles selection.
+      if (event.button !== 1 || isSelectionMode || !canOpenInNewTab || rowState.renaming) return
       event.preventDefault()
       handleOpenInNewTab()
     },
-    [canOpenInNewTab, handleOpenInNewTab, rowState.renaming]
+    [canOpenInNewTab, handleOpenInNewTab, isSelectionMode, rowState.renaming]
   )
 
   useEffect(() => {
@@ -492,14 +517,23 @@ const SessionItem = ({
       onMouseDown={handleMiddleMouseDown}
       onMouseUp={handleMiddleMouseUp}
       onAuxClick={handleAuxClick}>
-      {showLeadingSlot && (
+      {(showLeadingSlot || isSelectionMode) && (
         <ResourceList.ItemLeadingSlot
           className={cn(
             'relative',
             shouldRenderMetaRow && 'mt-0.5',
             !rowState.renaming && channelIcon && 'rounded-sm'
           )}>
-          {!rowState.renaming && channelIcon ? (
+          {isSelectionMode ? (
+            <Checkbox
+              size="sm"
+              aria-label={`${t('common.select')}: ${sessionName}`}
+              checked={isSelected}
+              disabled={pinned}
+              onClick={(event) => event.stopPropagation()}
+              onCheckedChange={(checked) => onToggleSelection(session.id, checked === true)}
+            />
+          ) : !rowState.renaming && channelIcon ? (
             <img
               src={channelIcon}
               alt=""
@@ -529,7 +563,7 @@ const SessionItem = ({
                 className={nameAnimationClassName}
                 onDoubleClick={(event) => {
                   event.stopPropagation()
-                  startInlineEdit()
+                  if (!isSelectionMode) startInlineEdit()
                 }}>
                 {sessionName}
               </ResourceList.ItemTitle>

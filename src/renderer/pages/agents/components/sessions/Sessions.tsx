@@ -22,6 +22,7 @@ import {
   type ResourceListSection,
   SessionListOptionsMenu
 } from '@renderer/components/chat/resourceList/base'
+import { ConversationListSelectionToggle } from '@renderer/components/chat/resourceList/ConversationListSelection'
 import {
   buildCustomGroupMenuItems,
   CustomGroupHeaderMoreMenu,
@@ -155,6 +156,7 @@ import { useSessionExpansion } from './useSessionExpansion'
 import { useSessionGroupStructure } from './useSessionGroupStructure'
 import { useSessionItemMenuActions } from './useSessionItemMenuActions'
 import { useSessionRename } from './useSessionRename'
+import { useSessionSelection } from './useSessionSelection'
 import { useWorkdirGroupHandlers } from './useWorkdirGroupHandlers'
 import { workdirGroupMenu, type WorkdirGroupActionContext } from './workdirGroupActions'
 
@@ -263,6 +265,7 @@ const Sessions = ({
     error,
     refreshError,
     deleteSession,
+    deleteSessions,
     deleteSessionWithOutcome,
     readSessionListItems,
     hasMore,
@@ -808,6 +811,27 @@ const Sessions = ({
     ]
   )
 
+  const {
+    isSessionSelectionMode,
+    setIsSessionSelectionMode,
+    selectedSessionIds,
+    isBulkArchivingSessions,
+    handleToggleSessionSelection,
+    handleSelectAllFilteredSessions,
+    handleCancelSessionSelection,
+    handleArchiveSelectedSessions
+  } = useSessionSelection({
+    activeSessionIdRef,
+    deleteSessions,
+    readSessionListItems,
+    reload,
+    requestFileNavigation,
+    restoreSession,
+    setActiveSessionId,
+    setTrackedActiveSessionId,
+    t,
+    withOptimisticNames
+  })
   const runPermanentDelete = useCallback(
     async (id: string, tasksToDelete: readonly ScheduledTaskEntity[] = []) => {
       const latest = sessionItemsRef.current.find((session) => session.id === id)
@@ -2162,7 +2186,7 @@ const Sessions = ({
       isGroupHeaderPermanentDeleteEligible={(group) =>
         isAgentGroupPermanentDeleteEligible(getAgentIdFromSessionGroupId(group.id))
       }>
-      <ResourceList.Header>
+      <ResourceList.Header className={isRightPanel ? 'flex-row items-center gap-1' : undefined}>
         {isRightPanel ? (
           <div className="flex items-center gap-1 pt-1">
             <ResourceList.Search
@@ -2175,18 +2199,24 @@ const Sessions = ({
               mode={displayMode}
               hasAgentFilter={Boolean(agentIdFilter)}
             />
+            {!isSessionSelectionMode && (
+              <ConversationListSelectionToggle onSelect={() => setIsSessionSelectionMode(true)} />
+            )}
           </div>
         ) : (
-          <>
-            <ResourceList.HeaderItem
-              type="button"
-              command={displayMode === 'agent' ? undefined : 'topic.create'}
-              aria-label={headerCreateLabel}
-              disabled={headerCreateDisabled}
-              icon={displayMode === 'agent' ? <Plus /> : <NewConversationIcon />}
-              label={headerCreateLabel}
-              onClick={handleHeaderCreate}
-              actions={
+          <ResourceList.HeaderItem
+            type="button"
+            command={displayMode === 'agent' ? undefined : 'topic.create'}
+            aria-label={headerCreateLabel}
+            disabled={headerCreateDisabled}
+            icon={displayMode === 'agent' ? <Plus /> : <NewConversationIcon />}
+            label={headerCreateLabel}
+            onClick={handleHeaderCreate}
+            actions={
+              <div className="flex items-center gap-1">
+                {!isSessionSelectionMode && (
+                  <ConversationListSelectionToggle onSelect={() => setIsSessionSelectionMode(true)} />
+                )}
                 <SessionListOptionsMenu
                   historyRecordsActive={historyRecordsActive}
                   manageAgentsActive={manageAgentsActive}
@@ -2209,9 +2239,9 @@ const Sessions = ({
                         : undefined
                   }
                 />
-              }
-            />
-          </>
+              </div>
+            }
+          />
         )}
       </ResourceList.Header>
       {(refreshError || sessionGroupsError) && (
@@ -2220,6 +2250,7 @@ const Sessions = ({
       <SessionHoverPreviewGroup enabled={dataEnabled}>
         <SessionListBody
           activeSessionId={activeSessionId}
+          canSelectAll={isFullyLoaded}
           agentById={agentById}
           agentIconType={assistantIconType}
           channelTypeMap={channelTypeMap}
@@ -2230,13 +2261,19 @@ const Sessions = ({
           groupNow={groupNow}
           enabledSidebarBadgeEntries={enabledSidebarBadgeEntries}
           error={listError}
+          isBulkArchiving={isBulkArchivingSessions}
           isDraggable={isDraggableMode}
           isValidating={listValidating}
+          isSelectionMode={isSessionSelectionMode}
           listRef={listRef}
           modelNameById={modelNameById}
           onCreateCustomGroup={handleOpenCreateGroupDialog}
           onMoveToCustomGroup={handleMoveSessionToCustomGroup}
           onDeleteSession={handleDeleteSession}
+          onArchiveSelected={() => void handleArchiveSelectedSessions()}
+          onCancelSelection={handleCancelSessionSelection}
+          onSelectAllFiltered={handleSelectAllFilteredSessions}
+          onToggleSelection={handleToggleSessionSelection}
           onDeletePermanently={openPermanentDelete}
           permanentDeleteShortcut={permanentDeleteShortcut}
           deletingSessionId={deletingSessionId}
@@ -2250,6 +2287,7 @@ const Sessions = ({
           onToggleSidebar={handleToggleSessionSidebar}
           panePosition={canSetPanePosition ? resolvedPanePosition : undefined}
           sidebarSessionFavoriteIdSet={sidebarSessionFavoriteIdSet}
+          selectedIds={selectedSessionIds}
           sessionMenuActions={sessionMenuActions}
           setActiveSessionId={handleSelectSession}
           sortBy={sessionSort.by}
