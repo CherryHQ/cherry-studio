@@ -1,11 +1,12 @@
 import { APICallError, RetryError } from 'ai'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateImage as aiCoreGenerateImage } from '@cherrystudio/ai-core'
 import { AgentSessionForkSourceError } from '@data/services/AgentSessionForkService'
 import { temporaryChatService } from '@data/services/TemporaryChatService'
 import { AgentTaskDomainError } from '@main/ai/agents/AgentJobsService'
 import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleService'
+import { WorkspaceInstallDirectoryError } from '@main/ai/agents/agentWorkspaceInstallDirectory'
 import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'
 import { AgentSessionForkError } from '@main/ai/runtime/fork/checkpoint'
 import { AiStreamAdmissionError } from '@main/ai/streamManager'
@@ -13,6 +14,7 @@ import { aiStreamAdmissionReasons } from '@shared/ai/transport'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { aiErrorCodes, aiErrorDetail } from '@shared/ipc/errors/ai'
 import { IpcError, type SerializedIpcError } from '@shared/ipc/errors/IpcError'
+import { AbsoluteFilePathSchema } from '@shared/types/file'
 
 const {
   appGetMock,
@@ -160,6 +162,10 @@ const agentLifecycleService = {
   stopLocalRuntimeAgents: vi.fn().mockResolvedValue(undefined)
 }
 const claudeCodeTraceBridgeService = { isTraceModeEnabled: vi.fn() }
+const agentWorkspaceStorageService = {
+  registerWorkspace: vi.fn(),
+  createEmptyWorkspace: vi.fn()
+}
 const agentJobsService = {
   createTask: vi.fn(),
   updateTask: vi.fn(),
@@ -206,6 +212,8 @@ beforeEach(() => {
         return agentLifecycleService
       case 'ClaudeCodeTraceBridgeService':
         return claudeCodeTraceBridgeService
+      case 'AgentWorkspaceStorageService':
+        return agentWorkspaceStorageService
       case 'AgentJobsService':
         return agentJobsService
       case 'WindowManager':
@@ -228,7 +236,52 @@ beforeEach(() => {
 // ignore IpcContext — pass a stable stub.
 const ctx = { senderId: 'w1' }
 
+afterEach(() => vi.restoreAllMocks())
+
 describe('aiHandlers', () => {
+  it('translates installation-directory rejection into a branchable IPC error with both paths', async () => {
+    const workspacePath = AbsoluteFilePathSchema.parse('/opt/cherry/work')
+    const installDirectory = '/opt/cherry'
+    agentWorkspaceStorageService.registerWorkspace.mockImplementation(() => {
+      throw new WorkspaceInstallDirectoryError(workspacePath, installDirectory)
+    })
+    const result = aiHandlers['ai.agent.workspace.register']({ path: workspacePath }, ctx)
+    await expect(result).rejects.toBeInstanceOf(IpcError)
+    await expect(result).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_WORKSPACE_INSTALL_DIRECTORY,
+      message: expect.stringContaining(workspacePath),
+      data: { workspacePath, installDirectory }
+    })
+  })
+
+  it('translates installation-directory rejection from empty workspace creation into the same IPC error', async () => {
+    const workspacePath = AbsoluteFilePathSchema.parse('/opt/cherry/work')
+    const installDirectory = '/opt/cherry'
+    agentWorkspaceStorageService.createEmptyWorkspace.mockRejectedValue(
+      new WorkspaceInstallDirectoryError(workspacePath, installDirectory)
+    )
+    const result = aiHandlers['ai.agent.workspace.create_empty'](
+      { parentDir: AbsoluteFilePathSchema.parse('/opt/cherry'), name: 'work' },
+      ctx
+    )
+    await expect(result).rejects.toBeInstanceOf(IpcError)
+    await expect(result).rejects.toMatchObject({
+      code: aiErrorCodes.AI_AGENT_WORKSPACE_INSTALL_DIRECTORY,
+      message: expect.stringContaining(workspacePath),
+      data: { workspacePath, installDirectory }
+    })
+  })
+
+  it('preserves unrelated workspace registration failures', async () => {
+    const error = new Error('Workspace storage is in use')
+    agentWorkspaceStorageService.registerWorkspace.mockImplementation(() => {
+      throw error
+    })
+    await expect(
+      aiHandlers['ai.agent.workspace.register']({ path: AbsoluteFilePathSchema.parse('/projects/work') }, ctx)
+    ).rejects.toBe(error)
+  })
+
   it('forwards a native fork request with its target and cancellation identity', async () => {
     agentSessionRuntimeService.forkSession.mockResolvedValue('child')
     const targetEnvironment = {
