@@ -326,26 +326,34 @@ export async function agentSessionArchiveReplacement(
           'agent.session.position': preferences.position,
           'menu.presentation_mode': preferences.menuMode
         })
-        const purged = new Set<string>()
         // Archive leaves tasks in the Archive and Delete Permanently purges them, so both scopes are emptied.
-        const active = (await window.api.ipcApi.request('ai.agent.session.delete_permanently', {
-          sessionIds
-        })) as IpcResult<{ deletedIds: string[] }>
-        if (active.ok) for (const id of active.data.deletedIds) purged.add(id)
-        const trashed = (await window.api.ipcApi.request('ai.agent.session.delete', {
-          sessionIds,
-          permanent: true
-        })) as IpcResult<{ deletedIds: string[] }>
-        if (trashed.ok) for (const id of trashed.data.deletedIds) purged.add(id)
+        await window.api.ipcApi.request('ai.agent.session.delete_permanently', { sessionIds })
+        await window.api.ipcApi.request('ai.agent.session.delete', { sessionIds, permanent: true })
         for (const agentId of agentIds) {
           const deleted = (await window.api.ipcApi.request('ai.agent.delete_permanently', {
             agentId,
             deleteSessions: true
-          })) as IpcResult<{ deleted: boolean; deletedSessionIds?: string[] }>
+          })) as IpcResult<{ deleted: boolean }>
           if (!deleted.ok || !deleted.data.deleted) throw new Error(`Case Agent ${agentId} cleanup failed`)
-          for (const id of deleted.data.deletedSessionIds ?? []) purged.add(id)
         }
-        return sessionIds.filter((id) => !purged.has(id))
+        if (sessionIds.length === 0) return []
+        // Each deletion reports only the rows it removed, so a task the Delete Permanently flow already purged
+        // is in no deletedIds: the end state of both scopes is read back instead of collecting returned ids.
+        const remaining = new Set<string>()
+        for (const inTrash of [false, true]) {
+          const response = await window.api.dataApi.request({
+            id: 'mp243-remaining',
+            method: 'GET',
+            path: '/agent-sessions',
+            params: { ids: sessionIds, inTrash }
+          })
+          if (response.status !== 200) {
+            throw new Error(`Reading the case tasks (inTrash: ${inTrash}) failed: ${response.status}`)
+          }
+          for (const item of (response.data as { items: AgentSessionEntity[] } | undefined)?.items ?? [])
+            remaining.add(item.id)
+        }
+        return sessionIds.filter((id) => remaining.has(id))
       },
       { preferences, sessionIds: sessions.map((session) => session.id), agentIds: agents.map((agent) => agent.id) }
     )

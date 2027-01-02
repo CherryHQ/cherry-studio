@@ -204,10 +204,54 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
       await expect(indentBlock.locator('.code-block-header')).toHaveText('TEXT')
       await expect(blocks).toHaveCount(3)
     }
+    // The message-list runtime only honours real input: a programmatic scroll without a preceding wheel, drag or key
+    // (Playwright's scrollIntoViewIfNeeded, hover auto-scroll) snaps back to the live edge or frozen anchor (run 53236792440).
+    const scrollBlockIntoView = async (block: Locator) => {
+      const { x, y, delta } = await block.evaluate((element) => {
+        const list = element.closest<HTMLElement>('[data-message-virtual-list-scroller]')
+        if (!list) throw new Error('Code block is outside the message list')
+        const viewport = list.getBoundingClientRect()
+        const rect = element.getBoundingClientRect()
+        for (const fx of [0.02, 0.5, 0.98]) {
+          for (const fy of [0.5, 0.1, 0.9]) {
+            const x = viewport.left + viewport.width * fx
+            const y = viewport.top + viewport.height * fy
+            const target = document.elementFromPoint(x, y)
+            if (!target || target.closest('[data-message-virtual-list-scroller]') !== list) continue
+            // A nested vertical scroller under the pointer (a collapsed code block) would consume the wheel.
+            let nested = false
+            for (let node: Element | null = target; node && node !== list; node = node.parentElement) {
+              if (
+                node.scrollHeight > node.clientHeight + 1 &&
+                /(auto|scroll|overlay)/.test(getComputedStyle(node).overflowY)
+              )
+                nested = true
+            }
+            if (nested) continue
+            return { x, y, delta: rect.top - viewport.top - Math.max(0, (viewport.height - rect.height) / 2) }
+          }
+        }
+        throw new Error('No point of the message list accepts the wheel')
+      })
+      if (Math.abs(delta) < 1) return
+      await page.mouse.move(x, y)
+      await page.mouse.wheel(0, delta)
+      await expect
+        .poll(() =>
+          block.evaluate((element) => {
+            const viewport = element
+              .closest<HTMLElement>('[data-message-virtual-list-scroller]')!
+              .getBoundingClientRect()
+            const rect = element.getBoundingClientRect()
+            return rect.top >= viewport.top - 1 && rect.bottom <= viewport.bottom + 1
+          })
+        )
+        .toBe(true)
+    }
     // CodeViewer is virtualized: a block outside the message viewport renders no rows (run 53232546918, macOS), so bring
     // the block into view and check every rendered line rather than the viewer's text.
     const expectRenderedCode = async (block: Locator, lines: string[]) => {
-      await block.scrollIntoViewIfNeeded()
+      await scrollBlockIntoView(block)
       const rows = block.locator('.code-viewer [data-index]')
       await expect(rows).toHaveCount(lines.length)
       for (const [index, line] of lines.entries()) {
@@ -216,6 +260,7 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
     }
     const expectPreview = async (block: Locator, lines: string[]) => {
       // The edit session outlives the saved message; return to the preview to read the rendered code.
+      await scrollBlockIntoView(block)
       await block.hover()
       if (await block.locator('.cm-editor').isVisible()) {
         await block.getByRole('button', { name: PREVIEW, exact: true }).click()
@@ -224,6 +269,8 @@ export async function nestedCodeBlockEdit(app: RegressionApp, page: Page, testIn
       await expectRenderedCode(block, lines)
     }
     const editAndSave = async (block: Locator, lines: string[]) => {
+      // Hover auto-scroll is programmatic too, so the block must already be inside the viewport.
+      await scrollBlockIntoView(block)
       await block.hover()
       await block.getByRole('button', { name: EDIT, exact: true }).click()
       const editor = block.locator('.cm-content')
