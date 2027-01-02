@@ -73,6 +73,7 @@ interface DirectoryListOptions {
   includeDirectories?: boolean // default: true
   maxEntries?: number // default: unlimited
   searchPattern?: string // default: '.'
+  followSymlinks?: boolean // default: true; link-to-directory entries are listed and traversed
 }
 ```
 
@@ -101,7 +102,17 @@ parallel and drops an entry if it disappears between listing and stat.
 
 Common generated or dependency directories such as `node_modules`, `.git`,
 `dist`, `build`, `.next`, `.nuxt`, `coverage`, and `.cache` are excluded.
-Hidden entries are excluded unless `includeHidden` is true.
+Hidden entries are excluded unless `includeHidden` is true. Symbolic links and
+Windows junctions are followed by default (`followSymlinks: true`); link loops
+are listed but not recursed into, and setting `followSymlinks: false` skips
+link entries entirely. Fuzzy file search consumes NUL-delimited ripgrep output
+as a stream and keeps only the preferred lexical path per canonical target (a
+basename-substring match beats a higher segment-stacked score),
+so nested aliases for one file do not flood the ranking while an exact
+filename still wins regardless of enumeration order; consumption never stops
+early so late distinct matches are always examined and ranked globally.
+List mode (the default `'.'` pattern) is unaffected and still enumerates each
+alias path.
 Exclusions apply inside the requested root, so a root below `build` or `.cache`
 still lists its own eligible entries. File results are resolved to absolute paths
 after scanning from that root. Ripgrep applies the shared default exclusion
