@@ -337,6 +337,19 @@ describe('skillInstallArchive', () => {
         matchedDir: await fs.promises.realpath(lowerDir),
         aliasMembers: []
       })
+
+      const punctRepo = await createTempDir('skill-repo-punct-alias-')
+      const punctDir = path.join(punctRepo, 'Foo--Bar')
+      await fs.promises.mkdir(punctDir, { recursive: true })
+      await fs.promises.writeFile(path.join(punctDir, 'SKILL.md'), '---\nname: Foo--Bar\n---\n')
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(punctRepo, 'foo-bar')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(punctDir),
+        aliasMembers: ['Foo--Bar']
+      })
+      await expect(skillInstallArchive.resolveSkillsShDescriptor(punctRepo, 'Foo--Bar')).resolves.toEqual({
+        matchedDir: await fs.promises.realpath(punctDir),
+        aliasMembers: ['foo-bar']
+      })
     })
   })
 

@@ -141,6 +141,7 @@ function taskEventData({ message, status }: ClaudeTaskFact): AgentTaskEventPartD
   const base = {
     taskId: message.task_id,
     toolUseId: 'tool_use_id' in message ? message.tool_use_id : undefined,
+    ...(message.run_id ? { runId: message.run_id } : {}),
     status
   }
   switch (message.subtype) {
