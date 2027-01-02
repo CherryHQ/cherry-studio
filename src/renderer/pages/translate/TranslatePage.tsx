@@ -54,7 +54,7 @@ import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 import { createFilePathHandle } from '@shared/utils/file'
 import { documentExts, imageExts, textExts } from '@shared/utils/file'
-import { isGatewayRoutableModel, isNonChatModel } from '@shared/utils/model'
+import { isGatewayRoutableModel, isNonChatModel, resolveTranslateModelId } from '@shared/utils/model'
 import { isAgentOnlyProvider } from '@shared/utils/provider'
 import { clampSurrogateBoundary } from '@shared/utils/text'
 
@@ -206,6 +206,7 @@ const OcrTaskWatcher: FC<{
 
 const TranslatePage: FC = () => {
   const { t } = useTranslation()
+  const [defaultModelId] = usePreference('chat.default_model_id')
   const [translateModelId, setTranslateModelId] = usePreference('feature.translate.model_id')
   const { models } = useModels({ enabled: true })
   const { providers: enabledProviders } = useProviders({ enabled: true })
@@ -304,10 +305,8 @@ const TranslatePage: FC = () => {
   const pdfTextFallbackStartedRef = useRef(false)
   const prePdfOutputRef = useRef<string | null>(null)
 
-  const selectedModelId = useMemo(
-    () => (translateModelId && isUniqueModelId(translateModelId) ? translateModelId : undefined),
-    [translateModelId]
-  )
+  const resolvedModelId = resolveTranslateModelId(translateModelId, defaultModelId)
+  const selectedModelId = isUniqueModelId(resolvedModelId) ? resolvedModelId : undefined
 
   const modelsById = useMemo(() => new Map(models.map((model) => [model.id, model])), [models])
   const candidateModel = selectedModelId ? modelsById.get(selectedModelId) : undefined

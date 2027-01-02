@@ -524,6 +524,30 @@ describe('useDefaultModel', () => {
     }))
   })
 
+  it.each([null, '', '  '])('uses the chat model for translation when the preference is %j', (preferred) => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', preferred)
+    mockUseQuery.mockImplementation((path: string) => ({
+      data: path === '/models/openai::gpt-4o' ? { id: 'openai::gpt-4o' } : undefined,
+      isLoading: false,
+      isRefreshing: false,
+      error: undefined,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
+    const { result } = renderHook(() => useDefaultModel())
+    expect(result.current.translateModel?.id).toBe('openai::gpt-4o')
+  })
+
+  it('queries the exact translation model ID including trailing whitespace', () => {
+    MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', 'custom::echo ')
+
+    renderHook(() => useDefaultModel())
+
+    expect(mockUseQuery).toHaveBeenCalledWith('/models/custom::echo ', expect.anything())
+    expect(mockUseQuery).not.toHaveBeenCalledWith('/models/custom::echo', expect.anything())
+  })
+
   it('reports an in-flight default model separately from a settled miss', () => {
     MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', 'openai::gpt-4o')
     MockUsePreferenceUtils.setPreferenceValue('feature.quick_assistant.model_id', 'openai::quick')

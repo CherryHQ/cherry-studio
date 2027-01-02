@@ -1205,6 +1205,7 @@ describe('TranslatePage', () => {
   it('blocks a disabled Decisions default until the user selects an available model', async () => {
     const staleId = 'openrouter::typesafe/jev-1.13'
     MockUsePreferenceUtils.setMultiplePreferenceValues({
+      'chat.default_model_id': mockModel.id,
       'feature.translate.model_id': staleId,
       'feature.translate.page.target_language': 'zh-cn'
     })
@@ -1252,6 +1253,29 @@ describe('TranslatePage', () => {
     fireEvent.keyDown(screen.getByLabelText('translate.input.placeholder'), { key: 'Enter', ctrlKey: true })
     expect(translateCoreMock.translateText).not.toHaveBeenCalled()
   })
+
+  it('shows the chat default and starts translation without writing a translation preference', async () => {
+    MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', mini.id)
+    MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+    render(<TranslatePage />)
+    expect(screen.getByRole('button', { name: mini.name })).toBeInTheDocument()
+    const button = screen.getByRole('button', { name: 'translate.button.translate' })
+    expect(button).toBeEnabled()
+    fireEvent.click(button)
+    await waitFor(() => expect(translateCoreMock.translateText).toHaveBeenCalledTimes(1))
+    expect(MockUsePreferenceUtils.getPreferenceValue('feature.translate.model_id')).toBeNull()
+  })
+
+  it.each(['openrouter::typesafe/jev-1.13', 'openai::non-chat', 'disabled::chat', 'cli::chat'])(
+    'blocks unavailable chat default %s',
+    (id) => {
+      MockUsePreferenceUtils.setPreferenceValue('chat.default_model_id', id)
+      MockUseCacheUtils.setCacheValue('translate.input', 'Hello')
+      render(<TranslatePage />)
+      expect(screen.getByRole('button', { name: 'translate.settings.model_placeholder' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'translate.button.translate' })).toBeDisabled()
+    }
+  )
 
   it('allows translation with Qwen MT', async () => {
     MockUsePreferenceUtils.setPreferenceValue('feature.translate.model_id', qwen.id)

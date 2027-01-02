@@ -16,7 +16,8 @@ import type {
 } from '@shared/data/api/schemas/models'
 import type { ConcreteApiPaths } from '@shared/data/api/types'
 import type { Model, UniqueModelId } from '@shared/data/types/model'
-import { createUniqueModelId } from '@shared/data/types/model'
+import { createUniqueModelId, isUniqueModelId } from '@shared/data/types/model'
+import { resolveTranslateModelId } from '@shared/utils/model'
 
 const logger = loggerService.withContext('useModels')
 
@@ -42,8 +43,9 @@ export function useDefaultModel(options: { enabled?: boolean } = {}) {
     enabled ? (defaultModelId as UniqueModelId) : null
   )
   const { model: quickModel } = useModelById(enabled ? ((quickModelId as UniqueModelId) ?? defaultModelId) : null)
+  const resolvedTranslateId = resolveTranslateModelId(translateModelId, defaultModelId)
   const { model: translateModel } = useModelById(
-    enabled ? ((translateModelId as UniqueModelId) ?? defaultModelId) : null
+    enabled && isUniqueModelId(resolvedTranslateId) ? resolvedTranslateId : null
   )
   const { model: paintingModel } = useModelById(enabled ? (paintingModelId as UniqueModelId) : null)
 

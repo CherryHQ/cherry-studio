@@ -119,7 +119,7 @@ vi.mock('@renderer/hooks/useModel', () => ({
 }))
 
 vi.mock('@renderer/hooks/useProvider', () => ({
-  useProviders: () => ({ providers: [] })
+  useProviders: () => ({ providers: [{ id: 'openai' }, { id: 'cli', authMethods: ['external-cli'] }] })
 }))
 
 vi.mock('@renderer/hooks/useTheme', () => ({
@@ -190,6 +190,22 @@ describe('ModelSettings', () => {
     harness.setQuickModel.mockResolvedValue(undefined)
     harness.setTranslateModel.mockResolvedValue(undefined)
     harness.onDefaultModelSelected.mockResolvedValue(undefined)
+  })
+
+  it('displays an available translation model', () => {
+    harness.translateModel = createModel('openai', 'gpt-4o-mini')
+    render(<ModelSettings />)
+    expect(screen.getByText('gpt-4o-mini')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['openai', false],
+    ['disabled', true],
+    ['cli', true]
+  ] as const)('hides unavailable translation model from %s', (providerId, isEnabled) => {
+    harness.translateModel = { ...createModel(providerId, 'unavailable'), isEnabled }
+    render(<ModelSettings />)
+    expect(screen.queryByText('unavailable')).not.toBeInTheDocument()
   })
 
   it('shows quick-model explanations through one help entry', async () => {
