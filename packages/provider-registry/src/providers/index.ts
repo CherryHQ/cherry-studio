@@ -65,6 +65,7 @@ import p_together from './together'
 import p_tokendance from './tokendance'
 import p_tokenhub from './tokenhub'
 import type { Provider } from './types'
+import p_uttapen from './uttapen'
 import p_vertexai from './vertexai'
 import p_voyageai from './voyageai'
 import p_xirang from './xirang'
@@ -143,5 +144,6 @@ export const PROVIDERS: Provider[] = [
   p_mimo,
   p_zai,
   p_minimax_global,
-  p_commandcode
+  p_commandcode,
+  p_uttapen
 ]

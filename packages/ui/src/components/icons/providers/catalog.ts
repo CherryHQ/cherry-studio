@@ -5,7 +5,7 @@
  * Bulk component lookup — ordinary icon rendering uses loaders.ts instead
  *
  * Generated at: 2026-12-11T08:45:21.525Z
- * Total icons: 179
+ * Total icons: 180
  */
 import { type CompoundIcon } from '../types'
 import { MinTop3Icon } from './3min-top'
@@ -172,6 +172,7 @@ import { TogetherIcon } from './together'
 import { TokendanceIcon } from './tokendance'
 import { TwitterIcon } from './twitter'
 import { UpstageIcon } from './upstage'
+import { UttapenIcon } from './uttapen'
 import { VercelIcon } from './vercel'
 import { VertexaiIcon } from './vertexai'
 import { ViduIcon } from './vidu'
@@ -353,6 +354,7 @@ export const PROVIDER_ICON_CATALOG = {
   tokendance: TokendanceIcon,
   twitter: TwitterIcon,
   upstage: UpstageIcon,
+  uttapen: UttapenIcon,
   vercel: VercelIcon,
   vertexai: VertexaiIcon,
   vidu: ViduIcon,

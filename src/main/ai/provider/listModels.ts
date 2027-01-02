@@ -87,6 +87,7 @@ import {
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
   TokenDanceModelsResponseSchema,
+  UttapenModelsResponseSchema,
   VercelGatewayModelsResponseSchema,
   VertexPublisherModelsResponseSchema
 } from './listModelsSchemas'
@@ -757,6 +758,61 @@ const tokenDanceFetcher: ModelFetcher = {
         })
         .filter((model): model is Partial<Model> => Boolean(model))
     )
+  }
+}
+
+const UTTAPEN_KIND_ENDPOINTS: Record<string, EndpointType> = {
+  image: ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION,
+  speech: ENDPOINT_TYPE.OPENAI_TEXT_TO_SPEECH,
+  text: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+  video: ENDPOINT_TYPE.OPENAI_VIDEO_GENERATION
+}
+
+/**
+ * `undefined` means no endpoint here can run the model: `music`, or an image model that takes no text prompt
+ * (background removal). Uttapen's own chat models carry no `kind`.
+ */
+function resolveUttapenEndpointType(
+  model: z.infer<typeof UttapenModelsResponseSchema>['data'][number]
+): EndpointType | undefined {
+  // Embedding models are listed under the `text` kind.
+  if (model.output_modalities?.includes('embeddings')) return ENDPOINT_TYPE.OPENAI_EMBEDDINGS
+  const kind = model.kind ?? 'text'
+  if (kind === 'image' && model.input_modalities && !model.input_modalities.includes('text')) return undefined
+  // `kind` is a server-supplied string, so only own keys count (`constructor` would otherwise resolve).
+  return Object.hasOwn(UTTAPEN_KIND_ENDPOINTS, kind) ? UTTAPEN_KIND_ENDPOINTS[kind] : undefined
+}
+
+const uttapenFetcher: ModelFetcher = {
+  match: (p) => matchesPreset(p, SystemProviderIds.uttapen),
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: UttapenModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+    const models: Partial<Model>[] = []
+    const excluded = new Set<string>()
+    for (const m of dedup(response.data, (model) => model.id)) {
+      const endpointType = resolveUttapenEndpointType(m)
+      if (!endpointType) {
+        excluded.add(m.id.trim())
+        continue
+      }
+      const impliedCapability = endpointImpliedCapability(endpointType)
+      models.push(
+        toModel(m.id, provider, {
+          name: m.name || m.id,
+          ownedBy: m.owned_by,
+          endpointTypes: [endpointType],
+          ...(m.context_length ? { contextWindow: m.context_length } : {}),
+          ...(impliedCapability ? { capabilities: [impliedCapability] } : {})
+        })
+      )
+    }
+    return listing(models, excluded)
   }
 }
 
@@ -1447,6 +1503,7 @@ const fetchers: ModelFetcher[] = [
   togetherFetcher,
   newApiFetcher,
   tokenDanceFetcher,
+  uttapenFetcher,
   openRouterFetcher,
   ppioFetcher,
   gatewayFetcher,
