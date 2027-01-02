@@ -150,7 +150,7 @@ function checkDue(
   return { due, unverified: unsaid }
 }
 
-const readSources = (numbers: readonly number[], { meeting, range }: CheckContext) => {
+export const readSources = (numbers: readonly number[], { meeting, range }: CheckContext) => {
   const wanted = [...new Set(numbers)].sort((a, b) => a - b)
   const isGiven = (number: number) => Number.isInteger(number) && number > range.context && number <= range.end
   return {
