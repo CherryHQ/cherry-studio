@@ -843,11 +843,10 @@ describe('LocalModelsSection', () => {
     const id = 'nemotron-3-diarization-q4'
     const notice = 'settings.dependencies.localModels.notice.speakerCircuitOpen'
     mockRequest.mockImplementation(async (route) => {
-      if (route === 'local_model.list') {
-        return {
-          host: HOST,
-          models: [{ id, task: 'diarization', display: { name: 'Nemotron 3 Diarization' } }]
-        }
+      if (route !== 'local_model.list') return undefined
+      return {
+        host: HOST,
+        models: [{ id, task: 'diarization', display: { name: 'Nemotron 3 Diarization' } }]
       }
     })
     publishLocalModelStatus(id, { status: 'ready', percent: 100 })
