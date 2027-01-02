@@ -21,6 +21,7 @@ export const BuiltinMcpServerNames = {
   klingCn: '@cherry/kling-cn',
   hypepaper: '@cherry/hypepaper',
   supabird: '@cherry/supabird',
+  roam: '@cherry/roam',
   markdownregistry: '@cherry/markdownregistry',
   automatio: '@cherry/automatio',
   brewser: '@cherry/brewser',
@@ -55,6 +56,7 @@ export const isInMemoryBuiltinMcpServerName = (name: string): name is BuiltinMcp
     name !== BuiltinMcpServerNames.klingCn &&
     name !== BuiltinMcpServerNames.hypepaper &&
     name !== BuiltinMcpServerNames.supabird &&
+    name !== BuiltinMcpServerNames.roam &&
     name !== BuiltinMcpServerNames.markdownregistry &&
     name !== BuiltinMcpServerNames.automatio &&
     name !== BuiltinMcpServerNames.brewser

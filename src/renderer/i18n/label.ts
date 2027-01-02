@@ -367,6 +367,7 @@ const builtInMcpDescriptionKeyMap: Record<BuiltinMcpServerName, string> = {
   [BuiltinMcpServerNames.klingCn]: 'settings.mcp.builtinServersDescriptions.kling_cn',
   [BuiltinMcpServerNames.hypepaper]: 'settings.mcp.builtinServersDescriptions.hypepaper',
   [BuiltinMcpServerNames.supabird]: 'settings.mcp.builtinServersDescriptions.supabird',
+  [BuiltinMcpServerNames.roam]: 'settings.mcp.builtinServersDescriptions.roam',
   [BuiltinMcpServerNames.markdownregistry]: 'settings.mcp.builtinServersDescriptions.markdownregistry',
   [BuiltinMcpServerNames.automatio]: 'settings.mcp.builtinServersDescriptions.automatio',
   [BuiltinMcpServerNames.brewser]: 'settings.mcp.builtinServersDescriptions.brewser',
