@@ -523,6 +523,30 @@ describe('ProxyService — preference wiring', () => {
     expect(appSetProxyMock).toHaveBeenCalledWith(expected)
   })
 
+  it.each([
+    { raw: 'http://PROXY.CORP:80', expected: 'http://proxy.corp:80' },
+    { raw: 'HTTP://PROXY.CORP:80/', expected: 'http://proxy.corp:80/' },
+    { raw: 'HTTP://Alice:MySecretPass!@PROXY.CORP:80', expected: 'http://Alice:MySecretPass!@proxy.corp:80' },
+    { raw: 'HTTPS://PROXY.CORP:443', expected: 'https://proxy.corp:443' },
+    { raw: 'HTTP://[::1]:80', expected: 'http://[::1]:80' },
+    { raw: 'HTTP://PROXY.CORP:080', expected: 'http://proxy.corp:80' },
+    { raw: 'HTTP://PROXY.CORP', expected: 'http://proxy.corp' }
+  ])('preserves explicit default ports when normalizing system proxy $raw', async ({ raw, expected }) => {
+    getSystemProxyMock.mockResolvedValue({ proxyUrl: raw, noProxy: ['localhost'] })
+
+    const manager = new ProxyService()
+    await (manager as any).onReady()
+    await reconcilerOf(manager).flush()
+
+    expect(nodeProxyConfigureMock).toHaveBeenCalledWith({
+      proxyRules: expected,
+      proxyBypassRules: 'localhost'
+    })
+    const childEnv = buildNodeProxyEnvironment({ proxyRules: expected, proxyBypassRules: 'localhost' })
+    expect(childEnv.HTTP_PROXY).toBe(expected)
+    expect(childEnv.HTTPS_PROXY).toBe(expected)
+  })
+
   describe('Linux system proxy environment isolation', () => {
     const linuxEnvKeys = ['HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy', 'NO_PROXY', 'no_proxy'] as const
     let savedEnv: Record<string, string | undefined>

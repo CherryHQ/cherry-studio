@@ -60,16 +60,29 @@ const LINUX_SYSTEM_PROXY_ENV_KEYS = [
 ] as const
 type LinuxSystemProxyEnvKey = (typeof LINUX_SYSTEM_PROXY_ENV_KEYS)[number]
 
-/** Lowercase scheme/host without corrupting case-sensitive proxy credentials or paths. */
+function extractExplicitPort(rawUrl: string): string {
+  const authority = rawUrl.match(/^[a-zA-Z][a-zA-Z\d+.-]*:\/\/([^/?#]*)/)?.[1]
+  if (!authority) return ''
+  const hostPort = authority.slice(authority.lastIndexOf('@') + 1)
+  const portMatch = hostPort.startsWith('[') ? hostPort.match(/\]:(\d+)$/) : hostPort.match(/:(\d+)$/)
+  return portMatch ? String(Number(portMatch[1])) : ''
+}
+
+/** Lowercase scheme/host without corrupting case-sensitive proxy credentials, paths, or explicit default ports. */
 function normalizeSystemProxyUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim()
   try {
     const parsed = new URL(trimmed)
-    const normalized = parsed.toString()
-    if (parsed.pathname === '/' && !parsed.search && !parsed.hash && !trimmed.endsWith('/')) {
-      return normalized.slice(0, -1)
-    }
-    return normalized
+    const explicitPort = parsed.port || extractExplicitPort(trimmed)
+    const auth = parsed.password
+      ? `${parsed.username}:${parsed.password}@`
+      : parsed.username
+        ? `${parsed.username}@`
+        : ''
+    const hasBareOrigin = parsed.pathname === '/' && !parsed.search && !parsed.hash && !trimmed.endsWith('/')
+    const path = hasBareOrigin ? '' : parsed.pathname
+    const port = explicitPort ? `:${explicitPort}` : ''
+    return `${parsed.protocol}//${auth}${parsed.hostname}${port}${path}${parsed.search}${parsed.hash}`
   } catch {
     return trimmed
   }
