@@ -19,7 +19,7 @@ import {
 import { DiscardChangesDialog } from '@renderer/components/DiscardChangesDialog'
 import { useAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentSessionStreamTopic } from '@renderer/hooks/agent/useAgentSessionStreamTopic'
-import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
+import { useAgentWorkspaceStatus } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useSession } from '@renderer/hooks/agent/useSession'
 import { useModelById } from '@renderer/hooks/useModel'
 import { useTopicStreamStatus } from '@renderer/hooks/useTopicStreamStatus'
@@ -77,7 +77,7 @@ export const SelectionAgentConversation: FC<SelectionAgentConversationProps> = (
   const { model, isLoading: modelLoading } = useModelById(session?.model ?? agent?.model)
   const workspacePath =
     session?.workspace?.type === 'user' ? (session.environment?.path ?? session.workspace.path) : undefined
-  const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
+  const { warning: workspaceWarning } = useAgentWorkspaceStatus(workspacePath, true, 0, sessionId)
   const runtime = useAgentChatRuntimeState({
     sessionId,
     modelId: model?.id,

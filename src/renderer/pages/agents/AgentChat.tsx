@@ -49,7 +49,7 @@ import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
-import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
+import { useAgentWorkspaceStatus } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
@@ -93,6 +93,7 @@ import {
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import { AgentWorkspaceUnavailableNotice } from './components/AgentWorkspaceUnavailableNotice'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -318,7 +319,15 @@ const AgentChat = ({
   const agentModelFilter = useAgentModelFilter(activeAgent?.type)
   const workspacePath =
     sessionSnapshot && visibleWorkspace?.type === 'user' ? getSessionWorkingDirectory(sessionSnapshot) : undefined
-  const workspaceWarning = useAgentWorkspaceWarning(workspacePath)
+  const [workspaceCheckRevision, setWorkspaceCheckRevision] = useState(0)
+  const { warning: workspaceWarning } = useAgentWorkspaceStatus(
+    workspacePath,
+    true,
+    workspaceCheckRevision,
+    currentSessionId ?? undefined
+  )
+  // A conversation whose saved folder is gone may pick a new one even after it has messages.
+  const workspaceUnavailable = Boolean(workspaceWarning)
   const citationPanelCitations =
     citationPanelState && citationPanelState.sessionId === currentSessionId ? citationPanelState.citations : null
 
@@ -391,7 +400,7 @@ const AgentChat = ({
     !runtime.hasOlder &&
     runtime.uiMessages.length === 0
   )
-  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && isEmptyConversation)
+  const canChangeWorkspace = Boolean(onSessionWorkspaceChange && (isEmptyConversation || workspaceUnavailable))
   const visibleAgentTriggerMode = !sessionSnapshot?.deletedAt && !onStartNewTaskConversation ? 'selector' : 'edit'
   const runAfterFileNavigation = useCallback(
     (transition: () => void) => {
@@ -450,7 +459,9 @@ const AgentChat = ({
     (workspaceId: string | null) => {
       if (environmentBusy) return
       runAfterFileNavigation(() => {
-        void onSessionWorkspaceChange?.(workspaceId)
+        void Promise.resolve(onSessionWorkspaceChange?.(workspaceId)).then(() => {
+          setWorkspaceCheckRevision((revision) => revision + 1)
+        })
       })
     },
     [environmentBusy, onSessionWorkspaceChange, runAfterFileNavigation]
@@ -1084,6 +1095,9 @@ const AgentChatSessionCenter = ({
 
   const composer = (
     <div className="flex w-full flex-col">
+      {workspaceWarning && workspacePath && onWorkspaceChange && (
+        <AgentWorkspaceUnavailableNotice workspacePath={workspacePath} onWorkspaceChange={onWorkspaceChange} />
+      )}
       {!isMultiSelectMode && (
         <AgentComposerStatusCapsule
           sessionId={sessionId}

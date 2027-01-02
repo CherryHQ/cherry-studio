@@ -112,6 +112,15 @@ export class AgentLifecycleService extends BaseService {
 
   protected override onInit(): void {
     this.isShuttingDown = false
+    // The Claude runtime owns workspace recovery; the data layer only holds the hook. It is loaded
+    // here rather than imported so this module does not drag the whole Claude runtime into every
+    // consumer of the lifecycle service.
+    void import('@main/ai/runtime/claudeCode')
+      .then(async ({ recoverClaudeWorkspaceHistory }) => {
+        const { registerClaudeWorkspaceRecovery } = await import('@data/services/AgentSessionService')
+        registerClaudeWorkspaceRecovery(recoverClaudeWorkspaceHistory)
+      })
+      .catch((error) => logger.error('Failed to register Claude workspace recovery', error as Error))
     this.registerDisposable(initAgentWorkbenchTabGroupsStore())
     this.registerDisposable(
       application
@@ -469,12 +478,21 @@ export class AgentLifecycleService extends BaseService {
           source.type === 'system'
             ? current.workspace.type === 'system'
             : current.workspace.type === 'user' && current.workspaceId === source.workspaceId
-        agentSessionService.assertWorkspaceChangeAllowed(id)
-        if (unchanged) return current
+        if (unchanged) {
+          agentSessionService.assertWorkspaceChangeAllowed(id)
+          return current
+        }
+        // Probing the bound folder and the conversation's native history can touch a stalled mount, so
+        // it happens before the change is attempted; a missing folder is the one case that unlocks a
+        // started conversation.
+        const preflight = await agentSessionService.prepareWorkspaceRecovery(id, source)
+        if (preflight.currentAccessible) agentSessionService.assertWorkspaceChangeAllowed(id)
         return application
           .get('AgentSessionRuntimeService')
           .changeWorkspace(id, () =>
-            application.get('TerminalService').changeWorkspace(id, () => agentSessionService.setWorkspace(id, source))
+            application
+              .get('TerminalService')
+              .changeWorkspace(id, () => agentSessionService.setWorkspace(id, source, preflight))
           )
       })
     )

@@ -1,4 +1,7 @@
 import { randomBytes } from 'node:crypto'
+import { existsSync, lstatSync, readdirSync } from 'node:fs'
+import { access as accessAsync, lstat as lstatAsync, readdir as readdirAsync } from 'node:fs/promises'
+import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import {
@@ -25,11 +28,13 @@ import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentTable as agentsTable } from '@data/db/schemas/agent'
 import { agentChannelSessionTable } from '@data/db/schemas/agentChannel'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import {
   type AgentSessionRow as SessionRow,
   type AgentSessionType,
   agentSessionTable as sessionsTable
 } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentTaskRunTable } from '@data/db/schemas/agentTaskRun'
@@ -44,6 +49,7 @@ import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import { agentProviderService } from '@data/services/AgentProviderService'
+import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import {
   agentWorkspaceEnvironmentService,
@@ -60,6 +66,7 @@ import { nullsToUndefined, timestampToISO } from '@data/services/utils/rowMapper
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { getAppLanguage } from '@main/i18n'
+import { isDirectoryAccessible, isDirectoryAccessibleAsync, withProbeTimeout } from '@main/utils/isDirectoryAccessible'
 import { parseJsonSortKey, selectNamePage } from '@main/utils/listOrdering'
 import { buildSearchSnippet } from '@main/utils/searchSnippet'
 import {
@@ -315,6 +322,48 @@ function isPiServableUniqueModel(uniqueModelId: string): boolean {
     return false
   }
 }
+
+/** Folder probe results for a recovery rebind, computed before the write transaction. */
+export interface AgentWorkspaceRecoveryPreflight {
+  expectedWorkspaceId: string
+  currentAccessible: boolean
+  targetAccessible: boolean
+  /** Set when the conversation's native history cannot be continued from the replacement folder. */
+  historyProblem?: string
+}
+
+const MANAGED_CLAUDE_ROOT_TAIL = '/Agents/.claude'
+
+/** A saved managed Claude config dir from any machine: its absolute prefix differs, its tail does not. */
+function isManagedClaudeConfigDir(dir: string): boolean {
+  return dir.replace(/\\/g, '/').replace(/\/+$/, '').endsWith(MANAGED_CLAUDE_ROOT_TAIL)
+}
+
+/** Claude Code's history recovery, registered by the AI layer: data/ must not import ai/. */
+export type ClaudeWorkspaceRecovery = (input: {
+  configDir: string
+  targetCwd: string
+  sourceCwd: string
+  nativeThreadId: string
+}) => Promise<void>
+
+let claudeWorkspaceRecovery: ClaudeWorkspaceRecovery | undefined
+
+export function registerClaudeWorkspaceRecovery(recovery: ClaudeWorkspaceRecovery): void {
+  claudeWorkspaceRecovery = recovery
+}
+
+type NativeHistoryProbe =
+  | {
+      kind: 'claude-code'
+      configDir: string
+      foreignConfigDir: boolean
+      /** A managed-root branch from another profile path; its history may have been restored under ours. */
+      relocatable: boolean
+      managedRoot: string
+      nativeThreadId: string | null
+    }
+  | { kind: 'pi-durable'; storePath: string }
 
 export class AgentSessionService {
   createChildArchiveTx(tx: DbOrTx, ownerSessionId: string, name: string): string {
@@ -1937,18 +1986,151 @@ export class AgentSessionService {
     }
   }
 
+  /**
+   * Probe the folders a recovery rebind needs, outside any write transaction, and hand the result to
+   * {@link setWorkspace}. A started session may only rebind when the folder it is bound to is gone, so
+   * the answer has to be known before the change is attempted.
+   */
+  async prepareWorkspaceRecovery(
+    id: string,
+    source: AgentSessionWorkspaceSource
+  ): Promise<AgentWorkspaceRecoveryPreflight> {
+    const db = application.get('DbService').getDb()
+    const current = this.getJoinedSessionRowTx(db, id)
+    const expectedWorkspaceId = current.session.workspaceId
+    const applies =
+      source.type === AGENT_WORKSPACE_TYPE.USER &&
+      current.workspace.type === AGENT_WORKSPACE_TYPE.USER &&
+      this.sessionHasMessages(db, id)
+    if (!applies) return { expectedWorkspaceId, currentAccessible: true, targetAccessible: true }
+    const target = agentWorkspaceService.getRowByIdTx(db, source.workspaceId)
+    if (await isDirectoryAccessibleAsync(current.workspace.path)) {
+      return { expectedWorkspaceId, currentAccessible: true, targetAccessible: true }
+    }
+    const targetInitiallyAccessible =
+      target.id === expectedWorkspaceId || (await isDirectoryAccessibleAsync(target.path))
+    if (!targetInitiallyAccessible) {
+      return { expectedWorkspaceId, currentAccessible: false, targetAccessible: false }
+    }
+    let historyProblem: string | undefined
+    for (const probe of this.listNativeHistoryProbes(id)) {
+      historyProblem = this.describeHistoryProblem(probe, await this.probeHistoryAsync(probe))
+      if (historyProblem) break
+      if (probe.kind === 'claude-code' && probe.nativeThreadId) {
+        try {
+          if (!claudeWorkspaceRecovery) throw new Error('Claude workspace recovery is not registered')
+          await claudeWorkspaceRecovery({
+            configDir: probe.foreignConfigDir ? probe.managedRoot : probe.configDir,
+            targetCwd: target.path,
+            sourceCwd: current.workspace.path,
+            nativeThreadId: probe.nativeThreadId
+          })
+        } catch {
+          historyProblem =
+            "this conversation's Claude Code history cannot be reopened from the replacement workspace; the original binding is unchanged"
+          break
+        }
+      }
+    }
+    // Recheck both folders after the native-history work. These are best-effort filesystem
+    // observations, not a lock against a drive being detached right after the check.
+    return {
+      expectedWorkspaceId,
+      currentAccessible: await isDirectoryAccessibleAsync(current.workspace.path),
+      // Do not carry a successful target probe across a potentially stalled original-folder check.
+      targetAccessible: target.id === expectedWorkspaceId || (await isDirectoryAccessibleAsync(target.path)),
+      historyProblem
+    }
+  }
+
+  /**
+   * Probe the folders and native history a recovery rebind needs without blocking the main thread,
+   * then apply the change with their results.
+   */
+  async setWorkspaceRecovering(id: string, source: AgentSessionWorkspaceSource): Promise<AgentSessionEntity> {
+    return this.setWorkspace(id, source, await this.prepareWorkspaceRecovery(id, source))
+  }
+
+  private sessionHasMessages(db: DbOrTx, sessionId: string): boolean {
+    const row = db
+      .select({ id: agentSessionMessageTable.id })
+      .from(agentSessionMessageTable)
+      .where(and(eq(agentSessionMessageTable.sessionId, sessionId), sql`${agentSessionMessageTable.role} != 'root'`))
+      .limit(1)
+      .all()
+    return row.length > 0
+  }
+
   assertWorkspaceChangeAllowed(id: string): void {
     this.assertSessionHasNoMessagesTx(application.get('DbService').getDb(), id)
   }
 
   /**
-   * Replace a session's workspace. Only an empty session (no messages) may
-   * change its workspace; once a conversation has started the binding is
-   * permanent. The lifecycle service coordinates runtime admission before this transaction.
+   * Replace a session's workspace. A session with messages may change its workspace only when the
+   * folder it is bound to is inaccessible, so a migrated or moved Agent can be re-pointed at a folder
+   * that exists. The lifecycle service coordinates runtime admission before this transaction.
    */
-  setWorkspace(id: string, source: AgentSessionWorkspaceSource): AgentSessionEntity {
+  setWorkspace(
+    id: string,
+    source: AgentSessionWorkspaceSource,
+    preflight?: AgentWorkspaceRecoveryPreflight
+  ): AgentSessionEntity {
     withSqliteErrors(
-      () => application.get('DbService').withWriteTx((tx) => this.setWorkspaceTx(tx, id, source)),
+      () => {
+        const db = application.get('DbService').getDb()
+        const current = this.getJoinedSessionRowTx(db, id)
+        if (preflight && preflight.expectedWorkspaceId !== current.session.workspaceId) {
+          throw DataApiErrorFactory.invalidOperation(
+            'update session workspace',
+            'the conversation workspace changed while recovery was being checked; try again'
+          )
+        }
+        // An empty chat is free to switch, so its folders are never probed.
+        const lockApplies =
+          source.type === AGENT_WORKSPACE_TYPE.USER &&
+          current.workspace.type === AGENT_WORKSPACE_TYPE.USER &&
+          this.sessionHasMessages(db, id)
+        const inaccessibleWorkspaceId =
+          lockApplies && !(preflight ? preflight.currentAccessible : isDirectoryAccessible(current.workspace.path))
+            ? current.workspace.id
+            : undefined
+        if (inaccessibleWorkspaceId) {
+          // Recovery must land on a usable folder and on history this profile can still continue;
+          // both were probed before the transaction.
+          if (source.type !== AGENT_WORKSPACE_TYPE.USER) {
+            throw DataApiErrorFactory.invalidOperation('update session workspace', 'recovery requires a user workspace')
+          }
+          const target = agentWorkspaceService.getRowByIdTx(db, source.workspaceId)
+          const targetAccessible =
+            target.id === current.session.workspaceId
+              ? true
+              : preflight
+                ? preflight.targetAccessible
+                : isDirectoryAccessible(target.path)
+          if (!targetAccessible) {
+            throw DataApiErrorFactory.invalidOperation(
+              'update session workspace',
+              'the replacement workspace folder is not accessible'
+            )
+          }
+          const historyProblem =
+            preflight?.historyProblem ??
+            this.findNativeHistoryProblem(this.listNativeHistoryProbes(id), (probe) => this.probeHistorySync(probe))
+          if (historyProblem) {
+            throw DataApiErrorFactory.invalidOperation('update session workspace', historyProblem)
+          }
+          if (
+            !preflight &&
+            this.listNativeHistoryProbes(id).some((probe) => probe.kind === 'claude-code' && probe.nativeThreadId)
+          ) {
+            throw DataApiErrorFactory.invalidOperation(
+              'update session workspace',
+              'Claude history recovery requires asynchronous native verification'
+            )
+          }
+        }
+        application.get('DbService').withWriteTx((tx) => this.setWorkspaceTx(tx, id, source, inaccessibleWorkspaceId))
+      },
       defaultHandlersFor('Session', id)
     )
     const effects = agentSessionReadModelEffects([id], 'projection')
@@ -1958,10 +2140,16 @@ export class AgentSessionService {
     return this.getById(id)
   }
 
-  setWorkspaceTx(tx: DbOrTx, id: string, source: AgentSessionWorkspaceSource): void {
+  setWorkspaceTx(tx: DbOrTx, id: string, source: AgentSessionWorkspaceSource, inaccessibleWorkspaceId?: string): void {
     const current = this.getJoinedSessionRowTx(tx, id)
-    // The workspace binding is locked the moment a session has any message.
-    this.assertSessionHasNoMessagesTx(tx, id)
+    // The workspace binding is locked the moment a session has any message, except when the folder it
+    // is bound to is the one recovery proved inaccessible and the target is a user workspace.
+    const recovering =
+      Boolean(inaccessibleWorkspaceId) &&
+      current.session.workspaceId === inaccessibleWorkspaceId &&
+      source.type === AGENT_WORKSPACE_TYPE.USER
+    if (!recovering) this.assertSessionHasNoMessagesTx(tx, id)
+    if (recovering) this.rebindRestoredClaudeHistoryTx(tx, id)
 
     if (source.type === AGENT_WORKSPACE_TYPE.USER) {
       const workspace = agentWorkspaceService.getRowByIdTx(tx, source.workspaceId)
@@ -1971,6 +2159,7 @@ export class AgentSessionService {
         .set({ workspaceId: workspace.id, environmentId: null })
         .where(eq(sessionsTable.id, id))
         .run()
+      this.moveChildArchivesTx(tx, id, current.session.workspaceId, workspace.id)
       // Another session may still work in the old system workspace.
       if (current.workspace.type === AGENT_WORKSPACE_TYPE.SYSTEM) {
         this.deleteSystemWorkspaceIfUnreferencedTx(tx, current.session.workspaceId)
@@ -1988,6 +2177,7 @@ export class AgentSessionService {
       .set({ workspaceId: workspace.id, environmentId: null })
       .where(eq(sessionsTable.id, id))
       .run()
+    this.moveChildArchivesTx(tx, id, current.session.workspaceId, workspace.id)
   }
 
   assertEmptySession(id: string): void {
@@ -2027,6 +2217,228 @@ export class AgentSessionService {
     )
     if (current.session.environmentId === environment.id) return
     tx.update(sessionsTable).set({ environmentId: environment.id }).where(eq(sessionsTable.id, id)).run()
+  }
+
+  /**
+   * Config directories this profile's Claude Code runtime can run a branch under: the managed root
+   * used for API-key providers, the user's own Claude config used for the login provider, and an
+   * explicit override. A branch saved under none of them belongs to another data directory.
+   */
+  private effectiveClaudeConfigDirs(): Set<string> {
+    const home = application.getPath('sys.home')
+    const dirs = [
+      process.env.CLAUDE_CONFIG_DIR,
+      application.getPath('feature.agents.claude.root'),
+      application.getPath('external.claude.config'),
+      home ? path.join(home, '.claude') : undefined
+    ]
+    return new Set(dirs.filter((dir): dir is string => Boolean(dir)).map((dir) => path.resolve(dir)))
+  }
+
+  /** Native history the conversation's contexts need in order to continue after a rebind. */
+  private listNativeHistoryProbes(sessionId: string): NativeHistoryProbe[] {
+    const configDirs = this.effectiveClaudeConfigDirs()
+    const managedRoot = application.getPath('feature.agents.claude.root')
+    const db = application.get('DbService').getDb()
+    return db
+      .select({
+        contextId: agentSessionContextTable.id,
+        runtimeKind: agentSessionContextTable.runtimeKind,
+        nativeThreadId: agentSessionContextTable.nativeThreadId,
+        runtimeMeta: agentSessionContextTable.runtimeMeta,
+        status: agentSessionContextTable.status,
+        durableFileName: agentDurableStoreTable.fileName
+      })
+      .from(agentSessionContextTable)
+      .leftJoin(agentDurableStoreTable, eq(agentSessionContextTable.durableStoreId, agentDurableStoreTable.id))
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+      .flatMap((row): NativeHistoryProbe[] => {
+        if (row.runtimeKind === 'claude-code') {
+          const configDir = row.runtimeMeta?.configDir
+          if (!configDir) return []
+          if (row.status === 'pending') {
+            const input = db
+              .select({ id: agentSessionMessageTable.id })
+              .from(agentSessionMessageTable)
+              .where(
+                and(
+                  eq(agentSessionMessageTable.sessionId, sessionId),
+                  eq(agentSessionMessageTable.inputContextId, row.contextId)
+                )
+              )
+              .limit(1)
+              .get()
+            if (!input) {
+              // No transcript exists yet, but the reserved branch still needs a backend this
+              // profile can run. Only managed roots can be remapped safely.
+              if (!configDirs.has(path.resolve(configDir)) && !isManagedClaudeConfigDir(configDir)) {
+                return [
+                  {
+                    kind: 'claude-code',
+                    configDir,
+                    foreignConfigDir: true,
+                    relocatable: false,
+                    managedRoot,
+                    nativeThreadId: null
+                  }
+                ]
+              }
+              return []
+            }
+          }
+          return [
+            {
+              kind: 'claude-code',
+              configDir,
+              foreignConfigDir: !configDirs.has(path.resolve(configDir)),
+              relocatable: isManagedClaudeConfigDir(configDir),
+              managedRoot,
+              nativeThreadId: row.nativeThreadId
+            }
+          ]
+        }
+        if (row.runtimeKind === 'pi-durable') {
+          if (!row.durableFileName) return []
+          // A durable store is opened for a bound branch and for a pending one that already has input.
+          const input = db
+            .select({ id: agentSessionMessageTable.id })
+            .from(agentSessionMessageTable)
+            .where(
+              and(
+                eq(agentSessionMessageTable.sessionId, sessionId),
+                eq(agentSessionMessageTable.inputContextId, row.contextId)
+              )
+            )
+            .limit(1)
+            .get()
+          if (row.status !== 'active' && !input) return []
+          // A slim backup can carry the binding without its native store; the next turn would fail
+          // to open it, so recovery must refuse instead of clearing the warning.
+          return [
+            { kind: 'pi-durable', storePath: application.getPath('feature.agents.durable.stores', row.durableFileName) }
+          ]
+        }
+        return []
+      })
+  }
+
+  private probeHistorySync(probe: NativeHistoryProbe): boolean {
+    if (probe.kind === 'claude-code') {
+      if (!probe.foreignConfigDir) return true
+      if (!probe.relocatable || !probe.nativeThreadId) return false
+      try {
+        const projects = path.join(probe.managedRoot, 'projects')
+        return readdirSync(projects).some((dir) =>
+          existsSync(path.join(projects, dir, `${probe.nativeThreadId}.jsonl`))
+        )
+      } catch {
+        return false
+      }
+    }
+    try {
+      return lstatSync(probe.storePath).isFile()
+    } catch {
+      return false
+    }
+  }
+
+  private async probeHistoryAsync(probe: NativeHistoryProbe): Promise<boolean> {
+    if (probe.kind === 'claude-code') {
+      if (!probe.foreignConfigDir) return true
+      if (!probe.relocatable || !probe.nativeThreadId) return false
+      try {
+        const projects = path.join(probe.managedRoot, 'projects')
+        const dirs = await withProbeTimeout(readdirAsync(projects))
+        for (const dir of dirs) {
+          try {
+            await withProbeTimeout(accessAsync(path.join(projects, dir, `${probe.nativeThreadId}.jsonl`)))
+            return true
+          } catch {
+            // try the next project directory
+          }
+        }
+        return false
+      } catch {
+        return false
+      }
+    }
+    try {
+      return (await withProbeTimeout(lstatAsync(probe.storePath))).isFile()
+    } catch {
+      return false
+    }
+  }
+
+  private describeHistoryProblem(probe: NativeHistoryProbe, reachable: boolean): string | undefined {
+    if (reachable) return undefined
+    return probe.kind === 'claude-code'
+      ? "this conversation's Claude Code history belongs to another data directory and cannot be continued here; start a new conversation or restore the original data directory"
+      : "this conversation's Pi history store is missing from this data directory and cannot be continued here; start a new conversation or restore the original data directory"
+  }
+
+  /**
+   * Native history lives outside the workspace. After a restore into a different profile the runtime
+   * rejects the branch on the next turn (Claude: its config directory differs from the effective one;
+   * Pi: its store is absent), so rebinding the folder would only clear the warning. Fail with a reason
+   * instead, leaving the binding and recovery state in place.
+   */
+  private findNativeHistoryProblem(
+    probes: NativeHistoryProbe[],
+    probe: (probe: NativeHistoryProbe) => boolean
+  ): string | undefined {
+    for (const item of probes) {
+      const problem = this.describeHistoryProblem(item, probe(item))
+      if (problem) return problem
+    }
+    return undefined
+  }
+
+  /**
+   * A full backup carries the managed Claude history under this profile's own data directory while the
+   * saved context still names the source machine's path. Recovery already verified the restored
+   * transcript, so point the conversation's Claude branches, and their fork checkpoints, at this
+   * profile's managed root.
+   */
+  private rebindRestoredClaudeHistoryTx(tx: DbOrTx, sessionId: string): void {
+    const configDirs = this.effectiveClaudeConfigDirs()
+    const managedRoot = application.getPath('feature.agents.claude.root')
+    const rows = tx
+      .select({
+        contextId: agentSessionContextTable.id,
+        runtimeKind: agentSessionContextTable.runtimeKind,
+        runtimeMeta: agentSessionContextTable.runtimeMeta
+      })
+      .from(agentSessionContextTable)
+      .where(eq(agentSessionContextTable.sessionId, sessionId))
+      .all()
+    for (const { contextId, runtimeKind, runtimeMeta } of rows) {
+      if (runtimeKind !== 'claude-code') continue
+      const configDir = runtimeMeta?.configDir
+      if (!configDir) continue
+      if (configDirs.has(path.resolve(configDir)) || !isManagedClaudeConfigDir(configDir)) continue
+      tx.update(agentSessionContextTable)
+        .set({ runtimeMeta: { ...runtimeMeta, configDir: managedRoot } })
+        .where(eq(agentSessionContextTable.id, contextId))
+        .run()
+      // Fork checkpoints are adapter-owned addresses too; keeping the old profile path would break
+      // forks from replies made before the restore even though the context was rebound.
+      const checkpoints = agentSessionContextService.listCheckpointsForContextTx(tx, contextId)
+      for (const [messageId, checkpoint] of checkpoints) {
+        if (!checkpoint || typeof checkpoint !== 'object') continue
+        const value = checkpoint as { runtime?: unknown; configDir?: unknown }
+        if (value.runtime !== 'claude-code' || value.configDir !== configDir) continue
+        agentSessionContextService.saveCheckpointTx(tx, contextId, messageId, { ...value, configDir: managedRoot })
+      }
+    }
+  }
+
+  /** Subagent archives share their owner's workspace, so a deletion of the old one must not reach them. */
+  private moveChildArchivesTx(tx: DbOrTx, ownerId: string, fromWorkspaceId: string, toWorkspaceId: string): void {
+    tx.update(sessionsTable)
+      .set({ workspaceId: toWorkspaceId })
+      .where(and(eq(sessionsTable.ownerSessionId, ownerId), eq(sessionsTable.workspaceId, fromWorkspaceId)))
+      .run()
   }
 
   private getJoinedSessionRowTx(tx: DbOrTx, id: string): JoinedSessionRow {

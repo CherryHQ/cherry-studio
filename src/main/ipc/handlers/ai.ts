@@ -32,6 +32,7 @@ import { AiStreamAdmissionError, type MainDispatchRequest } from '@main/ai/strea
 import { openRequestPath } from '@main/services/file'
 import { protectLocalAgentEnvironment, resolveLocalAgentCredentials } from '@main/services/localAgentCredentials'
 import { detectLocalAgents, openLocalAgentTerminal, selectLocalAgentModel } from '@main/services/localRuntime'
+import { isDirectoryAccessibleAsync } from '@main/utils/isDirectoryAccessible'
 import { isAgentSessionForkFailureReason } from '@shared/ai/agentSessionFork'
 import { buildAgentSessionTopicId } from '@shared/ai/agentSessionTopic'
 import type { LocalAgentAccount, LocalAgentConfiguration } from '@shared/ai/localAgent'
@@ -580,6 +581,7 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
       throw new IpcError(aiErrorCodes.AI_AGENT_SESSION_FORK_FAILED, reason, { reason })
     }
   },
+  'ai.agent.workspace.is_accessible': async ({ path }) => isDirectoryAccessibleAsync(path),
   'ai.agent.workspace.register': async ({ path, name, icon }) =>
     application.get('AgentWorkspaceStorageService').registerWorkspace(path, { name, icon }),
   'ai.agent.workspace.get_create_defaults': () =>

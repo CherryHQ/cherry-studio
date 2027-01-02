@@ -1,3 +1,4 @@
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import path from 'path'
 
 import { insertAgentSessionMessages, setupTestDatabase, seedSessionRoot } from '@test-helpers/db'
@@ -9,7 +10,9 @@ import { application } from '@application'
 import { agentSessionMessageHandlers } from '@data/api/handlers/agentSessionMessages'
 import { applyMigrations } from '@data/db/applyMigrations'
 import { agentTable } from '@data/db/schemas/agent'
+import { agentDurableStoreTable } from '@data/db/schemas/agentDurableStore'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { agentSessionContextTable } from '@data/db/schemas/agentSessionContext'
 import { agentSessionMessageTable } from '@data/db/schemas/agentSessionMessage'
 import { agentTaskConversationTable } from '@data/db/schemas/agentTaskConversation'
 import { agentWorkspaceTable } from '@data/db/schemas/agentWorkspace'
@@ -24,16 +27,19 @@ import { agentService } from '@data/services/AgentService'
 import { agentSessionContextService } from '@data/services/AgentSessionContextService'
 import { agentSessionForkService } from '@data/services/AgentSessionForkService'
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
-import { agentSessionService } from '@data/services/AgentSessionService'
+import { agentSessionService, registerClaudeWorkspaceRecovery } from '@data/services/AgentSessionService'
 import { agentTaskConversationService } from '@data/services/AgentTaskConversationService'
 import { agentTaskService } from '@data/services/AgentTaskService'
 import { agentWorkspaceService } from '@data/services/AgentWorkspaceService'
 import { jobScheduleService } from '@data/services/JobScheduleService'
 import { pinService } from '@data/services/PinService'
+import * as workspaceAccess from '@main/utils/isDirectoryAccessible'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
 import type { AgentWorkspaceEntity } from '@shared/data/api/schemas/agentWorkspaces'
 import { createUniqueModelId } from '@shared/data/types/model'
 import { CodeCli } from '@shared/types/codeCli'
+
+const recoveryMocks = vi.hoisted(() => ({ recover: vi.fn() }))
 
 const { notifyDataApiDataChangeMock } = vi.hoisted(() => ({ notifyDataApiDataChangeMock: vi.fn() }))
 vi.mock('@data/dataApiDataChange', () => ({ notifyDataApiDataChange: notifyDataApiDataChangeMock }))
@@ -57,6 +63,8 @@ describe('AgentSessionService', () => {
   beforeEach(async () => {
     ;(application.get('DbService').withWriteTx as Mock).mockImplementation((fn) => dbh.db.transaction(fn as never))
     notifyDataApiDataChangeMock.mockClear()
+    recoveryMocks.recover.mockReset().mockResolvedValue(undefined)
+    registerClaudeWorkspaceRecovery(recoveryMocks.recover)
     await dbh.db.insert(agentTable).values({
       id: 'agent-session-test',
       type: 'claude-code',
@@ -2899,6 +2907,429 @@ describe('AgentSessionService', () => {
     expect(captureError(() => agentSessionService.assertRestorableConversation(conv.id))).toMatchObject({
       code: ErrorCode.NOT_FOUND
     })
+  })
+
+  it('probes workspace access before opening the write transaction', async () => {
+    const missing = await createWorkspace('probe-before-transaction')
+    const replacement = await createWorkspace('probe-replacement')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Probe outside transaction', missing.id)
+    await insertSessionMessage(session.id, 'probe-message')
+    const probe = workspaceAccess.isDirectoryAccessible
+    const transactions: boolean[] = []
+    const spy = vi.spyOn(workspaceAccess, 'isDirectoryAccessible').mockImplementation((directory) => {
+      transactions.push(dbh.sqlite.inTransaction)
+      return probe(directory)
+    })
+    try {
+      expect(agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })).toMatchObject(
+        {
+          workspaceId: replacement.id
+        }
+      )
+      expect(transactions).toEqual([false, false])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('rejects a replacement folder that is also missing and keeps the original binding', async () => {
+    const missing = await createWorkspace('first-missing')
+    const alsoMissing = await createWorkspace('second-missing')
+    const session = await createSession('Both missing', missing.id)
+    await insertSessionMessage(session.id, 'message-both-missing')
+
+    expect(
+      captureError(() => agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: alsoMissing.id }))
+    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+  })
+
+  it('rejects recovery when the native Claude history belongs to a config directory that no longer exists', async () => {
+    const missing = await createWorkspace('claude-missing')
+    const replacement = await createWorkspace('claude-replacement')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Cross profile', missing.id)
+    await insertSessionMessage(session.id, 'message-cross-profile')
+    await dbh.db.insert(agentSessionContextTable).values({
+      sessionId: session.id,
+      runtimeKind: 'claude-code',
+      status: 'active',
+      nativeThreadId: 'native-1',
+      runtimeMeta: { configDir: workspacePath('gone-profile-claude-config') }
+    })
+
+    expect(
+      captureError(() => agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id }))
+    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+  })
+
+  /** A started conversation whose saved folder is gone and whose Claude branch is bound to `configDir`. */
+  async function createMessagedSessionWithBackend(
+    name: string,
+    locator: { configDir: string },
+    status: 'active' | 'pending' = 'active'
+  ) {
+    const missing = await createWorkspace(`${name}-missing`)
+    const replacement = await createWorkspace(`${name}-replacement`)
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession(name, missing.id)
+    await insertSessionMessage(session.id, `message-${name}`)
+    await dbh.db.insert(agentSessionContextTable).values({
+      sessionId: session.id,
+      runtimeKind: 'claude-code',
+      status,
+      nativeThreadId: 'native-thread-1',
+      runtimeMeta: { configDir: locator.configDir }
+    })
+    return { session, missing, replacement }
+  }
+
+  /** A started conversation bound to a Pi Durable store that must still exist in this data directory. */
+  async function createMessagedSessionWithDurableStore(name: string, fileName: string, status = 'active') {
+    const missing = await createWorkspace(`${name}-missing`)
+    const replacement = await createWorkspace(`${name}-replacement`)
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession(name, missing.id)
+    await insertSessionMessage(session.id, `message-${name}`)
+    const [store] = await dbh.db.insert(agentDurableStoreTable).values({ fileName, state: 'bound' }).returning()
+    await dbh.db.insert(agentSessionContextTable).values({
+      sessionId: session.id,
+      runtimeKind: 'pi-durable',
+      status: status as never,
+      nativeThreadId: 'native-thread-1',
+      durableStoreId: store.id
+    })
+    return { session, missing, replacement }
+  }
+
+  it('rejects recovery when the Claude history config directory still exists but differs from the runtime one', async () => {
+    const otherConfig = workspacePath('other-profile-claude-config')
+    await mkdir(otherConfig, { recursive: true })
+    const previous = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = workspacePath('current-profile-claude-config')
+    try {
+      const { session, missing, replacement } = await createMessagedSessionWithBackend('claude-other-existing', {
+        configDir: otherConfig
+      })
+      expect(
+        captureError(() => agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id }))
+      ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = previous
+    }
+  })
+
+  it('does not waive backend validation for an unused cross-home Claude Login reservation', async () => {
+    const { session, replacement, missing } = await createMessagedSessionWithBackend(
+      'claude-unused-login',
+      { configDir: '/old/home/.claude' },
+      'pending'
+    )
+    await expect(
+      agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+    ).rejects.toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+    expect(recoveryMocks.recover).not.toHaveBeenCalled()
+  })
+
+  it('allows unused pending Claude reservations without requiring a transcript', async () => {
+    const { session, replacement } = await createMessagedSessionWithBackend(
+      'claude-unused-pending',
+      { configDir: '/old/profile/Agents/.claude' },
+      'pending'
+    )
+    await expect(
+      agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+    ).resolves.toMatchObject({ workspaceId: replacement.id })
+    expect(recoveryMocks.recover).not.toHaveBeenCalled()
+  })
+
+  it('does not save renamed Claude recovery unless its native history reopens from the replacement cwd', async () => {
+    const configDir = workspacePath('native-recovery-config')
+    const previous = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = configDir
+    try {
+      const { session, replacement, missing } = await createMessagedSessionWithBackend('claude-native-recovery', {
+        configDir
+      })
+      recoveryMocks.recover.mockRejectedValueOnce(new Error('native reopen failed'))
+      await expect(
+        agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+      ).rejects.toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+      expect(recoveryMocks.recover).toHaveBeenCalledWith({
+        configDir,
+        targetCwd: replacement.path,
+        sourceCwd: missing.path,
+        nativeThreadId: 'native-thread-1'
+      })
+      await expect(
+        agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+      ).resolves.toMatchObject({ workspaceId: replacement.id })
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
+      else process.env.CLAUDE_CONFIG_DIR = previous
+    }
+  })
+
+  it('accepts a Claude branch saved under the managed config root', async () => {
+    const managedRoot = workspacePath('managed-claude-root')
+    await mkdir(managedRoot, { recursive: true })
+    const getPath = application.getPath as Mock
+    const original = getPath.getMockImplementation()
+    getPath.mockImplementation((key: string, ...rest: string[]) =>
+      key === 'feature.agents.claude.root' ? managedRoot : original?.(key, ...rest)
+    )
+    const previous = process.env.CLAUDE_CONFIG_DIR
+    delete process.env.CLAUDE_CONFIG_DIR
+    try {
+      const { session, replacement } = await createMessagedSessionWithBackend('claude-managed', {
+        configDir: managedRoot
+      })
+      expect(
+        await agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+      ).toMatchObject({
+        workspaceId: replacement.id
+      })
+    } finally {
+      if (previous !== undefined) process.env.CLAUDE_CONFIG_DIR = previous
+      if (original) getPath.mockImplementation(original)
+      else getPath.mockReset()
+    }
+  })
+
+  it('recovers a managed Claude chat restored from a backup made under another profile path', async () => {
+    const managedRoot = workspacePath('restored-profile', 'Data', 'Agents', '.claude')
+    await rm(workspacePath('restored-profile'), { recursive: true, force: true })
+    const getPath = application.getPath as Mock
+    const original = getPath.getMockImplementation()
+    getPath.mockImplementation((key: string, ...rest: string[]) =>
+      key === 'feature.agents.claude.root' ? managedRoot : original?.(key, ...rest)
+    )
+    const previous = process.env.CLAUDE_CONFIG_DIR
+    delete process.env.CLAUDE_CONFIG_DIR
+    try {
+      const sourceLocator = { configDir: '/Users/old-machine/Data/Agents/.claude' }
+      const missingTranscript = await createMessagedSessionWithBackend('claude-restore-missing', sourceLocator)
+      expect(
+        captureError(() =>
+          agentSessionService.setWorkspace(missingTranscript.session.id, {
+            type: 'user',
+            workspaceId: missingTranscript.replacement.id
+          })
+        )
+      ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+
+      await mkdir(path.join(managedRoot, 'projects', 'project-a'), { recursive: true })
+      await writeFile(path.join(managedRoot, 'projects', 'project-a', 'native-thread-1.jsonl'), '')
+      const restored = await createMessagedSessionWithBackend('claude-restore-ok', sourceLocator)
+      const restoredContext = dbh.db
+        .select({ id: agentSessionContextTable.id })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, restored.session.id))
+        .get()
+      if (!restoredContext) throw new Error('Expected a restored context row')
+      dbh.db.transaction((tx) =>
+        agentSessionContextService.saveCheckpointTx(tx, restoredContext.id, 'message-claude-restore-ok', {
+          runtime: 'claude-code',
+          runtimeSessionId: 'native-thread-1',
+          messageUuid: 'edited-reply',
+          configDir: sourceLocator.configDir
+        })
+      )
+      expect(
+        await agentSessionService.setWorkspaceRecovering(restored.session.id, {
+          type: 'user',
+          workspaceId: restored.replacement.id
+        })
+      ).toMatchObject({ workspaceId: restored.replacement.id })
+      const rebound = dbh.db
+        .select({ runtimeMeta: agentSessionContextTable.runtimeMeta })
+        .from(agentSessionContextTable)
+        .where(eq(agentSessionContextTable.sessionId, restored.session.id))
+        .get()
+      expect(rebound?.runtimeMeta?.configDir).toBe(managedRoot)
+      const edited = agentSessionContextService
+        .listCheckpointsForContextTx(dbh.db, restoredContext.id)
+        .get('message-claude-restore-ok')
+      expect(edited).toMatchObject({ configDir: managedRoot, messageUuid: 'edited-reply' })
+
+      // Fork checkpoints live in the checkpoint store here, not in the message payload, so the
+      // rebound context and its checkpoint are the whole record of the remap.
+    } finally {
+      if (previous !== undefined) process.env.CLAUDE_CONFIG_DIR = previous
+      if (original) getPath.mockImplementation(original)
+      else getPath.mockReset()
+    }
+  })
+
+  it('rejects recovery when a bound Pi Durable branch has no native store', async () => {
+    const durableStores = workspacePath('durable-stores-empty')
+    await rm(durableStores, { recursive: true, force: true })
+    await mkdir(durableStores, { recursive: true })
+    const getPath = application.getPath as Mock
+    const original = getPath.getMockImplementation()
+    getPath.mockImplementation((key: string, ...rest: string[]) =>
+      key === 'feature.agents.durable.stores' ? path.join(durableStores, ...rest) : original?.(key, ...rest)
+    )
+    try {
+      const { session, missing, replacement } = await createMessagedSessionWithDurableStore(
+        'pi-durable-missing',
+        'native-thread-1.store'
+      )
+      expect(
+        captureError(() => agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id }))
+      ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+
+      await writeFile(path.join(durableStores, 'native-thread-1.store'), '')
+      expect(agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })).toMatchObject(
+        {
+          workspaceId: replacement.id
+        }
+      )
+    } finally {
+      if (original) getPath.mockImplementation(original)
+      else getPath.mockReset()
+    }
+  })
+
+  it('moves subagent archives with the recovered parent', async () => {
+    const missing = await createWorkspace('child-missing')
+    const replacement = await createWorkspace('child-replacement')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Parent with archive', missing.id)
+    await insertSessionMessage(session.id, 'message-parent-archive')
+    const childId = dbh.sqlite.transaction(() =>
+      agentSessionService.createChildArchiveTx(dbh.db as never, session.id, 'child archive')
+    )()
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })
+    const [child] = await dbh.db.select().from(agentSessionTable).where(eq(agentSessionTable.id, childId))
+    expect(child.workspaceId).toBe(replacement.id)
+  })
+
+  it('rejects a recovery whose conversation was rebound while its folders were being probed', async () => {
+    const missing = await createWorkspace('overlap-missing')
+    const first = await createWorkspace('overlap-first')
+    const second = await createWorkspace('overlap-second')
+    await mkdir(first.path, { recursive: true })
+    await mkdir(second.path, { recursive: true })
+    const session = await createSession('Overlap', missing.id)
+    await insertSessionMessage(session.id, 'message-overlap')
+    agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: first.id })
+    expect(
+      captureError(() =>
+        agentSessionService.setWorkspace(
+          session.id,
+          { type: 'user', workspaceId: second.id },
+          { currentAccessible: false, targetAccessible: true, expectedWorkspaceId: missing.id }
+        )
+      )
+    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: first.id })
+  })
+
+  it('does not probe folders when switching an empty chat', async () => {
+    const missing = await createWorkspace('empty-missing')
+    const replacement = await createWorkspace('empty-replacement')
+    const session = await createSession('Empty switch', missing.id)
+    const spy = vi.spyOn(workspaceAccess, 'isDirectoryAccessible')
+    try {
+      agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })
+      expect(spy).not.toHaveBeenCalled()
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('rechecks a replacement that disconnects while the final original-folder check is pending', async () => {
+    const missing = await createWorkspace('disconnect-original')
+    const replacement = await createWorkspace('disconnect-replacement')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Disconnected replacement', missing.id)
+    await insertSessionMessage(session.id, 'message-disconnect-target')
+    let originalChecks = 0
+    let targetConnected = true
+    const spy = vi.spyOn(workspaceAccess, 'isDirectoryAccessibleAsync').mockImplementation(async (folder) => {
+      if (folder === missing.path) {
+        originalChecks++
+        if (originalChecks === 2) targetConnected = false
+        return false
+      }
+      return targetConnected
+    })
+    try {
+      await expect(
+        agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+      ).rejects.toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+      expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: missing.id })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('recovers through async probes and treats a stalled probe as inaccessible', async () => {
+    const missing = await createWorkspace('async-missing')
+    const replacement = await createWorkspace('async-replacement')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Async recovery', missing.id)
+    await insertSessionMessage(session.id, 'message-async')
+    const syncSpy = vi.spyOn(workspaceAccess, 'isDirectoryAccessible')
+    try {
+      await expect(
+        agentSessionService.setWorkspaceRecovering(session.id, { type: 'user', workspaceId: replacement.id })
+      ).resolves.toMatchObject({ workspaceId: replacement.id })
+      expect(syncSpy).not.toHaveBeenCalled()
+    } finally {
+      syncSpy.mockRestore()
+    }
+    await expect(workspaceAccess.isDirectoryAccessibleAsync(replacement.path, 10)).resolves.toBe(true)
+    await expect(workspaceAccess.withProbeTimeout(new Promise(() => {}), 10)).rejects.toThrow('timed out')
+  })
+
+  it('rebinds a messaged session whose user workspace folder is missing', async () => {
+    const missingWorkspace = await createWorkspace('missing-folder')
+    const replacement = await createWorkspace('replacement-folder')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Recoverable', missingWorkspace.id)
+    await insertSessionMessage(session.id, 'message-recoverable')
+
+    expect(agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })).toMatchObject({
+      workspaceId: replacement.id,
+      workspace: { type: 'user', path: replacement.path }
+    })
+  })
+
+  it('rebinds a messaged session whose saved path is no longer a directory', async () => {
+    // A file where the folder used to be fails the same probe as an unreadable folder, on every host.
+    const notAFolder = await createWorkspace('not-a-folder')
+    const replacement = await createWorkspace('readable-folder')
+    await mkdir(path.dirname(notAFolder.path), { recursive: true })
+    await writeFile(notAFolder.path, 'moved')
+    await mkdir(replacement.path, { recursive: true })
+    const session = await createSession('Unreadable', notAFolder.id)
+    await insertSessionMessage(session.id, 'message-unreadable')
+
+    expect(agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id })).toMatchObject({
+      workspaceId: replacement.id
+    })
+  })
+
+  it('keeps a messaged session bound while its user workspace folder exists', async () => {
+    const userWorkspace = await createWorkspace('present-folder')
+    const replacement = await createWorkspace('other-folder')
+    await mkdir(userWorkspace.path, { recursive: true })
+    const session = await createSession('Present', userWorkspace.id)
+    await insertSessionMessage(session.id, 'message-present')
+
+    expect(
+      captureError(() => agentSessionService.setWorkspace(session.id, { type: 'user', workspaceId: replacement.id }))
+    ).toMatchObject({ code: ErrorCode.INVALID_OPERATION })
+    expect(agentSessionService.getById(session.id)).toMatchObject({ workspaceId: userWorkspace.id })
   })
 })
 
