@@ -38,6 +38,7 @@ import {
   ResizablePanelGroup,
   ScrollArea,
   Separator,
+  Skeleton,
   Tabs,
   TabsContent,
   TabsList,
@@ -49,9 +50,13 @@ import type { ListView } from '../server/listView'
 import type {
   AccountPrCategory,
   AccountPrSort,
+  AccountPullRequestChecks,
   AccountPullRequestDetail,
+  AccountPullRequestFiles,
   AccountPullRequestInbox,
   AccountPullRequestItem,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
   GhAuthStatus,
   PrMergeMethod,
   PrReactionContent,
@@ -104,6 +109,7 @@ import {
 } from './prStackLogic'
 import { PrTab } from './PrTab'
 import {
+  composePrDetail,
   reviewKey,
   inboxQueryKey,
   parseAccountKeyToAuth,
@@ -314,10 +320,22 @@ export function GitHubPrInboxPage() {
   const [knownRepos, setKnownRepos] = useState<readonly string[]>([])
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
 
-  // Right-pane tabs + details
+  // Right-pane tabs + sliced PR details
   const [openTabs, setOpenTabs] = useState<readonly PrTabRef[]>([])
   const [activeKey, setActiveKey] = useState<string | null>(null)
-  const [detailsByKey, setDetailsByKey] = useState<Record<string, AccountPullRequestDetail>>({})
+  const [overviewsByKey, setOverviewsByKey] = useState<Record<string, AccountPullRequestOverview>>({})
+  const [timelinesByKey, setTimelinesByKey] = useState<Record<string, AccountPullRequestTimeline>>({})
+  const [timelineErrorsByKey, setTimelineErrorsByKey] = useState<Record<string, string>>({})
+  const [loadingTimelineKeys, setLoadingTimelineKeys] = useState<Record<string, boolean>>({})
+  const [checksByKey, setChecksByKey] = useState<Record<string, AccountPullRequestChecks>>({})
+  const [filesByKey, setFilesByKey] = useState<Record<string, AccountPullRequestFiles>>({})
+  const detailsByKey = useMemo(() => {
+    const composed: Record<string, AccountPullRequestDetail> = {}
+    for (const [key, overview] of Object.entries(overviewsByKey)) {
+      composed[key] = composePrDetail(overview, timelinesByKey[key], checksByKey[key], filesByKey[key])
+    }
+    return composed
+  }, [checksByKey, filesByKey, overviewsByKey, timelinesByKey])
   const [diffsByKey, setDiffsByKey] = useState<
     Record<string, { readonly diff: string; readonly truncated: boolean; readonly commitOid?: string }>
   >({})
@@ -356,7 +374,12 @@ export function GitHubPrInboxPage() {
     setAppliedServerLabels([])
     setOpenTabs([])
     setActiveKey(null)
-    setDetailsByKey({})
+    setOverviewsByKey({})
+    setTimelinesByKey({})
+    setTimelineErrorsByKey({})
+    setLoadingTimelineKeys({})
+    setChecksByKey({})
+    setFilesByKey({})
     setSessionsByPr({})
     setDiffsByKey({})
     setSelectedCommitByKey({})
@@ -541,7 +564,19 @@ export function GitHubPrInboxPage() {
   )
 
   const activeTabRef = useRef<PrTabRef | null>(null)
-  const detailLoadSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const detailTabRef = useRef(detailTab)
+  detailTabRef.current = detailTab
+  const overviewsByKeyRef = useRef(overviewsByKey)
+  overviewsByKeyRef.current = overviewsByKey
+  const checksByKeyRef = useRef(checksByKey)
+  checksByKeyRef.current = checksByKey
+  const filesByKeyRef = useRef(filesByKey)
+  filesByKeyRef.current = filesByKey
+  const overviewSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const timelineSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const checksSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const filesSeqByKeyRef = useRef<Map<string, number>>(new Map())
+  const sessionsSeqByKeyRef = useRef<Map<string, number>>(new Map())
 
   const listQuery = useMemo(() => getListQuery(accountKey), [accountKey, getListQuery])
   const currentQueryKey = accountKey ? inboxQueryKey({ ...listQuery, identityKey: accountKey }) : null
@@ -592,43 +627,168 @@ export function GitHubPrInboxPage() {
 
   useLoadGitHubListOnEntry(listLoadSeqRef, loadInbox, displayedInbox)
 
-  const loadDetail = useCallback(
+  const loadOverview = useCallback(
     async (tab: PrTabRef) => {
       if (activeIdentityRef.current !== tab.identityKey) return
-      const mergePendingBody = (prev: Record<string, AccountPullRequestDetail>, detail: AccountPullRequestDetail) => {
+      const mergePendingBody = (
+        prev: Record<string, AccountPullRequestOverview>,
+        overview: AccountPullRequestOverview
+      ) => {
         const hasPendingBody = inFlightBodyWriteRef.current.has(tab.key) || tab.key in pendingBodyByKeyRef.current
         const optimisticBody = latestBodyByKeyRef.current[tab.key]
-        const nextDetail = hasPendingBody && optimisticBody !== undefined ? { ...detail, body: optimisticBody } : detail
+        const nextOverview =
+          hasPendingBody && optimisticBody !== undefined ? { ...overview, body: optimisticBody } : overview
         if (!hasPendingBody) {
-          latestBodyByKeyRef.current[tab.key] = detail.body
+          latestBodyByKeyRef.current[tab.key] = overview.body
         }
-        return { ...prev, [tab.key]: nextDetail }
+        return { ...prev, [tab.key]: nextOverview }
       }
-      const seq = (detailLoadSeqByKeyRef.current.get(tab.key) ?? 0) + 1
-      detailLoadSeqByKeyRef.current.set(tab.key, seq)
+      const seq = (overviewSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      overviewSeqByKeyRef.current.set(tab.key, seq)
       setLoadingDetailKey(tab.key)
       try {
-        const detail = await client.inbox.detail({ owner: tab.owner, repo: tab.repo, number: tab.number })
-        if (!detail) throw new Error(t('inbox.detail_unavailable'))
+        const overview = await client.pr.overview({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!overview) throw new Error(t('inbox.detail_unavailable'))
         if (activeIdentityRef.current !== tab.identityKey) return
-        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
-        setDetailsByKey((prev) => mergePendingBody(prev, detail))
-        setSessionsByPr((prev) => ({ ...prev, [tab.key]: detail.linkedSessionIds }))
+        if (overviewSeqByKeyRef.current.get(tab.key) !== seq) return
+        setOverviewsByKey((prev) => mergePendingBody(prev, overview))
       } catch (err) {
         if (activeIdentityRef.current !== tab.identityKey) return
-        if (detailLoadSeqByKeyRef.current.get(tab.key) !== seq) return
+        if (overviewSeqByKeyRef.current.get(tab.key) !== seq) return
         notify({
           level: 'error',
           title: t('toast.action_failed'),
           description: err instanceof Error ? err.message : String(err)
         })
       } finally {
-        if (detailLoadSeqByKeyRef.current.get(tab.key) === seq) {
+        if (overviewSeqByKeyRef.current.get(tab.key) === seq) {
           setLoadingDetailKey((cur) => (cur === tab.key ? null : cur))
         }
       }
     },
     [client, notify, t]
+  )
+
+  const loadTimeline = useCallback(
+    async (tab: PrTabRef) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
+      const seq = (timelineSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      timelineSeqByKeyRef.current.set(tab.key, seq)
+      setLoadingTimelineKeys((prev) => ({ ...prev, [tab.key]: true }))
+      setTimelineErrorsByKey((prev) => {
+        if (!(tab.key in prev)) return prev
+        const next = { ...prev }
+        delete next[tab.key]
+        return next
+      })
+      try {
+        const timeline = await client.pr.timeline({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!timeline) return
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (timelineSeqByKeyRef.current.get(tab.key) !== seq) return
+        setTimelinesByKey((prev) => ({ ...prev, [tab.key]: timeline }))
+      } catch (err) {
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (timelineSeqByKeyRef.current.get(tab.key) !== seq) return
+        setTimelineErrorsByKey((prev) => ({
+          ...prev,
+          [tab.key]: err instanceof Error ? err.message : String(err)
+        }))
+      } finally {
+        if (timelineSeqByKeyRef.current.get(tab.key) === seq) {
+          setLoadingTimelineKeys((prev) => {
+            if (!prev[tab.key]) return prev
+            const next = { ...prev }
+            delete next[tab.key]
+            return next
+          })
+        }
+      }
+    },
+    [client]
+  )
+
+  const loadChecks = useCallback(
+    async (tab: PrTabRef) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
+      const seq = (checksSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      checksSeqByKeyRef.current.set(tab.key, seq)
+      try {
+        const checks = await client.pr.checks({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!checks) return
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (checksSeqByKeyRef.current.get(tab.key) !== seq) return
+        setChecksByKey((prev) => ({ ...prev, [tab.key]: checks }))
+      } catch {
+        // Rollup counts from overview remain visible if detailed checks fail.
+      }
+    },
+    [client]
+  )
+
+  const loadFiles = useCallback(
+    async (tab: PrTabRef) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
+      const seq = (filesSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      filesSeqByKeyRef.current.set(tab.key, seq)
+      try {
+        const files = await client.pr.files({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (!files) return
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (filesSeqByKeyRef.current.get(tab.key) !== seq) return
+        const overview = overviewsByKeyRef.current[tab.key]
+        const revisionMismatch = Boolean(
+          overview &&
+          ((overview.baseRefOid && files.baseRefOid && overview.baseRefOid !== files.baseRefOid) ||
+            (overview.headRefOid && files.headRefOid && overview.headRefOid !== files.headRefOid))
+        )
+        if (revisionMismatch) {
+          setFilesByKey((prev) => {
+            if (!(tab.key in prev)) return prev
+            const next = { ...prev }
+            delete next[tab.key]
+            return next
+          })
+          void loadOverview(tab)
+          return
+        }
+        setFilesByKey((prev) => ({ ...prev, [tab.key]: files }))
+      } catch {
+        // Diff patches still render even if viewed states fail.
+      }
+    },
+    [client, loadOverview]
+  )
+
+  const loadSessions = useCallback(
+    async (tab: PrTabRef) => {
+      if (activeIdentityRef.current !== tab.identityKey) return
+      const seq = (sessionsSeqByKeyRef.current.get(tab.key) ?? 0) + 1
+      sessionsSeqByKeyRef.current.set(tab.key, seq)
+      try {
+        const linked = await client.agent.sessions({ owner: tab.owner, repo: tab.repo, number: tab.number })
+        if (activeIdentityRef.current !== tab.identityKey) return
+        if (sessionsSeqByKeyRef.current.get(tab.key) !== seq) return
+        setSessionsByPr((prev) => ({ ...prev, [tab.key]: linked }))
+      } catch {
+        // Linked sessions are non-blocking metadata.
+      }
+    },
+    [client]
+  )
+
+  const loadDetail = useCallback(
+    async (tab: PrTabRef) => {
+      const tasks: Promise<unknown>[] = [loadOverview(tab), loadTimeline(tab), loadSessions(tab)]
+      if (detailTabRef.current === 'checks' || tab.key in checksByKeyRef.current) {
+        tasks.push(loadChecks(tab))
+      }
+      if (detailTabRef.current === 'code' || tab.key in filesByKeyRef.current) {
+        tasks.push(loadFiles(tab))
+      }
+      await Promise.all(tasks)
+    },
+    [loadChecks, loadFiles, loadOverview, loadSessions, loadTimeline]
   )
 
   const loadDiff = useCallback(
@@ -750,9 +910,17 @@ export function GitHubPrInboxPage() {
     void loadDetail(activeTab)
     return () => {
       const { owner, repo, number } = activeTab
-      void client.list.release({ part: 'detail', owner, repo, number }).catch(() => {})
+      for (const part of ['overview', 'timeline', 'checks', 'files'] as const) {
+        void client.list.release({ part, owner, repo, number }).catch(() => {})
+      }
     }
   }, [activeTab, client, loadDetail])
+
+  useEffect(() => {
+    if (!activeTab || detailTab !== 'checks') return
+    if (activeTab.key in checksByKeyRef.current) return
+    void loadChecks(activeTab)
+  }, [activeTab, detailTab, loadChecks])
 
   activeTabRef.current = activeTab
 
@@ -773,7 +941,10 @@ export function GitHubPrInboxPage() {
       activeCommitOid,
       hasActiveDetail ? { baseRefOid: activeBaseRefOid, headRefOid: activeHeadRefOid } : undefined
     )
-  }, [activeBaseRefOid, activeCommitOid, activeHeadRefOid, activeTab, detailTab, hasActiveDetail, loadDiff])
+    if (!(activeTab.key in filesByKeyRef.current)) {
+      void loadFiles(activeTab)
+    }
+  }, [activeBaseRefOid, activeCommitOid, activeHeadRefOid, activeTab, detailTab, hasActiveDetail, loadDiff, loadFiles])
 
   const closePrTab = (key: string) => {
     setOpenTabs((prev) => {
@@ -1117,10 +1288,10 @@ export function GitHubPrInboxPage() {
     if (nextBody === null) return
     latestBodyByKeyRef.current[targetTab.key] = nextBody
     pendingBodyByKeyRef.current[targetTab.key] = nextBody
-    setDetailsByKey((prev) => {
-      const existing = prev[targetTab.key] ?? targetDetail
-      const updated = { ...existing, body: nextBody }
-      return { ...prev, [targetTab.key]: updated }
+    setOverviewsByKey((prev) => {
+      const existing = prev[targetTab.key]
+      if (!existing) return prev
+      return { ...prev, [targetTab.key]: { ...existing, body: nextBody } }
     })
     void flushPendingBodyWrites(targetTab)
   }
@@ -1241,23 +1412,22 @@ export function GitHubPrInboxPage() {
 
   const handleReact = (subjectId: string, content: PrReactionContent, add: boolean) => {
     const targetTab = activeTab
-    const targetDetail = activeDetail
-    if (!targetTab || !targetDetail) return
+    const prevTimeline = targetTab ? timelinesByKey[targetTab.key] : undefined
+    if (!targetTab || !prevTimeline) return
     const targetIdentity = targetTab.identityKey
-    const prevDetail = targetDetail
-    const nextDetail: AccountPullRequestDetail = {
-      ...prevDetail,
-      comments: prevDetail.comments.map((c) =>
+    const nextTimeline: AccountPullRequestTimeline = {
+      ...prevTimeline,
+      comments: prevTimeline.comments.map((c) =>
         c.id === subjectId ? { ...c, reactions: applyReactionToggle(c.reactions, content, add) } : c
       ),
-      reviewThreads: prevDetail.reviewThreads.map((th) => ({
+      reviewThreads: prevTimeline.reviewThreads.map((th) => ({
         ...th,
         comments: th.comments.map((c) =>
           c.id === subjectId ? { ...c, reactions: applyReactionToggle(c.reactions, content, add) } : c
         )
       }))
     }
-    setDetailsByKey((prev) => ({ ...prev, [targetTab.key]: nextDetail }))
+    setTimelinesByKey((prev) => ({ ...prev, [targetTab.key]: nextTimeline }))
     void client.inbox
       .react({ subjectId, content, add })
       .then(() => {
@@ -1265,7 +1435,7 @@ export function GitHubPrInboxPage() {
       })
       .catch((err) => {
         if (activeIdentityRef.current !== targetIdentity) return
-        setDetailsByKey((prev) => ({ ...prev, [targetTab.key]: prevDetail }))
+        setTimelinesByKey((prev) => ({ ...prev, [targetTab.key]: prevTimeline }))
         notify({
           level: 'error',
           title: t('toast.action_failed'),
@@ -1288,28 +1458,34 @@ export function GitHubPrInboxPage() {
       })
       if (activeIdentityRef.current !== targetIdentity) return true
       const nextViewedState = viewed ? ('VIEWED' as const) : ('UNVIEWED' as const)
-      const reconcileFiles = (detail: AccountPullRequestDetail): AccountPullRequestDetail => {
+      setFilesByKey((prev) => {
+        const current = prev[targetTab.key]
+        const existingFiles = current?.files ?? []
         let matched = false
-        const updatedFiles = detail.files.map((f) => {
+        const updatedFiles = existingFiles.map((f) => {
           if (f.path !== path) return f
           matched = true
           return { ...f, viewerViewedState: nextViewedState }
         })
-        return matched
-          ? { ...detail, files: updatedFiles }
-          : {
-              ...detail,
-              files: [
-                ...updatedFiles,
-                { path, additions: 0, deletions: 0, changeType: 'MODIFIED', viewerViewedState: nextViewedState }
-              ]
-            }
-      }
-      setDetailsByKey((prev) => {
-        const current = prev[targetTab.key]
-        if (!current) return prev
-        const updated = reconcileFiles(current)
-        return { ...prev, [targetTab.key]: updated }
+        const nextFiles = matched
+          ? updatedFiles
+          : [
+              ...updatedFiles,
+              { path, additions: 0, deletions: 0, changeType: 'MODIFIED' as const, viewerViewedState: nextViewedState }
+            ]
+        return {
+          ...prev,
+          [targetTab.key]: current
+            ? { ...current, files: nextFiles }
+            : {
+                owner: targetTab.owner,
+                repo: targetTab.repo,
+                number: targetTab.number,
+                baseRefOid: activeBaseRefOid ?? '',
+                headRefOid: activeHeadRefOid ?? '',
+                files: nextFiles
+              }
+        }
       })
       return true
     } catch (err) {
@@ -2065,9 +2241,11 @@ export function GitHubPrInboxPage() {
                       <TabsList className="min-w-0 justify-start overflow-x-auto">
                         <PrTab value="overview" label={t('pr.tabs.overview')} />
                         <PrTab value="activity" label={t('inbox.tabs.activity')}>
-                          <span className="text-[10px] text-muted-foreground">
-                            ({activeDetail.comments.length + activeDetail.reviewThreads.length})
-                          </span>
+                          {activeTab.key in timelinesByKey && (
+                            <span className="text-[10px] text-muted-foreground">
+                              ({activeDetail.comments.length + activeDetail.reviewThreads.length})
+                            </span>
+                          )}
                         </PrTab>
                         <PrTab value="checks" label={t('pr.tabs.checks')}>
                           {activeChecksSummary.failed > 0 ? (
@@ -2265,22 +2443,42 @@ export function GitHubPrInboxPage() {
                           </TabsContent>
 
                           <TabsContent value="activity" className="m-0 space-y-5">
-                            <GitHubPrConversation
-                              detail={activeDetail}
-                              currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
-                              submitting={submitting}
-                              replyDrafts={replyDrafts}
-                              onReplyDraftChange={(threadId, value) =>
-                                setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
-                              }
-                              onReplyThread={handleReplyThread}
-                              onResolveThread={handleResolveThread}
-                              onEditComment={handleEditComment}
-                              onReact={handleReact}
-                              onOpenUrl={openExternalUrl}
-                              onOpenPr={openPrRef}
-                              t={t}
-                            />
+                            {timelineErrorsByKey[activeTab.key] ? (
+                              <div className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-xs">
+                                <p className="text-muted-foreground">{timelineErrorsByKey[activeTab.key]}</p>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => void loadTimeline(activeTab)}>
+                                  {t('common.retry')}
+                                </Button>
+                              </div>
+                            ) : loadingTimelineKeys[activeTab.key] && !(activeTab.key in timelinesByKey) ? (
+                              <div className="space-y-2" role="status" aria-label={t('common.loading')}>
+                                <Skeleton className="h-16 w-full rounded-lg" />
+                                <Skeleton className="h-16 w-full rounded-lg" />
+                              </div>
+                            ) : null}
+                            {(activeTab.key in timelinesByKey ||
+                              (!timelineErrorsByKey[activeTab.key] && !loadingTimelineKeys[activeTab.key])) && (
+                              <GitHubPrConversation
+                                detail={activeDetail}
+                                currentHost={activeDetail.host ?? activeTab.identityKey.split('::')[0]}
+                                submitting={submitting}
+                                replyDrafts={replyDrafts}
+                                onReplyDraftChange={(threadId, value) =>
+                                  setReplyDrafts((prev) => ({ ...prev, [threadId]: value }))
+                                }
+                                onReplyThread={handleReplyThread}
+                                onResolveThread={handleResolveThread}
+                                onEditComment={handleEditComment}
+                                onReact={handleReact}
+                                onOpenUrl={openExternalUrl}
+                                onOpenPr={openPrRef}
+                                t={t}
+                              />
+                            )}
                             <GitHubPrCommentBox
                               detail={activeDetail}
                               value={commentDraftsByKey[activeTab.key] ?? ''}

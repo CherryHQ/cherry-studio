@@ -1,8 +1,14 @@
+import { summarizeChecks } from '../../review'
 import type { ReviewModel } from '../../server/pageContract'
 import type {
-  AccountPullRequestDetail,
   AccountIssueDetail,
+  AccountIssueOverview,
+  AccountPullRequestChecks,
+  AccountPullRequestDetail,
+  AccountPullRequestFiles,
   AccountPullRequestItem,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
   PrMergeMethod
 } from '../../server/rpcContract'
 
@@ -174,5 +180,110 @@ export function makeIssueDetail(number: number, overrides?: Partial<AccountIssue
     labels: [],
     comments: [],
     ...overrides
+  }
+}
+
+export function toPrOverview(detail: AccountPullRequestDetail): AccountPullRequestOverview {
+  const checksSummary =
+    detail.checksSummary ??
+    (() => {
+      const s = summarizeChecks(detail.checks)
+      return { state: s.overallState, total: s.total, passed: s.passed, failed: s.failed, pending: s.pending }
+    })()
+  return {
+    host: detail.host,
+    owner: detail.owner,
+    repo: detail.repo,
+    nameWithOwner: detail.nameWithOwner,
+    number: detail.number,
+    title: detail.title,
+    body: detail.body,
+    state: detail.state,
+    isDraft: detail.isDraft,
+    isInMergeQueue: detail.isInMergeQueue,
+    url: detail.url,
+    headRefName: detail.headRefName,
+    baseRefName: detail.baseRefName,
+    author: detail.author,
+    authorAvatarUrl: detail.authorAvatarUrl,
+    updatedAt: detail.updatedAt,
+    additions: detail.additions,
+    deletions: detail.deletions,
+    changedFiles: detail.changedFiles,
+    mergeable: detail.mergeable,
+    mergeStateStatus: detail.mergeStateStatus,
+    reviewDecision: detail.reviewDecision,
+    labels: detail.labels,
+    reviewers: detail.reviewers,
+    requestedReviewers: detail.requestedReviewers,
+    checksSummary,
+    commentsCount: detail.comments.length,
+    reviewsCount: detail.reviews.length,
+    reviewThreadsCount: detail.reviewThreads.length,
+    unresolvedReviewThreadsCount: detail.reviewThreads.filter((t) => !t.isResolved).length,
+    commitsCount: detail.commits.length,
+    id: detail.id,
+    baseRefOid: detail.baseRefOid,
+    headRefOid: detail.headRefOid,
+    headRefExists: detail.headRefExists,
+    isCrossRepository: detail.isCrossRepository,
+    viewerLogin: detail.viewerLogin,
+    viewerCanWrite: detail.viewerCanWrite,
+    viewerIsAdmin: detail.viewerIsAdmin,
+    viewerCanUpdate: detail.viewerCanUpdate,
+    viewerCanUpdateBranch: detail.viewerCanUpdateBranch,
+    viewerCanEnableAutoMerge: detail.viewerCanEnableAutoMerge,
+    viewerCanDisableAutoMerge: detail.viewerCanDisableAutoMerge,
+    autoMerge: detail.autoMerge,
+    allowedMergeMethods: detail.allowedMergeMethods
+  }
+}
+
+export function toPrTimeline(detail: AccountPullRequestDetail): AccountPullRequestTimeline {
+  return {
+    host: detail.host,
+    owner: detail.owner,
+    repo: detail.repo,
+    number: detail.number,
+    viewerLogin: detail.viewerLogin,
+    commits: detail.commits,
+    reviews: detail.reviews,
+    comments: detail.comments,
+    reviewThreads: detail.reviewThreads
+  }
+}
+
+export function toPrChecks(detail: AccountPullRequestDetail): AccountPullRequestChecks {
+  return {
+    host: detail.host,
+    owner: detail.owner,
+    repo: detail.repo,
+    number: detail.number,
+    checks: detail.checks,
+    checksSummary: detail.checksSummary
+  }
+}
+
+export function toPrFiles(detail: AccountPullRequestDetail): AccountPullRequestFiles {
+  return {
+    host: detail.host,
+    owner: detail.owner,
+    repo: detail.repo,
+    number: detail.number,
+    baseRefOid: detail.baseRefOid,
+    headRefOid: detail.headRefOid,
+    files: detail.files
+  }
+}
+
+export function toIssueOverview(
+  detail: AccountIssueDetail,
+  pagination?: { commentsCount?: number; commentsHasNextPage?: boolean; commentsEndCursor?: string | null }
+): AccountIssueOverview {
+  return {
+    ...detail,
+    commentsCount: pagination?.commentsCount ?? detail.comments.length,
+    commentsHasNextPage: pagination?.commentsHasNextPage ?? false,
+    commentsEndCursor: pagination?.commentsEndCursor ?? null
   }
 }

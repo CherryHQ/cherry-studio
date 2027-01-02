@@ -10,17 +10,22 @@ import {
   AccountPullRequestDetailSchema,
   inboxDetailInput,
   githubRpcContract,
+  type PrDetailSeed,
   type PrMergeMethod,
   type AccountPullRequestDetail
 } from './rpcContract'
 
-export interface ReviewModel extends ReviewComparison {
+export interface ReviewModel {
   host: string
   owner: string
   repo: string
   number: number
-  pullRequest: AccountPullRequestDetail
-  truncated: boolean
+  seed?: PrDetailSeed
+  pullRequest?: AccountPullRequestDetail
+  baseRefOid?: string
+  headRefOid?: string
+  files?: ReviewComparison['files']
+  truncated?: boolean
   rowLimit?: number
   prDefaultMergeMethod?: PrMergeMethod
 }
@@ -69,14 +74,25 @@ export const pageContract = {
       .input(inboxDetailInput)
       .output(AccountPullRequestDetailSchema.extend({ linkedSessionIds: z.array(id) }).nullable())
   },
-  pr: { checkLog: pr.checkLog, artifacts: pr.artifacts, artifactCredential: pr.artifactCredential },
+  pr: {
+    overview: pr.overview,
+    timeline: pr.timeline,
+    checks: pr.checks,
+    files: pr.files,
+    checkLog: pr.checkLog,
+    artifacts: pr.artifacts,
+    artifactCredential: pr.artifactCredential
+  },
   list: {
     view: oc.input(z.strictObject({ revision: z.int().positive(), view: listViewSchema })).output(z.null()),
     prefetch: oc.input(target).output(z.null()),
-    release: oc.input(target.extend({ part: z.enum(['detail', 'reports']) })).output(z.null())
+    release: oc
+      .input(target.extend({ part: z.enum(['detail', 'overview', 'timeline', 'checks', 'files', 'reports']) }))
+      .output(z.null())
   },
   window: { openUrl: oc.input(z.strictObject({ url: z.url() })).output(z.null()) },
   agent: {
+    sessions: oc.input(target).output(z.array(id)),
     list: oc.input(target).output(rpcType<readonly AgentSummary[]>()),
     workspaces: oc.input(target).output(rpcType<readonly WorkspaceSummary[]>()),
     session: oc.input(linked).output(rpcType<AgentSessionSummary | null>()),

@@ -29,7 +29,7 @@ export default function GitHubApp() {
           {route === 'create' && 'ready' in data && (
             <CreatePullRequest model={data} onRefresh={refresh} loading={loading} />
           )}
-          {route === 'detail' && 'pullRequest' in data && (
+          {route === 'detail' && 'number' in data && (
             <GitHubPrRightPanel model={data} loadData={refresh} loading={loading} />
           )}
           <ToastViewport />

@@ -17,11 +17,17 @@ import { pageAvatars } from './avatars'
 import type { GitHubAdapter } from './githubAdapter'
 import { inboxPageLimit, invalidate, type GitHubReader, type Resource } from './githubQueries'
 import { listViewSchema } from './listView'
-import { pageAgent } from './pageAgent'
+import { pageAgent, type AgentPrContext } from './pageAgent'
 import { pageContract, type GitHubCall, type GitHubModel } from './pageContract'
+import { quoteReview, reviewFiles, type ReviewComparison } from './reviewDraft'
 import {
   AccountIssueDetailSchema,
+  AccountIssueOverviewSchema,
+  AccountPullRequestChecksSchema,
   AccountPullRequestDetailSchema,
+  AccountPullRequestFilesSchema,
+  AccountPullRequestOverviewSchema,
+  AccountPullRequestTimelineSchema,
   GitHubItemTargetSchema,
   type AccountPullRequestDetail,
   type GitHubItemTarget
@@ -33,7 +39,33 @@ function isAgentCall(call: GitHubCall): call is AgentCall {
   return call.method.startsWith('agent.')
 }
 type Target = { owner: string; repo: string; number: number }
-type Item = Target & { pr?: AccountPullRequestDetail }
+interface ItemPrState extends AgentPrContext {
+  host?: string
+  id?: string
+  baseRefOid?: string
+  isCrossRepository?: boolean
+  viewerLogin?: string | null
+  comments: AccountPullRequestDetail['comments']
+  files: AccountPullRequestDetail['files']
+}
+type Item = Target & { pr?: ItemPrState }
+
+const FULL_OID_RE = /^[0-9a-f]{40}$/i
+
+function targetKey(target: Target) {
+  return sessionOverviewPrKey(target).toLowerCase()
+}
+
+function emptyPrState(target: Target, host?: string): ItemPrState {
+  return {
+    ...target,
+    host,
+    reviewThreads: [],
+    comments: [],
+    checks: [],
+    files: []
+  }
+}
 
 function matches(target: Target, input: Target) {
   return (
@@ -146,8 +178,20 @@ function actionLabel({ method, input }: GitHubCall) {
   }
 }
 
-type Part = 'model' | 'detail' | 'reports' | 'list' | `cursor:${string}`
+type Part = 'model' | 'detail' | 'overview' | 'timeline' | 'checks' | 'files' | 'reports' | 'list' | `cursor:${string}`
 type Reading = { controller: AbortController; resource?: Resource; target?: Target }
+
+const normalizeReadingTarget = (target: Target): Target => ({
+  owner: target.owner,
+  repo: target.repo,
+  number: target.number
+})
+
+const normalizeFocusKey = (focus?: string) => {
+  if (!focus) return undefined
+  const sep = focus.indexOf('::')
+  return (sep >= 0 ? focus.slice(sep + 2) : focus).toLowerCase()
+}
 
 /** A guest can refresh only projections read by its current model. Hover reads never bind. */
 function pageReadings() {
@@ -172,7 +216,10 @@ function pageReadings() {
       previous = undefined
     }
     if (!previous?.resource) retire()
-    const reading: Reading = { controller: new AbortController(), target }
+    const reading: Reading = {
+      controller: new AbortController(),
+      target: target ? normalizeReadingTarget(target) : undefined
+    }
     active.set(part, reading)
     return {
       signal: AbortSignal.any([reader.signal, reading.controller.signal]),
@@ -192,8 +239,9 @@ function pageReadings() {
   }
   function refresh(ctx: ServerPluginContext, focus?: string) {
     const resources = new Set<Resource>()
+    const normalizedFocus = normalizeFocusKey(focus)
     for (const { resource, target } of active.values()) {
-      if (!resource || (target && sessionOverviewPrKey(target).toLowerCase() !== focus?.toLowerCase())) continue
+      if (!resource || (target && sessionOverviewPrKey(target).toLowerCase() !== normalizedFocus)) continue
       resources.add(resource)
     }
     return invalidate(ctx.query, (key) => resources.has(key))
@@ -218,12 +266,43 @@ export function githubPages(
     account: string | null,
     labels: Record<string, string>,
     readings: ReturnType<typeof pageReadings>,
-    selected?: AccountPullRequestDetail
+    selected?: AccountPullRequestDetail,
+    detailTarget?: Target,
+    seed?: unknown
   ) {
     let revision = 0
     const avatars = pageAvatars(ctx.query, host)
     avatars.remember(selected)
-    const items: Item[] = selected ? [{ ...selected, pr: selected }] : []
+    avatars.remember(seed)
+    const items: Item[] = selected
+      ? [{ owner: selected.owner, repo: selected.repo, number: selected.number, pr: selected }]
+      : detailTarget
+        ? [{ ...detailTarget, pr: emptyPrState(detailTarget, host) }]
+        : []
+    const comparisons = new Map<string, ReviewComparison>()
+    function upsertItem(target: Target, patch?: Partial<ItemPrState>) {
+      const index = items.findIndex((known) => matches(known, target))
+      const existing = index >= 0 ? items.splice(index, 1)[0] : undefined
+      const nextPr = patch
+        ? {
+            ...(existing?.pr ?? emptyPrState(target, host)),
+            ...patch,
+            owner: target.owner,
+            repo: target.repo,
+            number: target.number
+          }
+        : existing?.pr
+      if (existing) {
+        // Preserve item identity across compatible slice updates while keeping LRU ordering.
+        existing.pr = nextPr
+        items.unshift(existing)
+        return existing
+      }
+      const next: Item = { owner: target.owner, repo: target.repo, number: target.number, pr: nextPr }
+      items.unshift(next)
+      if (items.length > 100) items.pop()
+      return next
+    }
     async function parse(request: unknown) {
       const rpc = await parsePageCall(pageContract, request)
       const { input } = rpc
@@ -254,8 +333,14 @@ export function githubPages(
       if (method === 'avatar.read') return avatars.read(input.urls, signal)
       if (method === 'list.prefetch') {
         const { owner, repo, number } = input
-        if (route === 'issues') await adapter.getRepoIssueDetail(owner, repo, number, signal)
-        else await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host)
+        if (route === 'issues') {
+          if (adapter.getRepoIssueOverview) await adapter.getRepoIssueOverview(owner, repo, number, signal)
+          else await adapter.getRepoIssueDetail(owner, repo, number, signal)
+        } else if (adapter.getRepoPullRequestOverview) {
+          await adapter.getRepoPullRequestOverview(owner, repo, number, signal, false, host)
+        } else {
+          await adapter.getRepoPullRequestDetail(owner, repo, number, signal, false, host)
+        }
         return null
       }
       if (method === 'list.release') {
@@ -270,12 +355,25 @@ export function githubPages(
         }
         return null
       }
+      if (detailTarget && 'owner' in input && 'repo' in input && 'number' in input && !matches(detailTarget, input)) {
+        throw new Error('Unknown or stale GitHub target')
+      }
       if (isAgentCall(rpc)) {
+        if (rpc.method === 'agent.sessions') {
+          const target = route === 'inbox' ? rpc.input : requestedItem(items, rpc)
+          return agent.query(account, target, rpc)
+        }
         const { pr } = requestedItem(items, rpc)
         if (!pr) throw new Error('Unknown pull request')
         return agent.query(account, pr, rpc)
       }
-      if (method === 'pr.checkLog' || method === 'pr.artifacts' || method === 'inbox.diff') requestedItem(items, rpc)
+      if (
+        method === 'pr.checkLog' ||
+        method === 'pr.artifacts' ||
+        method === 'inbox.diff' ||
+        method === 'issues.comments'
+      )
+        requestedItem(items, rpc)
       if (method === 'inbox.matchLocalWorkspaces') {
         if (!items.some((item) => repositoryName(item.owner, item.repo) === repositoryName(input.owner, input.repo)))
           throw new Error('Unknown repository')
@@ -289,11 +387,21 @@ export function githubPages(
       if (method === 'inbox.list' || method === 'issues.list')
         visible = readings.observe(reader, method === 'inbox.list' && input.cursor ? `cursor:${input.cursor}` : 'list')
       if (method === 'inbox.detail' || method === 'issues.detail') visible = readings.observe(reader, 'detail', input)
+      if (method === 'pr.overview' || method === 'issues.overview')
+        visible = readings.observe(reader, 'overview', input)
+      if (method === 'pr.timeline') visible = readings.observe(reader, 'timeline', input)
+      if (method === 'pr.checks') visible = readings.observe(reader, 'checks', input)
+      if (method === 'pr.files') visible = readings.observe(reader, 'files', input)
       if (method === 'pr.artifacts')
         visible = readings.observe(reader, 'reports', { owner: input.owner, repo: input.repo, number: input.number })
       const result: unknown = await invoke(rpc, signal, undefined, visible).finally(visible?.retire)
       visible?.signal.throwIfAborted()
-      if (method === 'inbox.list' || method === 'issues.list' || method === 'inbox.reviewerCandidates')
+      if (
+        method === 'inbox.list' ||
+        method === 'issues.list' ||
+        method === 'inbox.reviewerCandidates' ||
+        method === 'issues.comments'
+      )
         avatars.remember(result)
       if (result && (method === 'inbox.detail' || method === 'issues.detail')) {
         const pr = method === 'inbox.detail' ? AccountPullRequestDetailSchema.parse(result) : undefined
@@ -305,11 +413,107 @@ export function githubPages(
         )
           throw new Error('GitHub detail changed')
         avatars.remember(item)
-        const index = items.findIndex((known) => matches(known, input))
-        if (index >= 0) items.splice(index, 1)
-        items.unshift({ owner: item.owner, repo: item.repo, number: item.number, pr })
-        if (items.length > 100) items.pop()
+        upsertItem({ owner: item.owner, repo: item.repo, number: item.number }, pr)
         if (pr) return { ...pr, linkedSessionIds: await agent.sessions(account, pr) }
+      }
+      if (result && method === 'pr.overview') {
+        const overview = AccountPullRequestOverviewSchema.parse(result)
+        if (
+          !matches(overview, input) ||
+          (overview.host && overview.host !== host) ||
+          (overview.viewerLogin && gitHubViewerKey(host, overview.viewerLogin) !== account)
+        )
+          throw new Error('GitHub detail changed')
+        avatars.remember(overview)
+        const previous = items.find((item) => matches(item, overview))
+        const revisionChanged = Boolean(
+          previous?.pr &&
+          ((previous.pr.baseRefOid && overview.baseRefOid && previous.pr.baseRefOid !== overview.baseRefOid) ||
+            (previous.pr.headRefOid && overview.headRefOid && previous.pr.headRefOid !== overview.headRefOid))
+        )
+        if (revisionChanged) comparisons.delete(targetKey(overview))
+        upsertItem(overview, {
+          host: overview.host ?? host,
+          id: overview.id,
+          title: overview.title,
+          headRefName: overview.headRefName,
+          baseRefOid: overview.baseRefOid,
+          headRefOid: overview.headRefOid,
+          isCrossRepository: overview.isCrossRepository,
+          viewerLogin: overview.viewerLogin,
+          ...(revisionChanged ? { files: [] } : {})
+        })
+      }
+      if (result && method === 'pr.timeline') {
+        const timeline = AccountPullRequestTimelineSchema.parse(result)
+        if (
+          !matches(timeline, input) ||
+          (timeline.host && timeline.host !== host) ||
+          (timeline.viewerLogin && gitHubViewerKey(host, timeline.viewerLogin) !== account)
+        )
+          throw new Error('GitHub detail changed')
+        avatars.remember(timeline)
+        upsertItem(timeline, {
+          host: timeline.host ?? host,
+          comments: timeline.comments,
+          reviewThreads: timeline.reviewThreads
+        })
+      }
+      if (result && method === 'pr.checks') {
+        const checks = AccountPullRequestChecksSchema.parse(result)
+        if (!matches(checks, input) || (checks.host && checks.host !== host)) throw new Error('GitHub detail changed')
+        upsertItem(checks, {
+          host: checks.host ?? host,
+          checks: checks.checks
+        })
+      }
+      if (result && method === 'pr.files') {
+        const files = AccountPullRequestFilesSchema.parse(result)
+        if (!matches(files, input) || (files.host && files.host !== host)) throw new Error('GitHub detail changed')
+        const known = items.find((item) => matches(item, files))
+        const revisionMismatch = Boolean(
+          known?.pr &&
+          ((known.pr.baseRefOid && files.baseRefOid && known.pr.baseRefOid !== files.baseRefOid) ||
+            (known.pr.headRefOid && files.headRefOid && known.pr.headRefOid !== files.headRefOid))
+        )
+        if (revisionMismatch) {
+          // Reject stale or newer file revisions without advancing stored headRefOid ahead of overview/diff.
+          comparisons.delete(targetKey(files))
+        } else {
+          upsertItem(files, {
+            host: files.host ?? host,
+            baseRefOid: known?.pr?.baseRefOid || files.baseRefOid,
+            headRefOid: known?.pr?.headRefOid || files.headRefOid,
+            files: files.files
+          })
+        }
+      }
+      if (result && method === 'issues.overview') {
+        const issue = AccountIssueOverviewSchema.parse(result)
+        if (!matches(issue, input)) throw new Error('GitHub detail changed')
+        avatars.remember(issue)
+        upsertItem(issue)
+      }
+      if (route === 'detail' && result && method === 'inbox.diff' && !input.commitOid) {
+        const diffRes = result as { diff: string; truncated: boolean; commitOid?: string }
+        const known = items.find((item) => matches(item, input))
+        const baseRefOid = input.baseRefOid ?? known?.pr?.baseRefOid
+        const headRefOid = input.headRefOid ?? known?.pr?.headRefOid
+        const key = targetKey(input)
+        if (
+          baseRefOid &&
+          headRefOid &&
+          FULL_OID_RE.test(baseRefOid) &&
+          FULL_OID_RE.test(headRefOid) &&
+          (!known?.pr?.baseRefOid || known.pr.baseRefOid === baseRefOid) &&
+          (!known?.pr?.headRefOid || known.pr.headRefOid === headRefOid) &&
+          (!diffRes.commitOid || diffRes.commitOid === headRefOid)
+        ) {
+          const { files } = reviewFiles(diffRes.diff, diffRes.truncated)
+          comparisons.set(key, { baseRefOid, headRefOid, files })
+        } else {
+          comparisons.delete(key)
+        }
       }
       return result
     }
@@ -335,7 +539,8 @@ export function githubPages(
       }
       if (!account) throw new Error('Invalid GitHub account')
       if (isAgentCall(rpc)) {
-        const pr = route === 'detail' ? selected : route === 'inbox' ? requestedItem(items, rpc).pr : undefined
+        const pr =
+          route === 'detail' ? (selected ?? items[0]?.pr) : route === 'inbox' ? requestedItem(items, rpc).pr : undefined
         if (!pr) throw new Error('Unknown pull request')
         return agent.prepare(account, host, pr, rpc, labels, sessionId, signal)
       }
@@ -351,12 +556,25 @@ export function githubPages(
         kind: 'command',
         preview,
         async run(operation) {
-          if (!items.includes(item)) throw new Error('Stale GitHub action')
+          let currentItem: Item
+          try {
+            currentItem = requestedItem(items, rpc)
+          } catch {
+            throw new Error('Stale GitHub action')
+          }
+          if (!items.includes(item) || currentItem !== item) throw new Error('Stale GitHub action')
           return { data: await invoke(rpc, operation, item.pr ? { host, owner, repo, number } : undefined) }
         }
       }
     }
-    return { query, prepare, readings }
+    return {
+      query,
+      prepare,
+      readings,
+      comparison(target: Target) {
+        return comparisons.get(targetKey(target))
+      }
+    }
   }
   function current(model: unknown) {
     const page = model && typeof model === 'object' ? pages.get(model) : undefined
@@ -374,6 +592,11 @@ export function githubPages(
       const { host, labels } = data
       const login = 'account' in data ? data.account : z.object({ account: z.string() }).parse(request.target).account
       const pullRequest = 'pullRequest' in data ? data.pullRequest : undefined
+      const detailTarget =
+        request.route === 'detail' && 'number' in data
+          ? { owner: data.owner, repo: data.repo, number: data.number }
+          : undefined
+      const seed = 'seed' in data ? data.seed : undefined
       const { prDefaultMergeMethod } = await readGitHubSettings(ctx.storage)
       const view =
         login && (request.route === 'inbox' || request.route === 'issues')
@@ -384,7 +607,7 @@ export function githubPages(
         view: view?.route === request.route ? view : undefined,
         prDefaultMergeMethod
       }
-      pages.set(model, bind(request.route, host, login, labels, readings, pullRequest))
+      pages.set(model, bind(request.route, host, login, labels, readings, pullRequest, detailTarget, seed))
       return model
     },
     async refreshPage({ route, target }, model, focus) {
@@ -392,7 +615,7 @@ export function githubPages(
         await current(model).readings.refresh(
           ctx,
           focus ??
-            ('pullRequest' in model
+            ('number' in model
               ? sessionOverviewPrKey({ owner: model.owner, repo: model.repo, number: model.number })
               : undefined)
         )
@@ -408,6 +631,11 @@ export function githubPages(
     async preparePageAction(request, model, intent, signal) {
       if (intent && typeof intent === 'object' && 'method' in intent)
         return current(model).prepare(intent, request.scope?.sessionId, signal)
+      if (request.route === 'detail' && request.scope) {
+        const target = GitHubItemTargetSchema.parse(request.target)
+        const comparison = current(model).comparison(target)
+        return quoteReview(target, comparison ?? model, intent)
+      }
       return surfaces.preparePageAction!(request, model, intent, signal)
     }
   } satisfies Partial<SurfaceProvider<GitHubModel>>

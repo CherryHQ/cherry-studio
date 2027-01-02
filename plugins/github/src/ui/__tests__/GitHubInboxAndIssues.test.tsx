@@ -16,10 +16,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as CherryUI from '@cherrystudio/ui'
 
 import type {
+  AccountIssueCommentsPage,
   AccountIssueDetail,
   AccountIssueList,
+  AccountIssueOverview,
+  AccountPullRequestChecks,
   AccountPullRequestDetail,
+  AccountPullRequestFiles,
   AccountPullRequestInbox,
+  AccountPullRequestOverview,
+  AccountPullRequestTimeline,
   GhAuthStatus,
   MergePullRequestOutput
 } from '../../server/rpcContract'
@@ -29,7 +35,16 @@ import { GitHubPrInboxPage } from '../GitHubPrInboxPage'
 import { reviewDraftStore } from '../prReviewDraftStore'
 import { findMarkdownTaskCheckboxOffset } from '../prReviewLogic'
 import { reviewKey } from '../reviewView'
-import { makeIssueDetail, makePrDetail, makePrItem } from './reviewModel'
+import {
+  makeIssueDetail,
+  makePrDetail,
+  makePrItem,
+  toIssueOverview,
+  toPrChecks,
+  toPrFiles,
+  toPrOverview,
+  toPrTimeline
+} from './reviewModel'
 
 const OID_1 = '1'.repeat(40)
 const OID_2 = '2'.repeat(40)
@@ -41,6 +56,11 @@ const mockOpenExternalUrl = vi.fn(async () => {})
 const mockAuthStatus = vi.fn<() => Promise<GhAuthStatus>>()
 const mockInboxList = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestInbox>>()
 const mockInboxDetail = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestDetail | null>>()
+const mockPrOverview = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestOverview | null>>()
+const mockPrTimeline = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestTimeline | null>>()
+const mockPrChecks = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestChecks | null>>()
+const mockPrFiles = vi.fn<(input: Record<string, unknown>) => Promise<AccountPullRequestFiles | null>>()
+const mockAgentSessions = vi.fn<(input: Record<string, unknown>) => Promise<string[]>>()
 const mockInboxDiff =
   vi.fn<(input: Record<string, unknown>) => Promise<{ diff: string; truncated: boolean; commitOid?: string }>>()
 const mockInboxUpdate = vi.fn<(input: Record<string, unknown>) => Promise<{ ok: boolean }>>()
@@ -55,6 +75,8 @@ const mockInboxReviewerCandidates =
   >()
 const mockIssuesList = vi.fn<(input: Record<string, unknown>) => Promise<AccountIssueList>>()
 const mockIssuesDetail = vi.fn<(input: Record<string, unknown>) => Promise<AccountIssueDetail | null>>()
+const mockIssuesOverview = vi.fn<(input: Record<string, unknown>) => Promise<AccountIssueOverview | null>>()
+const mockIssuesComments = vi.fn<(input: Record<string, unknown>) => Promise<AccountIssueCommentsPage>>()
 const mockIssuesComment = vi.fn<(input: Record<string, unknown>) => Promise<{ ok: boolean }>>()
 
 const mockRpcClient = {
@@ -65,7 +87,17 @@ const mockRpcClient = {
       mockPage.data = { ...mockPage.data, view }
     })
   },
-  pr: { artifacts: vi.fn(), artifactCredential: vi.fn().mockResolvedValue('mock-credential') },
+  pr: {
+    overview: (input: Record<string, unknown>) => mockPrOverview(input),
+    timeline: (input: Record<string, unknown>) => mockPrTimeline(input),
+    checks: (input: Record<string, unknown>) => mockPrChecks(input),
+    files: (input: Record<string, unknown>) => mockPrFiles(input),
+    artifacts: vi.fn(),
+    artifactCredential: vi.fn().mockResolvedValue('mock-credential')
+  },
+  agent: {
+    sessions: (input: Record<string, unknown>) => mockAgentSessions(input)
+  },
   auth: {
     status: mockAuthStatus
   },
@@ -96,6 +128,8 @@ const mockRpcClient = {
   issues: {
     list: (input: Record<string, unknown>) => mockIssuesList(input),
     detail: (input: Record<string, unknown>) => mockIssuesDetail(input),
+    overview: (input: Record<string, unknown>) => mockIssuesOverview(input),
+    comments: (input: Record<string, unknown>) => mockIssuesComments(input),
     comment: (input: Record<string, unknown>) => mockIssuesComment(input),
     setState: vi.fn(async () => ({ ok: true })),
     toggleAssignee: vi.fn(async () => ({ ok: true })),
@@ -453,6 +487,28 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     mockInboxSetReviewer.mockResolvedValue({ ok: true })
     mockInboxReviewerCandidates.mockResolvedValue([])
     mockIssuesComment.mockResolvedValue({ ok: true })
+    mockPrOverview.mockImplementation(async (input) => {
+      const detail = await mockInboxDetail(input)
+      return detail ? toPrOverview(detail) : null
+    })
+    mockPrTimeline.mockImplementation(async (input) => {
+      const detail = await mockInboxDetail(input)
+      return detail ? toPrTimeline(detail) : null
+    })
+    mockPrChecks.mockImplementation(async (input) => {
+      const detail = await mockInboxDetail(input)
+      return detail ? toPrChecks(detail) : null
+    })
+    mockPrFiles.mockImplementation(async (input) => {
+      const detail = await mockInboxDetail(input)
+      return detail ? toPrFiles(detail) : null
+    })
+    mockAgentSessions.mockResolvedValue([])
+    mockIssuesOverview.mockImplementation(async (input) => {
+      const detail = await mockIssuesDetail(input)
+      return detail ? toIssueOverview(detail) : null
+    })
+    mockIssuesComments.mockResolvedValue({ comments: [], totalCount: 0, hasNextPage: false, endCursor: null })
   })
 
   afterEach(() => {
@@ -1463,8 +1519,8 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
     await waitFor(() => expect(screen.getByText('Detail body v2')).toBeTruthy())
     await waitFor(() => expect(screen.getByRole('button', { name: /Page 1 PR v2/ })).toBeTruthy())
     expect(screen.getByRole('button', { name: /Page 2 PR/ })).toBeTruthy()
-    expect(mockInboxDetail.mock.lastCall?.[0].number).toBe(201)
-    expect(mockInboxDetail.mock.lastCall?.[0]).not.toHaveProperty('force')
+    expect(mockPrOverview.mock.lastCall?.[0].number).toBe(201)
+    expect(mockPrOverview.mock.lastCall?.[0]).not.toHaveProperty('force')
   })
 
   it('fences out-of-order overlapping PR detail refreshes', async () => {
@@ -1478,15 +1534,16 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
       counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
     })
 
-    const detailA = Promise.withResolvers<AccountPullRequestDetail>()
-    const detailB = Promise.withResolvers<AccountPullRequestDetail>()
+    const detailA = Promise.withResolvers<AccountPullRequestOverview>()
+    const detailB = Promise.withResolvers<AccountPullRequestOverview>()
     let detailCall = 0
-    mockInboxDetail.mockImplementation(async () => {
+    mockPrOverview.mockImplementation(async () => {
       detailCall += 1
-      if (detailCall === 1) return makePrDetail(301, { title: 'Race PR', body: 'Initial body' })
+      if (detailCall === 1) return toPrOverview(makePrDetail(301, { title: 'Race PR', body: 'Initial body' }))
       if (detailCall === 2) return detailA.promise
       return detailB.promise
     })
+    mockPrTimeline.mockResolvedValue(toPrTimeline(makePrDetail(301)))
 
     render(<GitHubPrInboxPage />)
     await waitFor(() => expect(screen.getByText('Initial body')).toBeTruthy())
@@ -1499,14 +1556,152 @@ describe('GitHubPrInboxPage & GitHubIssuesPage UI regressions', () => {
 
     // B resolves first, then older A resolves last -> mounted state MUST keep B and never revert to A.
     await act(async () => {
-      detailB.resolve(makePrDetail(301, { title: 'Race PR', body: 'Fresh body B' }))
+      detailB.resolve(toPrOverview(makePrDetail(301, { title: 'Race PR', body: 'Fresh body B' })))
     })
     await waitFor(() => expect(screen.getByText('Fresh body B')).toBeTruthy())
 
     await act(async () => {
-      detailA.resolve(makePrDetail(301, { title: 'Race PR', body: 'Stale body A' }))
+      detailA.resolve(toPrOverview(makePrDetail(301, { title: 'Race PR', body: 'Stale body A' })))
     })
     expect(screen.getByText('Fresh body B')).toBeTruthy()
     expect(screen.queryByText('Stale body A')).toBeNull()
+  })
+
+  it('renders PR overview independently while timeline and linked sessions are still pending, and loads checks/files lazily', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockInboxList.mockResolvedValue({
+      ...viewer,
+      items: [makePrItem(401, { title: 'Progressive PR', author: 'alice' })],
+      hasNextPage: false,
+      endCursor: null,
+      partialFailures: [],
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    const pendingTimeline = Promise.withResolvers<AccountPullRequestTimeline>()
+    const pendingSessions = Promise.withResolvers<string[]>()
+    mockPrOverview.mockResolvedValue(
+      toPrOverview(makePrDetail(401, { title: 'Progressive PR', body: 'Overview renders first' }))
+    )
+    mockPrTimeline.mockImplementation(() => pendingTimeline.promise)
+    mockAgentSessions.mockImplementation(() => pendingSessions.promise)
+
+    render(<GitHubPrInboxPage />)
+
+    // Overview renders without waiting for timeline, sessions, checks, or files/diff.
+    await waitFor(() => expect(screen.getByText('Overview renders first')).toBeTruthy())
+    expect(mockPrChecks).not.toHaveBeenCalled()
+    expect(mockPrFiles).not.toHaveBeenCalled()
+    expect(mockInboxDiff).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pendingSessions.resolve(['sess-1', 'sess-2'])
+      pendingTimeline.resolve(toPrTimeline(makePrDetail(401)))
+    })
+    await waitFor(() => expect(screen.getByTestId('github-pr-agent-session-count').textContent).toBe('2'))
+  })
+
+  it('skips issues.comments when commentsCount is 0 and paginates via cursor when more comments exist', async () => {
+    const viewer = { viewerLogin: 'alice', viewerAvatarUrl: null, repositories: ['CherryHQ/cherry-studio'] }
+    mockIssuesList.mockResolvedValue({
+      ...viewer,
+      items: [
+        { ...makeIssueDetail(501, { title: 'Quiet Issue' }), id: 'I_501', commentsCount: 0 },
+        { ...makeIssueDetail(502, { title: 'Long Issue' }), id: 'I_502', commentsCount: 120 }
+      ],
+      totalCount: 2
+    })
+    mockIssuesOverview.mockImplementation(async ({ number }) => {
+      if (number === 501) {
+        return toIssueOverview(makeIssueDetail(501, { title: 'Quiet Issue', body: 'Quiet body', comments: [] }), {
+          commentsCount: 0,
+          commentsHasNextPage: false,
+          commentsEndCursor: null
+        })
+      }
+      return toIssueOverview(
+        makeIssueDetail(502, {
+          title: 'Long Issue',
+          body: 'Long body',
+          comments: [
+            {
+              id: 'c1',
+              author: 'alice',
+              authorAvatarUrl: null,
+              body: 'First inline comment',
+              createdAt: '2026-12-01T00:00:00Z'
+            }
+          ]
+        }),
+        { commentsCount: 120, commentsHasNextPage: true, commentsEndCursor: 'cursor-1' }
+      )
+    })
+    mockIssuesComments.mockResolvedValueOnce({
+      comments: [
+        {
+          id: 'c2',
+          author: 'bob',
+          authorAvatarUrl: null,
+          body: 'Second page comment',
+          createdAt: '2026-12-02T00:00:00Z'
+        }
+      ],
+      totalCount: 120,
+      hasNextPage: false,
+      endCursor: null
+    })
+
+    render(<GitHubIssuesPage />)
+
+    await waitFor(() => expect(screen.getByText('Quiet body')).toBeTruthy())
+    expect(mockIssuesComments).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: /Long Issue/ }))
+    await waitFor(() => expect(screen.getByText('First inline comment')).toBeTruthy())
+    expect(mockIssuesComments).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'inbox.load_more' }))
+    await waitFor(() => expect(screen.getByText('Second page comment')).toBeTruthy())
+    expect(mockIssuesComments).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: 'CherryHQ', repo: 'cherry-studio', number: 502, after: 'cursor-1' })
+    )
+  })
+
+  it('surfaces a scoped error and retry action when Inbox PR timeline loading fails instead of showing an empty conversation', async () => {
+    const user = userEvent.setup()
+    const pr = makePrDetail(401, {
+      title: 'Timeline failure PR',
+      body: 'Overview body stays readable',
+      comments: [
+        {
+          id: 'c-401',
+          author: 'bob',
+          authorAvatarUrl: null,
+          body: 'Recovered conversation comment',
+          createdAt: '2026-12-03T00:00:00Z'
+        }
+      ]
+    })
+    mockInboxList.mockResolvedValue({
+      viewerLogin: 'alice',
+      viewerAvatarUrl: null,
+      repositories: ['CherryHQ/cherry-studio'],
+      items: [makePrItem(401, { title: 'Timeline failure PR' })],
+      hasNextPage: false,
+      endCursor: null,
+      counts: { authored: 1, review_requested: 0, assigned: 0, mentioned: 0 }
+    })
+    mockPrOverview.mockResolvedValue(toPrOverview(pr))
+    mockPrTimeline.mockRejectedValueOnce(new Error('Timeline query timed out')).mockResolvedValueOnce(toPrTimeline(pr))
+
+    render(<GitHubPrInboxPage />)
+    await screen.findByText('Overview body stays readable')
+
+    await user.click(screen.getByText('inbox.tabs.activity'))
+    await screen.findByText('Timeline query timed out')
+    expect(screen.queryByText('pr.overview.no_comments')).toBeNull()
+
+    await user.click(within(screen.getByText('Timeline query timed out').closest('div')!).getByText('common.retry'))
+    await screen.findByText('Recovered conversation comment')
+    expect(mockPrTimeline).toHaveBeenCalledTimes(2)
   })
 })

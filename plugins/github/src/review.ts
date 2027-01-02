@@ -1,3 +1,4 @@
+import { parseUnifiedDiffFiles } from './diffFileTreeModel'
 import type { ReviewComparison, ReviewRange } from './server/reviewDraft'
 import type {
   ExpectedGitHubRepo,
@@ -175,13 +176,60 @@ export const reviewSettings = [
   }
 ] as const
 
+export const reviewRowLimit = 10000
+
+export function reviewFiles(diff: string, truncated = false) {
+  // A byte-limited response can end halfway through a line. Never assign it a source position.
+  const complete = truncated ? diff.slice(0, diff.lastIndexOf('\n') + 1) : diff
+  let remaining = reviewRowLimit
+  const files: ReviewComparison['files'] = []
+  for (const { path, prevPath, patch, hunks } of parseUnifiedDiffFiles(complete)) {
+    const lines: ReviewComparison['files'][number]['lines'] = []
+    let hunk = 0
+    let left = 0,
+      right = 0,
+      oldCount = 0,
+      newCount = 0
+    for (const text of patch.split('\n')) {
+      if (!text) continue
+      let row: ReviewComparison['files'][number]['lines'][number]
+      if (!hunks.length) {
+        row = { text }
+      } else if (text.startsWith('@@ ')) {
+        const range = hunks[hunk++]
+        if (!range) break
+        left = range.oldStart
+        right = range.newStart
+        oldCount = range.oldCount
+        newCount = range.newCount
+        row = { text }
+      } else if (text.startsWith('-') && oldCount > 0) {
+        row = { text, left: left++ }
+        oldCount--
+      } else if (text.startsWith('+') && newCount > 0) {
+        row = { text, right: right++ }
+        newCount--
+      } else if (text.startsWith(' ') && oldCount > 0 && newCount > 0) {
+        row = { text, left: left++, right: right++ }
+        oldCount--
+        newCount--
+      } else continue
+      if (remaining === 0) return { files, clipped: true }
+      if (!lines.length) files.push({ path, previous: prevPath ?? path, lines })
+      lines.push(row)
+      remaining--
+    }
+  }
+  return { files, clipped: false }
+}
+
 // Count exactly the text the host will present, including filenames and side-specific line numbers.
 export function quotePreview(
   target: ExpectedGitHubRepo & { number: number },
   model: ReviewComparison,
   intent: ReviewRange
 ) {
-  const { file: index, start, end, side } = intent
+  const { file: index, start, end, side, comment } = intent
   const { headRefOid, baseRefOid, files } = model
   const selected = files[index]
   if (!selected || end < start || end - start >= 100) return undefined
@@ -193,5 +241,7 @@ export function quotePreview(
   const path = side === 'left' ? selected.previous : selected.path
   const ref = `${target.host}/${target.owner}/${target.repo}#${target.number}`
   const source = `${ref} ${baseRefOid}...${headRefOid} ${JSON.stringify(path)} ${side.toUpperCase()} L${start}–${end}`
-  return source + '\n' + lines.map((l) => l.text.slice(1)).join('\n')
+  const excerpt = source + '\n' + lines.map((l) => l.text.slice(1)).join('\n')
+  const trimmedComment = comment?.trim()
+  return trimmedComment ? `${excerpt}\n\n${trimmedComment}` : excerpt
 }
