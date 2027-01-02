@@ -23,6 +23,7 @@ import { IpcError, IpcErrorCode } from '@shared/ipc/errors/IpcError'
 import type { AppUpdaterNotAvailablePayload } from '@shared/ipc/schemas/app'
 import type { OutputFor } from '@shared/ipc/types'
 import type { FailureFacts } from '@shared/types/errorReporting'
+import { isChromiumNetError } from '@shared/utils/chromiumNetError'
 import { APP_NAME } from '@shared/utils/constants'
 import { isCancellation } from '@shared/utils/errorReporting'
 import {
@@ -44,6 +45,9 @@ export function classifyUpdateFailure(error: unknown): FailureFacts {
   if (error instanceof HttpError && ![401, 403, 408, 429].includes(error.statusCode) && !error.isServerError()) {
     return { source: 'application', kind: 'reliability', reason: 'update_feed_invalid', outcome: 'failed' }
   }
+  if (typeof code === 'string' && (code.startsWith('ERR_UPDATER_') || code === 'ERR_CHECKSUM_MISMATCH')) {
+    return { source: 'application', kind: 'reliability', reason: 'update_package_invalid', outcome: 'failed' }
+  }
   if (
     error instanceof HttpError ||
     (typeof code === 'string' &&
@@ -58,12 +62,10 @@ export function classifyUpdateFailure(error: unknown): FailureFacts {
         'EACCES',
         'EPERM',
         'ENOSPC'
-      ].includes(code))
+      ].includes(code)) ||
+    isChromiumNetError(error)
   ) {
     return { source: 'environment', kind: 'expected', reason: 'update_unavailable', outcome: 'failed' }
-  }
-  if (typeof code === 'string' && (code.startsWith('ERR_UPDATER_') || code === 'ERR_CHECKSUM_MISMATCH')) {
-    return { source: 'application', kind: 'reliability', reason: 'update_package_invalid', outcome: 'failed' }
   }
   return {
     source: 'application',
@@ -232,7 +234,8 @@ export class AppUpdaterService extends BaseService {
 
   private registerAutoUpdaterListeners(): void {
     const onError = (error: Error) => {
-      logFailure(logger, 'update error', error, 'update.run', classifyUpdateFailure(error))
+      const failure = classifyUpdateFailure(error)
+      logFailure(logger, 'update error', error, 'update.run', failure, failure.kind === 'expected' ? 'warn' : 'error')
       application.get('IpcApiService').broadcastToType(WindowType.Main, 'app.updater.error', error)
     }
     autoUpdater.on('error', onError)
@@ -472,7 +475,15 @@ export class AppUpdaterService extends BaseService {
     try {
       return await this.performUpdateCheck()
     } catch (error) {
-      logFailure(logger, 'Failed to check for update:', error, 'update.check', classifyUpdateFailure(error))
+      const failure = classifyUpdateFailure(error)
+      logFailure(
+        logger,
+        'Failed to check for update:',
+        error,
+        'update.check',
+        failure,
+        failure.kind === 'expected' ? 'warn' : 'error'
+      )
       return {
         currentVersion: app.getVersion(),
         updateInfo: null

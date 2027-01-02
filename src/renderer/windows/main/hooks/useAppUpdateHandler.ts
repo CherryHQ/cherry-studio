@@ -7,6 +7,7 @@ import { ipcApi, useIpcOn } from '@renderer/ipc'
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import type { CacheAppUpdateState } from '@shared/data/cache/cacheValueTypes'
+import { isChromiumNetError, isChromiumNetErrorMessage } from '@shared/utils/chromiumNetError'
 
 const logger = loggerService.withContext('useAppUpdateHandler')
 
@@ -30,6 +31,15 @@ function isUnpublishedReleaseError(message: string): boolean {
   return (
     lower.includes('not_published') || (/\b503\b/.test(message) && /latest\.yml|httperror|http error/i.test(message))
   )
+}
+
+function isChromiumNetworkUpdateError(error: unknown): boolean {
+  if (isChromiumNetError(error)) return true
+  if (!error || typeof error !== 'object' || error instanceof Error) return false
+  const record = error as { name?: unknown; code?: unknown; message?: unknown }
+  if (record.name !== undefined && record.name !== 'Error') return false
+  if (typeof record.code === 'string') return false
+  return typeof record.message === 'string' && isChromiumNetErrorMessage(record.message)
 }
 
 // Main-only IPC->notification subscriber (twin of useStorageMonitorNotification):
@@ -115,19 +125,33 @@ export function useAppUpdateHandler() {
   })
 
   useIpcOn('app.updater.error', (error) => {
+    if (isChromiumNetworkUpdateError(error)) {
+      updateAppUpdateState({
+        checking: false,
+        downloading: false,
+        downloadProgress: 0,
+        manualCheck: false,
+        lastErrorKey: null
+      })
+      if (manualCheckRef.current) {
+        toast.warning(t('error.diagnosis.network'))
+      }
+      return
+    }
+    const errorKey = getManualUpdateErrorMessageKey(error)
     updateAppUpdateState({
       checking: false,
       downloading: false,
       downloadProgress: 0,
       manualCheck: false,
-      lastErrorKey: getManualUpdateErrorMessageKey(error)
+      lastErrorKey: errorKey
     })
     // AppUpdaterService swallows updater failures after broadcasting UpdateError, so
     // AboutSettings.onCheckUpdate never sees them — surface it here for manual checks.
     if (manualCheckRef.current) {
       void popup.info({
         title: t('settings.about.updateError'),
-        content: t(getManualUpdateErrorMessageKey(error)),
+        content: t(errorKey),
         icon: null
       })
     }
