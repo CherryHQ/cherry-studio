@@ -10,6 +10,7 @@ const BLOCKER_KEYS: Record<LocalModelRemovalBlocker, string> = {
   knowledge_base: 'settings.dependencies.localModels.notice.inUse',
   recognition: 'settings.dependencies.localModels.notice.inUseByRecognition',
   translation: 'settings.dependencies.localModels.notice.inUseByTranslation',
+  interpretation: 'settings.dependencies.localModels.notice.inUseByInterpretation',
   chat: 'settings.dependencies.localModels.notice.inUseByChat'
 }
 

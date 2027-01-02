@@ -15,7 +15,8 @@ import {
   Cpu,
   Languages,
   ExternalLink,
-  SlidersHorizontal
+  SlidersHorizontal,
+  UsersRound
 } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -69,6 +70,7 @@ function Logo({ model, size }: { model: BrowserEntry; size: number }) {
     ocr: ScanText,
     redaction: ShieldCheck,
     translation: Languages,
+    diarization: UsersRound,
     llm: Cpu
   }[model.task]
   return Icon ? (

@@ -3,9 +3,14 @@
  * Inference is offline, so nothing here may carry a credential or a network policy.
  */
 
-export type LocalInferenceProfileId = 'cpu' | 'directml' | 'coreml'
-export type LocalInferenceDevice = 'cpu' | 'dml' | 'coreml'
-export type LocalInferenceExecutionProvider = 'cpu' | 'dml' | 'coreml' | { name: 'coreml'; coreMlFlags: number }
+export type LocalInferenceProfileId = 'cpu' | 'directml' | 'coreml' | 'webgpu'
+export type LocalInferenceDevice = 'cpu' | 'dml' | 'coreml' | 'webgpu'
+export type LocalInferenceExecutionProvider =
+  | 'cpu'
+  | 'dml'
+  | 'coreml'
+  | 'webgpu'
+  | { name: 'coreml'; coreMlFlags: number }
 
 export interface LocalInferenceSessionOptions {
   executionProviders: LocalInferenceExecutionProvider[]

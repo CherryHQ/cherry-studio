@@ -411,6 +411,7 @@ export type SharedCacheSchema = {
   'feature.api_gateway.lan_running': boolean
   // Main-owned, session-only local model status and download progress.
   'local_model.statuses': LocalModelStatusSnapshots
+  'local_model.diarization_circuit_open': boolean
   // Refresh open model lists after a Provider Registry update.
   'local_model.registry_revision': number
   // Main-owned capsule stack of collapsed selection agent windows on one display, nearest the corner first.
@@ -516,6 +517,7 @@ export const DefaultSharedCache: SharedCacheSchema = {
   'feature.remote_access.relay_status': { status: 'disabled' },
   'feature.api_gateway.lan_running': false,
   'local_model.statuses': {},
+  'local_model.diarization_circuit_open': false,
   'local_model.registry_revision': 0,
   'selection.agent_capsules.${displayId}': [],
   'feature.binary.latest_versions': {},

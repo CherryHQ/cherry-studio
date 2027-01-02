@@ -17,6 +17,7 @@ import { WindowFrameContext, type WindowFrameMode } from '@renderer/hooks/useWin
 import { popup } from '@renderer/services/popup'
 import { toast } from '@renderer/services/toast'
 import {
+  DIARIZATION_CIRCUIT_CACHE_KEY,
   LOCAL_MODEL_REGISTRY_REVISION_CACHE_KEY,
   LOCAL_MODEL_STATUS_CACHE_KEY,
   type LocalModelBundleId,
@@ -315,7 +316,7 @@ describe('LocalModelsSection', () => {
   it('confirms uninstall from the model menu and keeps an embedding model in use', async () => {
     const user = userEvent.setup()
     publishLocalModelStatus(EMBEDDING, { status: 'ready', percent: 100 })
-    const reasons = ['knowledge_base', 'recognition', 'translation', 'chat']
+    const reasons = ['knowledge_base', 'recognition', 'translation', 'interpretation', 'chat']
     mockRoutes((route) =>
       route === 'local_model.remove' ? { removed: false, reason: reasons.shift() ?? 'knowledge_base' } : undefined
     )
@@ -334,7 +335,7 @@ describe('LocalModelsSection', () => {
     await uninstall()
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('settings.dependencies.localModels.notice.inUse'))
     expect(mockRequest).toHaveBeenCalledWith('local_model.remove', { id: EMBEDDING })
-    for (const work of ['Recognition', 'Translation', 'Chat']) {
+    for (const work of ['Recognition', 'Translation', 'Interpretation', 'Chat']) {
       await uninstall()
       await waitFor(() =>
         expect(toast.error).toHaveBeenLastCalledWith(`settings.dependencies.localModels.notice.inUseBy${work}`)
@@ -428,7 +429,7 @@ describe('LocalModelsSection', () => {
     expect(mockRequest).not.toHaveBeenCalledWith('local_model.remove', { id })
   })
 
-  it('reads runtime installations on demand and persists the embedding and OCR acceleration switch', async () => {
+  it('identifies the acceleration backends on Apple Silicon and persists the switch', async () => {
     const user = userEvent.setup()
     mockRoutes((route) =>
       route === 'local_model.get_runtime_info'
@@ -455,7 +456,7 @@ describe('LocalModelsSection', () => {
     )
     await user.click(await screen.findByRole('button', { name: 'ONNX Runtime · common.settings' }))
     const acceleration = await screen.findByRole('switch', {
-      name: /settings\.dependencies\.localModels\.acceleration\.label/
+      name: 'settings.dependencies.localModels.acceleration.appleSilicon'
     })
     expect(acceleration).not.toBeChecked()
     await user.click(acceleration)
@@ -838,6 +839,30 @@ describe('LocalModelsSection', () => {
     )
   })
 
+  it('shows the speaker model recovery instructions only while its circuit is open', async () => {
+    const id = 'nemotron-3-diarization-q4'
+    const notice = 'settings.dependencies.localModels.notice.speakerCircuitOpen'
+    mockRequest.mockImplementation(async (route) => {
+      if (route !== 'local_model.list') return undefined
+      return {
+        host: HOST,
+        models: [{ id, task: 'diarization', display: { name: 'Nemotron 3 Diarization' } }]
+      }
+    })
+    publishLocalModelStatus(id, { status: 'ready', percent: 100 })
+    renderSection('embedded', id)
+
+    const detail = within(await screen.findByRole('article', { name: 'Nemotron 3 Diarization' }))
+    expect(detail.getByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    act(() => cacheService.setShared(DIARIZATION_CIRCUIT_CACHE_KEY, true))
+    expect(await detail.findByText(notice)).toBeInTheDocument()
+    expect(screen.getByText('settings.dependencies.localModels.notice.short.speakerCircuitOpen')).toBeInTheDocument()
+    expect(screen.queryByText('settings.dependencies.localModels.status.ready')).not.toBeInTheDocument()
+    act(() => cacheService.setShared(DIARIZATION_CIRCUIT_CACHE_KEY, false))
+    expect(await detail.findByText('settings.dependencies.localModels.status.ready')).toBeInTheDocument()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+  })
+
   it('shows all supported tasks in one list and filters speech models together', async () => {
     const chat = 'qwen3.5-4b-q4_k_m'
     mockRequest.mockImplementation(async (route) => {
@@ -849,6 +874,7 @@ describe('LocalModelsSection', () => {
             { id: 'funasr-nano-int8', task: 'asr', display: { nameKey: 'settings.voice.model.funasr' } },
             { id: 'kokoro-multi-lang-v1.1', task: 'tts', display: { nameKey: 'settings.voice.model.kokoro_tts' } },
             { id: 'hy-mt3-1.8b-q4_k_m', task: 'translation', display: { name: 'Hy-MT3 1.8B' } },
+            { id: 'nemotron-3-diarization-q4', task: 'diarization', display: { name: 'Nemotron 3 Diarization' } },
             listedChat(chat)
           ]
         }
@@ -859,9 +885,9 @@ describe('LocalModelsSection', () => {
 
     renderSection()
 
-    expect(await screen.findAllByRole('listitem')).toHaveLength(6)
-    expect(screen.queryByText('6')).not.toBeInTheDocument()
-    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation']) {
+    expect(await screen.findAllByRole('listitem')).toHaveLength(7)
+    expect(screen.queryByText('7')).not.toBeInTheDocument()
+    for (const key of ['embedding', 'ocr', 'asr', 'tts', 'translation', 'diarization']) {
       expect(
         within(screen.getByRole('list')).getByText(`settings.dependencies.localModels.group.${key}`)
       ).toBeInTheDocument()
@@ -874,7 +900,8 @@ describe('LocalModelsSection', () => {
       'settings.dependencies.localModels.category.embedding',
       'settings.dependencies.localModels.category.ocr',
       'settings.dependencies.localModels.category.audio',
-      'settings.dependencies.localModels.category.translation'
+      'settings.dependencies.localModels.category.translation',
+      'settings.dependencies.localModels.category.diarization'
     ])
     await userEvent.click(screen.getByRole('menuitem', { name: /category\.audio/ }))
     const audio = screen.getAllByRole('listitem').map((card) => card.textContent)
