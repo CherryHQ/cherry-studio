@@ -23,6 +23,7 @@ export default defineConfig({
     'providers/searchapi': 'src/providers/searchapi.ts',
     'providers/serpapi': 'src/providers/serpapi.ts',
     'providers/serpkite': 'src/providers/serpkite.ts',
+    'providers/olostep': 'src/providers/olostep.ts',
     'tools/config': 'src/tools/config.ts',
     'tools/url-filter': 'src/tools/urlFilter.ts',
     'tools/content': 'src/tools/content.ts'
