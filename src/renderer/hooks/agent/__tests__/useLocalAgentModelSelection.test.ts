@@ -119,6 +119,39 @@ it('offers only native models and Cherry models through the gateway', () => {
   ])
 })
 
+it('preserves source preset identity on copied provider options and selected fallback', () => {
+  const copiedProvider = { ...provider, id: 'dashscope-work', name: 'Work', presetProviderId: 'dashscope' }
+  const copiedModel = {
+    ...model,
+    id: 'dashscope-work::qwen3' as const,
+    name: 'Qwen3',
+    providerId: 'dashscope-work',
+    apiModelId: 'qwen3'
+  }
+  MockUseDataApiUtils.mockQueryData('/providers', [copiedProvider] as never)
+  const query = mockUseQuery.getMockImplementation()!
+  mockUseQuery.mockImplementation((path, options) =>
+    path === '/models' ? { ...query(path, options), data: [copiedModel] } : query(path, options)
+  )
+  const { result, rerender } = renderHook((config) => useLocalAgentModelSelection(config, []), {
+    initialProps: agent.localRuntime
+  })
+
+  expect(result.current.models.find((option) => option.source === 'gateway')).toMatchObject({
+    providerId: 'dashscope-work',
+    presetProviderId: 'dashscope',
+    group: 'Work'
+  })
+
+  const fallbackId = 'dashscope-work::removed' as const
+  rerender({ ...agent.localRuntime!, sourceModelId: fallbackId, sourceModelViaGateway: true })
+  expect(result.current.models.find((option) => option.id === `gateway-model:${fallbackId}`)).toMatchObject({
+    providerId: 'dashscope-work',
+    presetProviderId: 'dashscope',
+    group: 'Work'
+  })
+})
+
 it.each([
   ['antigravity-acp', 'gemini'],
   ['cursor', 'composer']

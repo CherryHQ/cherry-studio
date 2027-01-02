@@ -1,6 +1,7 @@
 import { getProviderLabelKey } from '@renderer/i18n/label'
 import i18n from '@renderer/i18n/resolver'
 import { matchesSearchText } from '@renderer/utils/pinyin'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
 import type { Provider } from '@shared/data/types/provider'
 
 /** Lowercase, NFKC, separator-free form used for the provider search fallback pass. */
@@ -51,14 +52,17 @@ export function isCanonicalPresetProvider(provider: Provider): boolean {
 }
 
 export function getProviderSearchString(provider: Provider): string {
+  const aliases = getProviderSearchAliases(provider)
   if (isCanonicalPresetProvider(provider)) {
     const presetProviderId = provider.presetProviderId
     if (presetProviderId) {
-      return `${i18n.t(getProviderLabelKey(presetProviderId))} ${provider.id}`
+      return [i18n.t(getProviderLabelKey(presetProviderId)), provider.id, provider.name, ...aliases]
+        .filter(Boolean)
+        .join(' ')
     }
   }
 
-  return `${provider.id} ${provider.name}`
+  return [provider.id, provider.name, ...aliases].filter(Boolean).join(' ')
 }
 
 export function matchKeywordsInProvider(keywords: string[], provider: Provider, extraSearchString?: string): boolean {

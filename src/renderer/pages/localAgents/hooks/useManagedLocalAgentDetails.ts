@@ -145,6 +145,7 @@ export function useManagedLocalAgentDetails(
             id: JSON.stringify([provider.id, model.id]),
             name: !isDeepSeekHarnessTool && isApiGatewayProviderId(provider.id) ? `${name} · ${provider.name}` : name,
             providerId: model.providerId,
+            presetProviderId: sourceProvider?.presetProviderId,
             apiModelId: model.apiModelId,
             group: getProviderDisplayName(sourceProvider) || getProviderDisplayNameById(model.providerId),
             source: 'gateway' as const,

@@ -480,6 +480,10 @@ describe('RedactionSettings', () => {
       await user.clear(search)
       await user.type(search, 'dashscope')
       expect(await screen.findByRole('option', { name: new RegExp(escapedLabel) })).toBeInTheDocument()
+
+      await user.clear(search)
+      await user.type(search, '阿里云百炼')
+      expect(await screen.findByRole('option', { name: new RegExp(escapedLabel) })).toBeInTheDocument()
     })
 
     it('selects and revokes only the provider-qualified model when names are identical', async () => {

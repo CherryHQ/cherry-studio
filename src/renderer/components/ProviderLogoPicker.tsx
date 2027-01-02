@@ -9,6 +9,7 @@ import { loadProviderIconCatalog, PROVIDER_ICON_META_CATALOG, type ProviderIconK
 import { loggerService } from '@logger'
 import { ProviderAvatarPrimitive } from '@renderer/components/ProviderAvatar'
 import { getProviderLabelKey } from '@renderer/i18n/label'
+import { getProviderSearchAliases } from '@renderer/utils/providerAliases'
 import { matchesProviderQuery } from '@renderer/utils/providerSearch'
 import { isSystemProviderId } from '@shared/utils/systemProviderId'
 
@@ -49,7 +50,9 @@ const ProviderLogoPicker: FC<Props> = ({ onProviderClick }) => {
 
     if (!searchText) return providers
 
-    return providers.filter((p) => matchesProviderQuery(`${p.id} ${p.name}`, searchText))
+    return providers.filter((p) =>
+      matchesProviderQuery([p.id, p.name, ...getProviderSearchAliases(p.id)].join(' '), searchText)
+    )
   }, [searchText, t, iconCatalog])
 
   const handleProviderClick = (event: React.MouseEvent, providerId: string) => {
