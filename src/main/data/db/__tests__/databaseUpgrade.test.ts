@@ -8,7 +8,12 @@ import { describe, expect, it } from 'vitest'
 
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
-import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
+import {
+  hasPendingDatabaseUpgrade,
+  isDatabaseAheadOfBuild,
+  readDatabaseUpgradeSnapshot,
+  runDatabaseUpgrade
+} from '../databaseUpgrade'
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
@@ -38,6 +43,25 @@ describe('database upgrade at startup', () => {
     expect(populated).toBeGreaterThan(initial)
     sqlite.exec("DELETE FROM preference WHERE key = 'size-probe'")
     expect(readSize()).toBeLessThan(populated)
+  })
+
+  it('reports a profile migrated by a newer build before seeding touches its schema', () => {
+    const { sqlite } = dbh
+    const folder = mkdtempSync(join(tmpdir(), 'startup-ahead-'))
+    try {
+      cpSync(resolveMigrationsPath(), folder, { recursive: true })
+      expect(isDatabaseAheadOfBuild(sqlite, folder)).toBe(false)
+
+      // The same profile opened by an older build: the journal it ships stops at the previous entry.
+      const journalPath = join(folder, 'meta/_journal.json')
+      const journal = JSON.parse(readFileSync(journalPath, 'utf8'))
+      journal.entries = journal.entries.slice(0, -1)
+      writeFileSync(journalPath, JSON.stringify(journal))
+
+      expect(isDatabaseAheadOfBuild(sqlite, folder)).toBe(true)
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
   })
 
   it('detects a future migration, rolls back failed writes, and clears the upgrade status after a successful retry', async () => {
