@@ -71,6 +71,86 @@ describe('portable registry', () => {
     })
   })
 
+  it('ships UncensoredLabs as a keyed aggregator with chat, responses and Anthropic endpoints and verified model offers', () => {
+    const registry = createRegistry(bundledCatalog)
+    const provider = registry.findProvider('uncensoredlabs')
+
+    expect(provider).toMatchObject({
+      name: 'UncensoredLabs',
+      availableInEditions: ['global'],
+      defaultChatEndpoint: 'openai-chat-completions',
+      endpointConfigs: {
+        'openai-chat-completions': {
+          adapterFamily: 'openai-compatible',
+          baseUrl: 'https://uncensoredlabs.dev/v1',
+          modelsApiUrls: { default: 'https://uncensoredlabs.dev/v1/models' }
+        },
+        'openai-responses': { adapterFamily: 'openai', baseUrl: 'https://uncensoredlabs.dev/v1' },
+        'anthropic-messages': { adapterFamily: 'anthropic', baseUrl: 'https://uncensoredlabs.dev/v1' }
+      },
+      metadata: {
+        website: {
+          apiKey: 'https://uncensoredlabs.dev/dashboard/keys',
+          docs: 'https://uncensoredlabs.dev/docs',
+          models: 'https://uncensoredlabs.dev/models',
+          official: 'https://uncensoredlabs.dev'
+        }
+      }
+    })
+
+    expect(
+      registry
+        .getOverridesForProvider('uncensoredlabs')
+        .map((override) => override.apiModelId)
+        .sort()
+    ).toEqual([
+      'deepseek-v4.1-flash-1214',
+      'deepseek-v4.1-flash-1214-abliterated',
+      'glm-5.3-abliterated',
+      'glm-5.3-flash-abliterated',
+      'kimi-k3.1-pro',
+      'kimi-k3.1-pro-abliterated',
+      'minimax-m3.1-flash',
+      'mistral-5-nano-abliterated',
+      'qwen4-35b-a3b-abliterated'
+    ])
+
+    expect(registry.findOverride('uncensoredlabs', 'minimax-m3.1-flash')).toMatchObject({
+      apiModelId: 'minimax-m3.1-flash',
+      limits: { contextWindow: 1048576, maxOutputTokens: 512000 },
+      pricing: {
+        input: { currency: 'USD', perMillionTokens: 0.02 },
+        output: { currency: 'USD', perMillionTokens: 0.08 },
+        cacheRead: { currency: 'USD', perMillionTokens: 0.002 },
+        cacheWrite: { currency: 'USD', perMillionTokens: null }
+      },
+      reasoningContracts: {
+        'openai-chat-completions': { support: { controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }] } },
+        'openai-responses': { support: { controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }] } },
+        'anthropic-messages': { support: { controls: [{ kind: 'effort', values: ['low', 'high', 'max'] }] } }
+      }
+    })
+
+    expect(registry.findOverride('uncensoredlabs', 'kimi-k3.1-pro')?.pricing).toEqual({
+      input: { currency: 'USD', perMillionTokens: 0.25 },
+      output: { currency: 'USD', perMillionTokens: 2.5 },
+      cacheRead: { currency: 'USD', perMillionTokens: 0.15 },
+      cacheWrite: { currency: 'USD', perMillionTokens: null }
+    })
+
+    expect(registry.findOverride('uncensoredlabs', 'deepseek-v4.1-flash-1214-abliterated')).toMatchObject({
+      apiModelId: 'deepseek-v4.1-flash-1214-abliterated',
+      capabilities: { force: ['function-call', 'image-recognition', 'reasoning'] },
+      inputModalities: ['text', 'image']
+    })
+
+    expect(registry.findOverride('uncensoredlabs', 'glm-5.3-abliterated')).toMatchObject({
+      apiModelId: 'glm-5.3-abliterated',
+      capabilities: { force: ['function-call', 'reasoning'] },
+      inputModalities: ['text']
+    })
+  })
+
   it('ships Command Code as a keyed aggregator with chat, responses and Anthropic endpoints', () => {
     const provider = createRegistry(bundledCatalog).findProvider('commandcode')
 
