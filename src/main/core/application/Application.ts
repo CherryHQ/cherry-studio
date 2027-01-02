@@ -16,6 +16,7 @@ import {
 } from '@main/core/lifecycle'
 import { buildPathRegistry, type PathKey, type PathMap, shouldAutoEnsure } from '@main/core/paths/pathRegistry'
 import { isDev, isLinux, isMac, isPortable, isWin } from '@main/core/platform'
+import { getWindowsLauncherExecutable } from '@main/core/preboot/windowsLauncher'
 import { bootConfigService } from '@main/data/bootConfig'
 
 import type { ServiceRegistry } from './serviceRegistry'
@@ -186,10 +187,10 @@ export class Application {
    * `initPathRegistry()` fails fast with a clear error pointing at the
    * fix location.
    */
-  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<void> {
+  public async bootstrap(watchStartupUpgrade?: () => Disposable): Promise<boolean> {
     if (this.isBootstrapped) {
       logger.warn('Already bootstrapped')
-      return
+      return true
     }
 
     // Path registry must be initialized by preboot — see initPathRegistry()
@@ -251,7 +252,7 @@ export class Application {
       this.dismissStartupPanel()
       if (error instanceof ServiceInitError) {
         await this.handleFatalServiceError(error)
-        return
+        return false
       }
       throw error
     }
@@ -259,6 +260,7 @@ export class Application {
     const totalDuration = performance.now() - bootstrapStart
     logger.info(`Bootstrap complete (${totalDuration.toFixed(3)}ms)`)
     logger.debug(`\n${this.lifecycleManager.getBootstrapSummary(totalDuration, regSummary.excluded)}`)
+    return true
   }
 
   /**
@@ -453,6 +455,14 @@ export class Application {
       options = options || {}
       options.execPath = process.env.PORTABLE_EXECUTABLE_FILE
       options.args = options.args || []
+    } else if (isWin) {
+      const launcherExe = getWindowsLauncherExecutable()
+      if (launcherExe) {
+        options = options || {}
+        options.execPath = launcherExe
+        // Preserve cold-start arguments (e.g. cherrystudio:// deep links) unless overridden.
+        options.args = options.args ?? process.argv.slice(1)
+      }
     }
 
     app.relaunch(options)

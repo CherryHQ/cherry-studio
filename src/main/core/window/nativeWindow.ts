@@ -3,7 +3,10 @@ import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
 
 import { loggerService } from '@logger'
-import { isDev, isMac } from '@main/core/platform'
+import { isDev, isMac, isPortable, isWin } from '@main/core/platform'
+import { getWindowsLauncherExecutable } from '@main/core/preboot/windowsLauncher'
+import { getApplicationId } from '@main/utils/appEdition'
+import { APP_NAME } from '@shared/utils/constants'
 
 import type { WindowOptions, WindowTypeMetadata } from './types'
 
@@ -30,6 +33,20 @@ export function createNativeWindow(metadata: WindowTypeMetadata, config: WindowO
       ...config.webPreferences
     }
   })
+
+  // Pin Taskbar relaunch target to the stable Windows stub launcher so pinned icons survive upgrades.
+  if (isWin && !isPortable) {
+    const launcherExe = getWindowsLauncherExecutable()
+    if (launcherExe && typeof window.setAppDetails === 'function') {
+      window.setAppDetails({
+        appId: `${getApplicationId()}${app.isPackaged ? '' : '.Development'}`,
+        appIconPath: launcherExe,
+        appIconIndex: 0,
+        relaunchCommand: `"${launcherExe}"`,
+        relaunchDisplayName: APP_NAME
+      })
+    }
+  }
 
   // Domain services may route denied popups after onWindowCreated.
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))

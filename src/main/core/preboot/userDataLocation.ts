@@ -6,6 +6,7 @@ import { app } from 'electron'
 import { loggerService } from '@logger'
 import { DEV_PROFILE_ROOT, resolveDevUserDataPath } from '@main/core/paths/constants'
 import { isLinux, isPortable, isWin } from '@main/core/platform'
+import { getWindowsLauncherExecutable } from '@main/core/preboot/windowsLauncher'
 import { bootConfigService } from '@main/data/bootConfig'
 
 const logger = loggerService.withContext('Preboot')
@@ -23,6 +24,10 @@ export function getNormalizedExecutablePath(): string {
   }
   if (isWin && isPortable) {
     return path.join(process.env.PORTABLE_EXECUTABLE_DIR || '', 'cherry-studio-portable.exe')
+  }
+  if (isWin) {
+    const launcherExe = getWindowsLauncherExecutable()
+    if (launcherExe) return launcherExe
   }
   return app.getPath('exe')
 }

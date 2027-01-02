@@ -33,6 +33,7 @@ import { initSentry } from '@main/services/errorReporting'
 import { CHERRY_MEDIA_SCHEME_DECLARATION } from '@main/services/mediaProtocol'
 import { configureRemoteDebugging } from '@main/services/remoteDebugging'
 import { runUserDataRelocation } from '@main/services/userDataRelocation'
+import { confirmWindowsLauncherBoot } from '@main/services/windowsLauncherBoot'
 import { getApplicationId } from '@main/utils/appEdition'
 
 import { registerIpc } from './ipc'
@@ -91,11 +92,13 @@ const startApp = async () => {
   const bootstrapPromise = application.bootstrap(watchDatabaseUpgradeWindow)
 
   await app.whenReady()
-  // Wait for lifecycle bootstrap (all core services are now ready)
-  await bootstrapPromise
+  // Wait for lifecycle bootstrap; only confirm boot when all required phases succeeded.
+  const bootstrapped = await bootstrapPromise
+  if (!bootstrapped) return
 
-  // Record current version for upgrade-path tracking
+  // Record current version for upgrade-path tracking and confirm Windows Rust launcher boot.
   versionService.recordCurrentVersion()
+  confirmWindowsLauncherBoot()
 
   // Legacy monolithic IPC registration — causes timing coupling between
   // bootstrap and IPC readiness. TODO(v2): decompose into per-service
