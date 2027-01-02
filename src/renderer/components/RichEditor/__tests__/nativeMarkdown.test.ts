@@ -115,6 +115,31 @@ describe('native markdown round-trip matrix', () => {
     expect(roundTrip('![alt](https://example.com/i.png)')).toContain('![alt](https://example.com/i.png)')
   })
 
+  it.each([
+    ['link', '[Plan](<Quarterly plan.md>)', 'Quarterly plan.md', null],
+    ['image', '![Photo](<assets/team photo.png>)', 'assets/team photo.png', null],
+    ['link', String.raw`[Plan](./Plan\)final.md "Alice \"reviewed\"")`, './Plan)final.md', 'Alice "reviewed"'],
+    ['image', String.raw`![Photo](./photo\)final.png "Team \"offsite\"")`, './photo)final.png', 'Team "offsite"']
+  ])('preserves the %s destination and title after editing unrelated text: %s', (kind, source, target, title) => {
+    const editor = make(`Original paragraph.\n\n${source}`)
+    const reference = (instance: Editor) => {
+      let attrs: { href?: string; src?: string; title?: string } | undefined
+      instance.state.doc.descendants((node) => {
+        attrs ??=
+          kind === 'image' && node.type.name === 'image'
+            ? node.attrs
+            : node.marks.find((mark) => mark.type.name === 'enhancedLink')?.attrs
+      })
+      return attrs && [attrs.href ?? attrs.src, attrs.title || null]
+    }
+
+    expect(reference(editor)).toEqual([target, title])
+    editor.commands.insertContentAt(1, 'Edited ')
+    const saved = editor.getMarkdown()
+    expect(saved).toContain('Edited Original paragraph.')
+    expect(reference(make(saved))).toEqual([target, title])
+  })
+
   it('parses and round-trips blockquotes', () => {
     expect(parse('> quoted')[0]?.type).toBe('blockquote')
     expect(roundTrip('> quoted')).toContain('> quoted')
