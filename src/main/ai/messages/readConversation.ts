@@ -219,6 +219,15 @@ function readConversationPage(candidate: ConversationCandidate, input: ReadConve
 export function readAllConversationMessages(input: Pick<ReadConversationInput, 'sessionId' | 'nodeId'>) {
   assertValidQuery(input)
   const candidate = identifyConversation(input.sessionId)
+
+  // Topic cursor pages each resolve their full ancestry. Read the selected path once.
+  if (candidate.source === 'topic') {
+    const topic = topicService.getById(candidate.sessionId)
+    const nodeId = input.nodeId ?? topic.activeNodeId
+    const messages = nodeId ? messageService.getTopicPathToNode(candidate.sessionId, nodeId) : []
+    return { ...candidate, messages }
+  }
+
   const messages: Array<Message | AgentSessionMessageEntity> = []
   let cursor: string | undefined
   do {

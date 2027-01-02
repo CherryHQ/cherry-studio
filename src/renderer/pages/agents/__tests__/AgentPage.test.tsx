@@ -6,7 +6,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cacheService } from '@data/CacheService'
 import { WindowFrameProvider } from '@renderer/components/chat/shell/WindowFrameContext'
-import { getAgentDraftCacheKey } from '@renderer/components/composer/variants/agent/agentDraftCache'
+import {
+  getAgentDraftCacheKey,
+  readAgentDraftCache
+} from '@renderer/components/composer/variants/agent/agentDraftCache'
 import { useCommandHandler } from '@renderer/hooks/command'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import { AGENT_WORKSPACE_TYPE } from '@shared/data/api/schemas/agentWorkspaces'
@@ -407,6 +410,14 @@ vi.mock('../AgentChat', () => {
       onCreateEmptySession?: (defaults?: {
         agentId?: string | null
         workspace?: { type: string; workspaceId?: string }
+        handoffDraft?: {
+          text: string
+          tokens: unknown[]
+          files: unknown[]
+          knowledgeBaseIds: string[]
+          mentionedModelIds: string[]
+          modelMultiSelectMode: boolean
+        }
       }) => void | Promise<unknown>
       onMissingAgentSelectionAgentChange?: (agentId: string | null) => void | Promise<void>
       onVisibleAgentChange?: (agentId: string) => void
@@ -488,6 +499,47 @@ vi.mock('../AgentChat', () => {
               })
             }}>
             Create empty session from composer
+          </button>
+        )}
+        {onCreateEmptySession && (
+          <button
+            type="button"
+            onClick={() => {
+              void onCreateEmptySession({
+                agentId: 'agent-a',
+                workspace: { type: 'user', workspaceId: 'workspace-a' },
+                handoffDraft: {
+                  // The shape ConversationHandoff.tsx sends: the reviewed note is a Markdown file
+                  // token, not inline text, so a fixture with plain text could not notice the
+                  // attachment being dropped on the way to the new session.
+                  text: '',
+                  tokens: [
+                    {
+                      id: 'file:handoff-file',
+                      kind: 'file',
+                      label: 'conversation-handoff.md',
+                      index: 0,
+                      textOffset: 0
+                    }
+                  ],
+                  files: [
+                    {
+                      fileTokenSourceId: 'handoff-file',
+                      blob: new Blob(['# Reviewed handoff\n\n- evidence'], { type: 'text/markdown' }),
+                      name: 'conversation-handoff',
+                      origin_name: 'conversation-handoff.md',
+                      ext: '.md',
+                      size: 29,
+                      type: 'text'
+                    }
+                  ],
+                  knowledgeBaseIds: [],
+                  mentionedModelIds: [],
+                  modelMultiSelectMode: false
+                }
+              })
+            }}>
+            Create handoff session
           </button>
         )}
         <button type="button" onClick={() => void onMissingAgentSelectionAgentChange?.('agent-b')}>
@@ -2132,6 +2184,58 @@ describe('AgentPage', () => {
         topicId: 'agent-session:session-composer-empty'
       })
     )
+  })
+
+  it('writes the reviewed handoff draft under the destination session', async () => {
+    agentPageMocks.sessionDisplayMode = 'agent'
+    activeSessionMocks.session = {
+      ...agentPageMocks.persistedSession,
+      id: 'session-active',
+      agentId: 'agent-a',
+      updatedAt: '2026-01-03T01:00:00.000Z',
+      workspaceId: 'workspace-a',
+      workspace: agentPageMocks.workspace
+    }
+    activeSessionMocks.sessionSource = 'query'
+    agentPageMocks.dataApiPost.mockResolvedValue({
+      ...agentPageMocks.persistedSession,
+      id: 'session-handoff',
+      agentId: 'agent-a',
+      name: 'Reviewed handoff',
+      workspaceId: 'workspace-a',
+      workspace: agentPageMocks.workspace
+    })
+
+    render(<AgentPage />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create handoff session' }))
+
+    await waitFor(() =>
+      expect(agentPageMocks.dataApiPost).toHaveBeenCalledWith('/agent-sessions', {
+        body: {
+          agentId: 'agent-a',
+          // The handoff draft carries no inline text, so the name falls back to the default
+          // rather than to a first line it does not have.
+          name: 'handoff.new',
+          workspace: { type: AGENT_WORKSPACE_TYPE.USER, workspaceId: 'workspace-a' }
+        }
+      })
+    )
+    expect(agentPageMocks.activeSessionOptions?.activeSessionId).toBe('session-handoff')
+
+    // The destination keeps the reviewed artifact only in the session-keyed draft cache, so a
+    // regression that drops the write leaves the user in an empty conversation.
+    const draft = readAgentDraftCache(getAgentDraftCacheKey('session-handoff'), {
+      workspaceKey: 'workspace-a\0/workspace/a',
+      agentId: 'agent-a'
+    })
+    expect(draft.files).toHaveLength(1)
+    expect(draft.files[0]?.origin_name).toBe('conversation-handoff.md')
+    // A file object alone is not sendable: the composer attaches it through the token that names
+    // the same fileTokenSourceId, so the destination is only usable if that link survived.
+    expect(draft.tokens.map((token) => token.id)).toContain(`file:${draft.files[0]?.fileTokenSourceId}`)
+    expect(draft.agentId).toBe('agent-a')
+    expect(draft.workspaceKey).toBe('workspace-a\0/workspace/a')
   })
 
   it('prevents duplicate empty session creation from rapid classic-layout composer clicks', async () => {

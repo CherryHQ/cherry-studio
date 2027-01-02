@@ -363,11 +363,11 @@ describe('readConversation', () => {
       output: 'legacy full output'
     })
   })
-  it('reads a real current branch through pagination and restores chronological order', () => {
+  it('reads a real current branch with one ancestry traversal in chronological order', () => {
     const topic = topicService.create({ name: `handoff pagination ${Date.now()}` })
     const messageIds: string[] = []
     let parentId: string | undefined
-    for (let index = 1; index <= 400; index += 1) {
+    for (let index = 1; index <= 100; index += 1) {
       const message = messageService.create(topic.id, {
         role: index % 2 === 0 ? 'assistant' : 'user',
         data: { parts: [{ type: 'text', text: `message ${index}` }] },
@@ -378,10 +378,24 @@ describe('readConversation', () => {
       parentId = message.id
     }
 
+    const getBranchMessages = vi.spyOn(messageService, 'getBranchMessages')
+    const getTopicPathToNode = vi.spyOn(messageService, 'getTopicPathToNode')
     const material = readAllConversationMessages({ sessionId: topic.id })
 
-    expect(material.messages).toHaveLength(400)
+    expect(getBranchMessages).not.toHaveBeenCalled()
+    expect(getTopicPathToNode).toHaveBeenCalledTimes(1)
+    expect(material.messages).toHaveLength(100)
     expect(material.messages.map((message) => message.id)).toEqual(messageIds)
+
+    const otherTopic = topicService.create({ name: 'unrelated handoff topic' })
+    const otherMessage = messageService.create(otherTopic.id, {
+      role: 'user',
+      data: { parts: [{ type: 'text', text: 'not in this topic' }] },
+      status: 'success'
+    })
+    expect(function () {
+      readAllConversationMessages({ sessionId: topic.id, nodeId: otherMessage.id })
+    }).toThrow()
   })
 
   it('reads Agent and temporary sources with their own query contracts without creating either source', () => {

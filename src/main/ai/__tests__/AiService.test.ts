@@ -41,6 +41,7 @@ import { FileEntrySchema } from '@shared/data/types/file'
 import { createUniqueModelId, ENDPOINT_TYPE, type Model, MODEL_CAPABILITY } from '@shared/data/types/model'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
+import type * as HandoffNoteModule from '../messages/handoffNote'
 import type * as ImageTransportRegistryModule from '../provider/custom/imageTransportRegistry'
 import type * as ListModelsModule from '../provider/listModels'
 import { composeHooks } from '../runtime/aiSdk/params/composeHooks'
@@ -205,6 +206,10 @@ vi.mock('../provider/listModels', async (importOriginal) => {
     listModels: (...args: unknown[]) => mockListModelsFromProvider(...args)
   }
 })
+vi.mock('../messages/handoffNote', async (importOriginal) => ({
+  ...(await importOriginal<typeof HandoffNoteModule>()),
+  readHandoffSource: vi.fn(() => 'handoff source')
+}))
 vi.mock('@main/utils/downloadAsBase64', async (importOriginal) => {
   const actual = await importOriginal<typeof ImageDownloadModule>()
   return {
@@ -956,6 +961,54 @@ describe('AiService', () => {
   it('requires one stream topic while allowing a distinct conversation identity', () => {
     expectTypeOf<AiStreamRequest['conversation']>().toExtend<{ id: string; topicId: string }>()
     expectTypeOf<AiStreamRequest>().not.toHaveProperty('chatId')
+  })
+
+  it('pins handoff generation to the disclosed model: no retry or fallback sees the transcript', async () => {
+    const service = createService()
+    mockModelGetByKey.mockReturnValue({ ...mockModelGetByKey(), contextWindow: 128_000 })
+    const note = ['Goals', 'Confirmed decisions', 'Constraints', 'Pending questions', 'Relevant files', 'Next steps']
+      .map((heading) => `## ${heading}\n- evidence`)
+      .join('\n')
+    const generate = vi.spyOn(service, 'generateText').mockResolvedValue({ text: note, finishReason: 'stop' } as never)
+    await expect(
+      service.generateHandoff('req-1', 'session-1', createUniqueModelId('test-provider', 'test-model'))
+    ).resolves.toBe(note)
+    expect(generate).toHaveBeenCalledOnce()
+    expect(generate.mock.calls[0][0].requestOptions?.maxRetries).toBe(0)
+  })
+
+  it('never builds a fallback for a handoff, even with retry configured to fall back', async () => {
+    const service = createService()
+    mockModelGetByKey.mockReturnValue({ ...mockModelGetByKey(), contextWindow: 128_000 })
+    // Retry is on and a fallback model is configured, so a chat turn here would build one.
+    mockReadRetryPolicy.mockReturnValue({
+      enabled: true,
+      maxAttempts: 3,
+      backoffEnabled: true,
+      fallbackModelIds: ['fallback::model']
+    })
+    vi.spyOn(service as unknown as AiServicePrivate, 'buildAgentParamsFor').mockResolvedValue({
+      sdkConfig: { providerId: 'openai-compatible', providerSettings: {}, modelId: 'test-model' },
+      credentialReceipt: { attribution: 'unknown' },
+      provider: makeProvider(),
+      model: makeModel(),
+      endpointType: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      plugins: [],
+      options: {},
+      hookParts: [],
+      nativeFileSupport: { image: false, pdf: false, audio: false, video: false },
+      fileAttachments: []
+    })
+
+    // The generation is not the subject: this asserts the dispatch built for a handoff, and the
+    // rejection only marks the point where the stubbed params stop. It is not evidence that a
+    // provider failure is handled.
+    await expect(
+      service.generateHandoff('req-fallback', 'session-1', createUniqueModelId('test-provider', 'test-model'))
+    ).rejects.toThrow()
+
+    expect(mockBuildFallbackModels).not.toHaveBeenCalled()
+    expect(mockCreateRetryableWrap).toHaveBeenCalledWith(expect.objectContaining({ fallbacks: [] }))
   })
 
   it('converts MCP sampling text and media into valid AI SDK messages without enabling tools', async () => {

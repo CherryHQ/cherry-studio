@@ -713,6 +713,46 @@ describe('AgentSessionService', () => {
       expect(agentSessionService.getById(customized.id).model).toBe(override)
     })
 
+    it('keeps named message-less sessions out of placeholder cleanup', async () => {
+      await dbh.db.insert(agentWorkspaceTable).values({
+        id: 'named-keeper-workspace',
+        name: 'System',
+        path: workspacePath('named-keeper'),
+        type: 'system',
+        orderKey: 'a1'
+      })
+      await dbh.db.insert(agentSessionTable).values([
+        // A handoff destination holds its unsent draft only in the session-keyed
+        // draft cache; its durable name must exclude it from empty-placeholder cleanup.
+        {
+          id: 'named-keeper',
+          agentId: 'agent-session-test',
+          name: 'Handoff: Goals',
+          workspaceId: 'named-keeper-workspace',
+          orderKey: 'a2',
+          // Newer than the unnamed placeholder on purpose: reuse must skip it by name, not by age.
+          updatedAt: 700
+        },
+        {
+          id: 'unnamed-placeholder',
+          agentId: 'agent-session-test',
+          name: '',
+          workspaceId: 'named-keeper-workspace',
+          orderKey: 'a3',
+          updatedAt: 600
+        }
+      ])
+      const result = agentSessionService.reuseOrCreatePlaceholderWithImpact({
+        agentId: 'agent-session-test',
+        workspace: { type: 'system' }
+      })
+      // The named session is the newest message-less row, so reuse only lands on the unnamed one
+      // when the name exclusion is actually applied.
+      expect(result.session).toMatchObject({ id: 'unnamed-placeholder', name: '' })
+      expect(result.deletedDuplicateSessionIds).not.toContain('named-keeper')
+      expect(agentSessionService.getById('named-keeper')).toMatchObject({ id: 'named-keeper', name: 'Handoff: Goals' })
+    })
+
     it('creates at most one reusable placeholder for repeated exact targets', async () => {
       const userWorkspace = await createWorkspace('create-reusable-user')
 

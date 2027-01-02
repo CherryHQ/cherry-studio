@@ -18,6 +18,7 @@ import {
 import type { ResourceListRevealRequest } from '@renderer/components/chat/resourceList/base'
 import ConversationCenterState from '@renderer/components/chat/shell/ConversationCenterState'
 import { ConversationGreeting } from '@renderer/components/chat/shell/ConversationGreeting'
+import { ConversationHandoff } from '@renderer/components/chat/shell/ConversationHandoff'
 import { ConversationIdentityCapsule } from '@renderer/components/chat/shell/ConversationIdentityCapsule'
 import ConversationShell from '@renderer/components/chat/shell/ConversationShell'
 import ConversationStageCenter from '@renderer/components/chat/shell/ConversationStageCenter'
@@ -48,12 +49,14 @@ import { ResourceEditDialogEventHost } from '@renderer/components/resourceCatalo
 import { useCache } from '@renderer/data/hooks/useCache'
 import { useUpdateAgent } from '@renderer/hooks/agent/useAgent'
 import { useAgentModelFilter } from '@renderer/hooks/agent/useAgentModelFilter'
+import { useAgentSessionContextUsage } from '@renderer/hooks/agent/useAgentSessionContextUsage'
 import { useAgentWorkspaceProvisioning } from '@renderer/hooks/agent/useAgentWorkspaceProvisioning'
 import { useAgentWorkspaceWarning } from '@renderer/hooks/agent/useAgentWorkspaceWarning'
 import { useLocalAgentSessionInfoSelector } from '@renderer/hooks/agent/useLocalAgentSessionInfo'
 import { useUpdateSession } from '@renderer/hooks/agent/useSession'
 import { useCurrentTabId, useIsActiveTab } from '@renderer/hooks/tab'
 import { useIsMinimalHome, useMinimalHome } from '@renderer/hooks/useMinimalMode'
+import { useDefaultModel } from '@renderer/hooks/useModel'
 import { ipcApi } from '@renderer/ipc'
 import { registerAgentSessionTurnTarget } from '@renderer/services/agentSessionTurnGate'
 import {
@@ -312,6 +315,12 @@ const AgentChat = ({
   const canReviewDiagnosticReport = isSupportAgent || isAssistantAgent
   const isActiveAgentLoading = conversationBootstrap.resources.agentLoading
   const activeModel = conversationBootstrap.resources.model
+  // Local CLI agents have no provider model, so a manual handoff falls back to the user's
+  // configured default chat model, then to the quick-assistant model when no default is set;
+  // otherwise the handoff action stays permanently disabled. The dialog names the model it will
+  // use, so the fallback never sends the transcript to an unnamed provider.
+  const { defaultModel, quickModel } = useDefaultModel()
+  const handoffFallbackModel = defaultModel ?? quickModel
   const isActiveModelLoading = conversationBootstrap.resources.modelLoading
   const { updateSession, reassignSessionAgent } = useUpdateSession()
   const { updateAgent } = useUpdateAgent()
@@ -357,6 +366,7 @@ const AgentChat = ({
       conversationBootstrap.sessionSource === 'pending' ||
       conversationBootstrap.sessionSource === 'none')
   )
+  const handoffUsage = useAgentSessionContextUsage(sessionSnapshot?.id, activeModel)
   const sessionMessagesEnabled = Boolean(sessionSnapshot)
   const runtime = useAgentChatRuntimeState({
     sessionId: sessionSnapshot?.id ?? '',
@@ -858,7 +868,35 @@ const AgentChat = ({
 
   return (
     <>
-      <AgentChatLayout {...layoutProps} />
+      <div className="flex h-full min-h-0 flex-1 flex-col">
+        {runtimeSessionId ? (
+          <ConversationHandoff
+            key={runtimeSessionId}
+            sessionId={runtimeSessionId}
+            modelId={activeModel?.id ?? handoffFallbackModel?.id}
+            modelName={activeModel?.name ?? handoffFallbackModel?.name}
+            modelProviderId={activeModel?.providerId ?? handoffFallbackModel?.providerId}
+            hasMessages={runtimeUiMessages.length > 0}
+            percentage={handoffUsage.percentage}
+            onNewTopic={
+              onCreateEmptySession && sessionSnapshot
+                ? async (payload) => {
+                    const result = await onCreateEmptySession({
+                      agentId: sessionSnapshot.agentId,
+                      workspace:
+                        sessionSnapshot.workspace.type === 'user'
+                          ? { type: 'user', workspaceId: sessionSnapshot.workspace.id }
+                          : { type: 'system' },
+                      handoffDraft: payload?.handoffDraft
+                    })
+                    if (!result) throw new Error('Could not create a new conversation')
+                  }
+                : undefined
+            }
+          />
+        ) : null}
+        <AgentChatLayout {...layoutProps} />
+      </div>
       <ResourceEditDialogEventHost />
     </>
   )
