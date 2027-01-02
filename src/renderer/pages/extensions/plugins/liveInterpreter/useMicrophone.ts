@@ -34,9 +34,10 @@ export interface Microphones {
 }
 
 /** Absent until they are known. `revision` says when to look again, because permission brings the names. */
-export function useMicrophones(revision?: unknown): Microphones | undefined {
+export function useMicrophones(revision?: unknown, enabled = true): Microphones | undefined {
   const [microphones, setMicrophones] = useState<Microphones>()
   useEffect(() => {
+    if (!enabled) return
     let latest = 0
     const refresh = () => {
       const query = ++latest
@@ -50,8 +51,8 @@ export function useMicrophones(revision?: unknown): Microphones | undefined {
       latest = -1
       unsubscribe()
     }
-  }, [revision])
-  return microphones
+  }, [revision, enabled])
+  return enabled ? microphones : undefined
 }
 
 export interface SoundLevel {

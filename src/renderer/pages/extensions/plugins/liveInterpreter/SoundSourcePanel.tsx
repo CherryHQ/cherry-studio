@@ -1,5 +1,4 @@
-import { LoaderCircle, Mic, MonitorSpeaker, UsersRound } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { LoaderCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@cherrystudio/ui'
@@ -8,16 +7,16 @@ import type { InterpretationSystemSoundState } from '@shared/ai/interpretation'
 import type { InterpretationAudioSource } from '@shared/data/preference/preferenceTypes'
 
 import { LevelMeter } from './LevelMeter'
-import { Segments, SettingPanel } from './Setting'
+import { Segments, Setting } from './Setting'
 import { SourceProblem, SourceStatus } from './SourceStatus'
 import { SystemSettingsButton } from './SystemSettingsButton'
 import { type SoundSource, useSystemSoundCheck } from './useSoundSource'
 
 const SOURCES = [
-  { value: 'microphone', icon: Mic, label: 'settings.voice.microphone.label' },
-  { value: 'system', icon: MonitorSpeaker, label: 'interpretation.settings.source_system' },
-  { value: 'both', icon: UsersRound, label: 'interpretation.settings.source_both' }
-] as const satisfies readonly { value: InterpretationAudioSource; icon: typeof Mic; label: string }[]
+  { value: 'microphone', label: 'settings.voice.microphone.label' },
+  { value: 'system', label: 'interpretation.settings.source_system' },
+  { value: 'both', label: 'interpretation.settings.source_both' }
+] as const satisfies readonly { value: InterpretationAudioSource; label: string }[]
 
 interface Props {
   readonly sound: SoundSource
@@ -25,42 +24,33 @@ interface Props {
   readonly level: number
   /** Frees the microphone, because nothing can be checked while a test uses it. */
   readonly endTest: () => Promise<void>
-  readonly children?: ReactNode
 }
 
 /** The microphone, what the computer plays, or both, and whether the system allows the computer's sound. */
-export function SoundSourcePanel({ sound, system, level, endTest, children }: Props) {
+export function SoundSourcePanel({ sound, system, level, endTest }: Props) {
   const { t } = useTranslation()
   const check = useSystemSoundCheck(sound, endTest)
   const title = t('interpretation.settings.sound_source')
 
   return (
-    <SettingPanel
-      title={title}
-      hint={t('interpretation.settings.sound_source_hint')}
-      onReset={sound.source === 'microphone' ? undefined : () => check.choose('microphone')}>
-      <Segments<InterpretationAudioSource>
-        wide
-        aria-label={title}
-        value={sound.source}
-        options={SOURCES.map(({ value, icon: Icon, label }) => ({
-          value,
-          disabled: value !== 'microphone' && !system.supported,
-          label: (
-            <>
-              <Icon aria-hidden className="size-3.5 shrink-0 @max-md/settings:hidden" />
-              {t(label)}
-            </>
-          )
-        }))}
-        onValueChange={check.choose}
-      />
-      <div className="mt-3 space-y-2 empty:hidden">
+    <>
+      <Setting label={title} onReset={sound.source === 'microphone' ? undefined : () => check.choose('microphone')}>
+        <Segments<InterpretationAudioSource>
+          aria-label={title}
+          value={sound.source}
+          options={SOURCES.map(({ value, label }) => ({
+            value,
+            disabled: value !== 'microphone' && !system.supported,
+            label: t(label)
+          }))}
+          onValueChange={check.choose}
+        />
+      </Setting>
+      <div className="space-y-1 empty:hidden">
         <SystemSoundStatus uses={sound.usesSystem} system={system} level={level} check={check} />
         {check.active && <SourceStatus>{t('interpretation.settings.source_next_start')}</SourceStatus>}
       </div>
-      {children}
-    </SettingPanel>
+    </>
   )
 }
 
