@@ -21,9 +21,13 @@ export function findAgentSlashCommand<T>(
   name: string,
   commandName: (command: NoInfer<T>) => string
 ): T | undefined {
+  // The inline handoff guard already reads `/CLEAR` as `/clear`, so the session layer must resolve the same
+  // command for the same text. Otherwise the runtime clears the native thread while the desktop keeps its old
+  // execution context, and a reconnect can resume the thread the user believed was reset.
+  const spelling = name.toLowerCase()
   return (
-    commands?.find((command) => commandName(command) === name) ??
-    commands?.find((command) => command.aliases?.includes(name))
+    commands?.find((command) => commandName(command).toLowerCase() === spelling) ??
+    commands?.find((command) => command.aliases?.some((alias) => alias.toLowerCase() === spelling))
   )
 }
 
