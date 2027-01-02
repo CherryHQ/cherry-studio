@@ -586,8 +586,10 @@ export const aiHandlers: IpcHandlersFor<typeof aiRequestSchemas> = {
     application.get('AgentWorkspaceStorageService').getWorkspaceCreateDefaults(),
   'ai.agent.workspace.create_empty': (input) =>
     application.get('AgentWorkspaceStorageService').createEmptyWorkspace(input),
-  'ai.agent.workspace.delete': ({ workspaceId }) =>
-    application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
+  'ai.agent.workspace.delete': ({ workspaceId }, { senderId }) =>
+    senderId != null
+      ? application.get('AgentLifecycleService').deleteWorkspace(workspaceId, { targetWindowId: senderId })
+      : application.get('AgentLifecycleService').deleteWorkspace(workspaceId),
 
   'ai.agent.session.edit_target': ({ sessionId, messageId }) =>
     exposeAiStreamAdmission(() => application.get('AgentSessionRuntimeService').getEditTarget(sessionId, messageId)),

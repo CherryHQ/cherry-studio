@@ -1931,12 +1931,9 @@
   "common.you": "Tu",
   "conversation.delete_permanently.attachments": "Gli allegati usati solo qui verranno ripuliti in seguito. I file nella libreria file vengono conservati.",
   "conversation.delete_permanently.derived_workspace.in_use": "Altre conversazioni usano ancora questa copia isolata, quindi viene mantenuta.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Impossibile ispezionare questa copia isolata, pertanto verrà mantenuta in {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "La copia isolata resta in {{path}}. Cherry Studio smette di monitorarla.",
   "conversation.delete_permanently.derived_workspace.release_failed": "La conversazione è stata eliminata, ma non è stato possibile rimuovere la copia isolata.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "La conversazione è stata eliminata, ma nella copia isolata sono state trovate nuove modifiche non salvate, quindi è stata mantenuta.",
   "conversation.delete_permanently.derived_workspace.remove": "Rimuovi anche la copia isolata",
-  "conversation.delete_permanently.derived_workspace.risks": "Rimuoverla può causare la perdita di lavoro:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Il plugin che ha creato questa copia isolata è disattivato. La copia resta in {{path}}.",
   "conversation.delete_permanently.session_scope": "Questa conversazione, tutti i suoi messaggi e le sue sottoconversazioni verranno eliminati definitivamente. Questa operazione non può essere annullata.",
   "conversation.delete_permanently.system_workspace": "Anche la sua cartella di lavoro verrà eliminata dal disco. I file al suo interno non potranno essere recuperati.",
@@ -8495,5 +8492,12 @@
   "webview.tabs.empty": "Apri una pagina web in questa conversazione",
   "webview.tabs.label": "Schede del browser",
   "webview.tabs.new": "Nuova scheda",
-  "webview.tabs.view": "Mostra"
+  "webview.tabs.view": "Mostra",
+  "workspace_environment.cleanup.delete_anyway": "Elimina comunque",
+  "workspace_environment.cleanup.deleted": "Spazio di lavoro \"{{name}}\" rimosso",
+  "workspace_environment.cleanup.deleting": "Rimozione dello spazio di lavoro \"{{name}}\"…",
+  "workspace_environment.cleanup.failed_title": "Impossibile rimuovere lo spazio di lavoro \"{{name}}\"",
+  "workspace_environment.cleanup.force_delete_failed": "Rimozione dello spazio di lavoro \"{{name}}\" non riuscita",
+  "workspace_environment.cleanup.timeout": "Timeout durante il controllo o la rimozione dell’ambiente dello spazio di lavoro.",
+  "workspace_environment.cleanup.unknown_error": "Pulizia non riuscita a causa di un errore imprevisto."
 }

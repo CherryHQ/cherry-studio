@@ -1931,12 +1931,9 @@
   "common.you": "You",
   "conversation.delete_permanently.attachments": "Attachments used only here are cleaned up afterwards. Files in the file library are kept.",
   "conversation.delete_permanently.derived_workspace.in_use": "Other conversations still use this isolated copy, so it is kept.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Could not inspect this isolated copy, so it will be kept at {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "The isolated copy stays at {{path}}. Cherry Studio stops tracking it.",
   "conversation.delete_permanently.derived_workspace.release_failed": "The conversation was deleted, but the isolated copy could not be removed.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "The conversation was deleted, but new unsaved changes were found in the isolated copy, so it was kept.",
   "conversation.delete_permanently.derived_workspace.remove": "Also remove the isolated copy",
-  "conversation.delete_permanently.derived_workspace.risks": "Removing it may lose work:",
   "conversation.delete_permanently.derived_workspace.unavailable": "The plugin that created this isolated copy is off. The copy stays at {{path}}.",
   "conversation.delete_permanently.session_scope": "This conversation, all of its messages, and its sub-conversations will be permanently deleted. This can't be undone.",
   "conversation.delete_permanently.system_workspace": "Its working folder will also be deleted from disk. Files in it can't be recovered.",
@@ -8494,5 +8491,12 @@
   "webview.tabs.empty": "Open a web page in this conversation",
   "webview.tabs.label": "Browser tabs",
   "webview.tabs.new": "New tab",
-  "webview.tabs.view": "View"
+  "webview.tabs.view": "View",
+  "workspace_environment.cleanup.delete_anyway": "Delete anyway",
+  "workspace_environment.cleanup.deleted": "Removed workspace \"{{name}}\"",
+  "workspace_environment.cleanup.deleting": "Removing workspace \"{{name}}\"…",
+  "workspace_environment.cleanup.failed_title": "Could not remove workspace \"{{name}}\"",
+  "workspace_environment.cleanup.force_delete_failed": "Failed to remove workspace \"{{name}}\"",
+  "workspace_environment.cleanup.timeout": "Timed out while checking or removing the workspace environment.",
+  "workspace_environment.cleanup.unknown_error": "Cleanup failed due to an unexpected error."
 }

@@ -1934,12 +1934,9 @@
   "common.you": "Tu",
   "conversation.delete_permanently.attachments": "Atașamentele folosite doar aici vor fi curățate ulterior. Fișierele din biblioteca de fișiere sunt păstrate.",
   "conversation.delete_permanently.derived_workspace.in_use": "Alte conversații folosesc încă această copie izolată, deci este păstrată.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Această copie izolată nu a putut fi inspectată, așa că va fi păstrată în {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "Copia izolată rămâne în {{path}}. Cherry Studio nu o mai urmărește.",
   "conversation.delete_permanently.derived_workspace.release_failed": "Conversația a fost ștearsă, dar copia izolată nu a putut fi eliminată.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "Conversația a fost ștearsă, dar au fost găsite modificări noi nesalvate în copia izolată, așa că a fost păstrată.",
   "conversation.delete_permanently.derived_workspace.remove": "Elimină și copia izolată",
-  "conversation.delete_permanently.derived_workspace.risks": "Eliminarea ei poate duce la pierderea muncii:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Pluginul care a creat această copie izolată este dezactivat. Copia rămâne în {{path}}.",
   "conversation.delete_permanently.session_scope": "Această conversație, toate mesajele sale și subconversațiile sale vor fi șterse definitiv. Această acțiune nu poate fi anulată.",
   "conversation.delete_permanently.system_workspace": "Folderul de lucru asociat va fi, de asemenea, șters de pe disc. Fișierele din el nu vor putea fi recuperate.",
@@ -8500,5 +8497,12 @@
   "webview.tabs.empty": "Deschide o pagină web în această conversație",
   "webview.tabs.label": "Filele browserului",
   "webview.tabs.new": "Filă nouă",
-  "webview.tabs.view": "Afișează"
+  "webview.tabs.view": "Afișează",
+  "workspace_environment.cleanup.delete_anyway": "Șterge oricum",
+  "workspace_environment.cleanup.deleted": "Spațiul de lucru „{{name}}” a fost eliminat",
+  "workspace_environment.cleanup.deleting": "Se elimină spațiul de lucru „{{name}}”…",
+  "workspace_environment.cleanup.failed_title": "Nu s-a putut elimina spațiul de lucru „{{name}}”",
+  "workspace_environment.cleanup.force_delete_failed": "Eliminarea spațiului de lucru „{{name}}” a eșuat",
+  "workspace_environment.cleanup.timeout": "A expirat timpul de așteptare la verificarea sau eliminarea mediului spațiului de lucru.",
+  "workspace_environment.cleanup.unknown_error": "Curățarea a eșuat din cauza unei erori neașteptate."
 }

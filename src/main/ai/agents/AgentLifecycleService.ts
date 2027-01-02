@@ -42,6 +42,7 @@ import {
   type ReuseOrCreateAgentSessionDto
 } from '@shared/data/api/schemas/agentSessions'
 import { AGENT_WORKSPACE_TYPE, type AgentSessionWorkspaceSource } from '@shared/data/api/schemas/agentWorkspaces'
+import type { WindowId } from '@shared/ipc/types'
 import { KeyedMutex } from '@shared/utils/async'
 
 import { removeSessionSkillMounts } from '../runtime/localAgentSkillMount'
@@ -534,8 +535,10 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
-  deleteWorkspace(workspaceId: string) {
-    return this.runOperation('delete-workspace:' + workspaceId, () => this.deleteWorkspaceInternal(workspaceId))
+  deleteWorkspace(workspaceId: string, options?: { readonly targetWindowId?: WindowId | null }) {
+    return this.runOperation('delete-workspace:' + workspaceId, () =>
+      this.deleteWorkspaceInternal(workspaceId, options)
+    )
   }
 
   reuseOrCreateSession(input: ReuseOrCreateAgentSessionDto) {
@@ -1170,7 +1173,10 @@ export class AgentLifecycleService extends BaseService {
     )
   }
 
-  private async deleteWorkspaceInternal(workspaceId: string): Promise<{ deletedIds: string[] }> {
+  private async deleteWorkspaceInternal(
+    workspaceId: string,
+    options?: { readonly targetWindowId?: WindowId | null }
+  ): Promise<{ deletedIds: string[] }> {
     return this.withStableSessions(
       () => agentSessionService.listIdsByWorkspace(workspaceId),
       async () => {
@@ -1180,7 +1186,9 @@ export class AgentLifecycleService extends BaseService {
         const workspaceEnvIds = agentWorkspaceEnvironmentService.listActiveByWorkspace(workspaceId).map((env) => env.id)
         const result = agentSessionService.deleteWorkspaceCascadeWithImpact(workspaceId)
         await this.finishDeletion(result.deletedIds, result.deliveryResults)
-        if (workspaceEnvIds.length > 0) void workspaceEnvironmentService.releaseUnreferenced(workspaceEnvIds)
+        if (workspaceEnvIds.length > 0) {
+          void workspaceEnvironmentService.releaseUnreferenced(workspaceEnvIds, options)
+        }
         return { deletedIds: result.deletedIds }
       },
       true

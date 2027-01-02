@@ -234,6 +234,7 @@ async function clearFetchSource(state: WorktreeState, run: (args: readonly strin
 }
 
 const DELETE_BRANCH_OPTION = 'deleteBranch'
+const FORCE_GIT_TIMEOUT_MS = 15_000
 
 export interface RemoteStartSource {
   readonly remote: string
@@ -890,51 +891,171 @@ export function createWorktreeProvisioner(deps: {
       return { risks, options }
     },
 
-    async release({ path: worktreePath, state, force, options }) {
+    async release({ path: worktreePath, state, force, options }, { signal }) {
       await assertInsideManagedRoot(worktreePath, state)
       const pathState = await inspectPathState(worktreePath)
+      let cachedRepoTarget: 'repoRoot' | 'commonDir' | null | undefined
+      const resolveTarget = async () => {
+        if (cachedRepoTarget !== undefined) return cachedRepoTarget
+        cachedRepoTarget = await resolveRepoRunTarget(state, signal, force ? FORCE_GIT_TIMEOUT_MS : 120_000)
+        return cachedRepoTarget
+      }
+
       if (pathState === 'inaccessible') {
         throw new Error(`Worktree path is inaccessible; refusing to prune registration: ${worktreePath}`)
-      }
-      if (pathState === 'directory') {
-        await runInRepo(state, ['worktree', 'remove', ...(force ? ['--force'] : []), worktreePath])
+      } else if (pathState === 'directory') {
+        if (force) {
+          try {
+            const target = await resolveTarget()
+            if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+            await runInRepoTarget(
+              state,
+              target,
+              ['worktree', 'remove', '--force', '--force', worktreePath],
+              signal,
+              FORCE_GIT_TIMEOUT_MS
+            )
+          } catch (error) {
+            if (signal.aborted) throw error
+            const verifiedWorktree = await isOwnedRegisteredWorktree(worktreePath, state.commonDir)
+            if (!verifiedWorktree) {
+              logger.warn('Refusing direct fallback removal because directory is not the registered worktree', {
+                worktreePath,
+                error
+              })
+              throw error
+            }
+            logger.warn('git worktree remove --force failed; falling back to direct removal', {
+              worktreePath,
+              error
+            })
+            await rm(worktreePath, { recursive: true, force: true })
+            await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath, undefined, { force: true }).catch(
+              (adminError: unknown) => {
+                logger.warn('Failed to remove worktree admin dir during forced fallback', {
+                  worktreePath,
+                  error: adminError
+                })
+              }
+            )
+          }
+        } else {
+          const target = await resolveTarget()
+          if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+          await runInRepoTarget(state, target, ['worktree', 'remove', worktreePath], signal)
+        }
       } else {
-        await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
+        if (force) {
+          await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath, undefined, { force: true }).catch(
+            (error: unknown) => {
+              logger.warn('Failed to remove worktree admin dir during forced release', { worktreePath, error })
+            }
+          )
+        } else {
+          await removeRegisteredWorktreeAdminDir(state.commonDir, worktreePath)
+        }
       }
       if (await isDirectory(worktreePath)) {
         throw new Error(`Worktree directory still exists after release: ${worktreePath}`)
       }
-      if (options[DELETE_BRANCH_OPTION] && state.branchCreatedByCherry) {
-        const branchExists = await runInRepoSucceeds(state, [
-          'show-ref',
-          '--verify',
-          '--quiet',
-          `refs/heads/${state.branch}`
-        ])
-        if (branchExists) {
-          const runRepoGit = (args: readonly string[]) => runInRepo(state, args)
-          const runRepoGitSucceeds = (args: readonly string[]) => runInRepoSucceeds(state, args)
-          const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
-            runRepoGit,
-            runRepoGitSucceeds,
-            state.baseRef,
-            state.branch
-          )
-          const reachableFromRetained = await isCommitReachableFromRetainedRef(
-            runRepoGit,
-            runRepoGitSucceeds,
-            `refs/heads/${state.branch}`,
-            state.branch,
-            retainedBaseRef,
-            `${state.branch}@{upstream}`
-          )
-          try {
-            await runInRepo(state, ['branch', force || reachableFromRetained ? '-D' : '-d', state.branch])
-          } catch (error) {
-            logger.warn('Failed to delete the worktree branch', { branch: state.branch, error })
-            throw new Error(`Worktree removed, but failed to delete branch "${state.branch}": ${errorMessage(error)}`, {
-              cause: error
+      const explicitDeleteBranch = options[DELETE_BRANCH_OPTION]
+      let branchDeletionMode: 'none' | 'safe-only' | 'force' = 'none'
+      if (state.branchCreatedByCherry) {
+        if (explicitDeleteBranch !== undefined) {
+          branchDeletionMode = explicitDeleteBranch ? (force ? 'force' : 'safe-only') : 'none'
+        } else if (force) {
+          const branchDefault = (await loadSettings()).worktreeDeleteBranchDefault
+          branchDeletionMode =
+            branchDefault === 'always' ? 'force' : branchDefault === 'when-safe' ? 'safe-only' : 'none'
+        }
+      }
+      if (branchDeletionMode !== 'none') {
+        let target: 'repoRoot' | 'commonDir' | null = null
+        try {
+          target = await resolveTarget()
+        } catch (error) {
+          if (!force || signal.aborted) throw error
+          logger.warn('Skipping forced branch deletion because repository target could not be resolved', {
+            branch: state.branch,
+            error
+          })
+        }
+        if (!target) {
+          if (!force) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
+        } else {
+          const timeoutMs = force ? FORCE_GIT_TIMEOUT_MS : 120_000
+          const runRepoGit = (args: readonly string[]) => runInRepoTarget(state, target, args, signal, timeoutMs)
+          const runRepoGitSucceeds = (args: readonly string[]) =>
+            runInRepoTargetSucceeds(state, target, args, signal, timeoutMs)
+          const branchExists = await runRepoGitSucceeds([
+            'show-ref',
+            '--verify',
+            '--quiet',
+            `refs/heads/${state.branch}`
+          ]).catch((error: unknown) => {
+            if (!force || signal.aborted) throw error
+            logger.warn('Failed to check worktree branch existence during forced release', {
+              branch: state.branch,
+              error
             })
+            return false
+          })
+          if (branchExists) {
+            if (branchDeletionMode === 'force') {
+              try {
+                await runRepoGit(['branch', '-D', state.branch])
+              } catch (error) {
+                if (signal.aborted) throw error
+                logger.warn('Failed to force-delete the worktree branch', { branch: state.branch, error })
+              }
+            } else {
+              const retainedBaseRef = await resolveRetainedBranchOrRemoteRef(
+                runRepoGit,
+                runRepoGitSucceeds,
+                state.baseRef,
+                state.branch
+              ).catch((error: unknown) => {
+                if (!force || signal.aborted) throw error
+                return null
+              })
+              const reachableFromRetained = await isCommitReachableFromRetainedRef(
+                runRepoGit,
+                runRepoGitSucceeds,
+                `refs/heads/${state.branch}`,
+                state.branch,
+                retainedBaseRef,
+                `${state.branch}@{upstream}`
+              ).catch((error: unknown) => {
+                if (!force || signal.aborted) throw error
+                return false
+              })
+              if (force) {
+                // Under `when-safe` with omitted options, retain branches that hold unmerged commits.
+                if (reachableFromRetained) {
+                  try {
+                    await runRepoGit(['branch', '-D', state.branch])
+                  } catch (error) {
+                    if (signal.aborted) throw error
+                    logger.warn('Failed to delete safe worktree branch during forced release', {
+                      branch: state.branch,
+                      error
+                    })
+                  }
+                }
+              } else {
+                try {
+                  await runRepoGit(['branch', reachableFromRetained ? '-D' : '-d', state.branch])
+                } catch (error) {
+                  logger.warn('Failed to delete the worktree branch', { branch: state.branch, error })
+                  throw new Error(
+                    `Worktree removed, but failed to delete branch "${state.branch}": ${errorMessage(error)}`,
+                    {
+                      cause: error
+                    }
+                  )
+                }
+              }
+            }
           }
         }
       }
@@ -962,12 +1083,13 @@ export function createWorktreeProvisioner(deps: {
   /** Resolves whether commands can run in `state.repoRoot` (verified against `state.commonDir`) or must fall back to `state.commonDir`. */
   async function resolveRepoRunTarget(
     state: WorktreeState,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timeoutMs = 120_000
   ): Promise<'repoRoot' | 'commonDir' | null> {
     if (await isDirectory(state.repoRoot)) {
       try {
         const rawCommonDir = (
-          await git.run(['rev-parse', '--git-common-dir'], { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
+          await git.run(['rev-parse', '--git-common-dir'], { cwd: state.repoRoot, signal, timeoutMs })
         ).replace(/\r?\n$/, '')
         if (rawCommonDir) {
           const [actualCommonDir, expectedCommonDir] = await Promise.all([
@@ -988,20 +1110,22 @@ export function createWorktreeProvisioner(deps: {
     state: WorktreeState,
     target: 'repoRoot' | 'commonDir',
     args: readonly string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timeoutMs = 120_000
   ): Promise<string> {
-    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs: 120_000 })
-    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs: 120_000 })
+    if (target === 'repoRoot') return git.run(args, { cwd: state.repoRoot, signal, timeoutMs })
+    return git.run([`--git-dir=${state.commonDir}`, ...args], { cwd: state.commonDir, signal, timeoutMs })
   }
 
   async function runInRepoTargetSucceeds(
     state: WorktreeState,
     target: 'repoRoot' | 'commonDir',
     args: readonly string[],
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timeoutMs = 120_000
   ): Promise<boolean> {
     try {
-      await runInRepoTarget(state, target, args, signal)
+      await runInRepoTarget(state, target, args, signal, timeoutMs)
       return true
     } catch (error) {
       if (error instanceof GitCommandError && error.exitCode !== null) return false
@@ -1014,20 +1138,6 @@ export function createWorktreeProvisioner(deps: {
     const target = await resolveRepoRunTarget(state, signal)
     if (!target) throw new Error(`Shared Git directory not found: ${state.commonDir}`)
     return runInRepoTarget(state, target, args, signal)
-  }
-
-  async function runInRepoSucceeds(
-    state: WorktreeState,
-    args: readonly string[],
-    signal?: AbortSignal
-  ): Promise<boolean> {
-    try {
-      await runInRepo(state, args, signal)
-      return true
-    } catch (error) {
-      if (error instanceof GitCommandError && error.exitCode !== null) return false
-      throw error
-    }
   }
 }
 
@@ -1529,14 +1639,54 @@ async function findRegisteredWorktreeAdminDirs(
   return matches
 }
 
-/** Removes unlocked `.git/worktrees/<name>` entries targeting `worktreePath`, preserving locked registrations and disconnected siblings. */
+/**
+ * Proves bidirectionally that `worktreePath` is still the linked worktree
+ * registered under `commonDir`: `<worktreePath>/.git` must be a regular file
+ * pointing to a registered `<commonDir>/worktrees/<name>` whose `gitdir` points
+ * back to `<worktreePath>/.git`.
+ */
+async function isOwnedRegisteredWorktree(worktreePath: string, commonDir: string): Promise<boolean> {
+  const dotGitPath = path.join(worktreePath, '.git')
+  let stats
+  try {
+    stats = await lstat(dotGitPath)
+  } catch {
+    return false
+  }
+  if (!stats.isFile()) return false
+  const raw = await readFile(dotGitPath, 'utf8').catch(() => '')
+  if (!raw.startsWith('gitdir:')) return false
+  const target = raw
+    .slice('gitdir:'.length)
+    .replace(/^[ \t]+/, '')
+    .replace(/\r?\n$/, '')
+  if (!target) return false
+  const resolvedGitdir = path.isAbsolute(target) ? target : path.resolve(worktreePath, target)
+  const canonicalGitdir = await canonicalizePath(resolvedGitdir)
+  const canonicalWorktreesRoot = await canonicalizePath(path.join(commonDir, 'worktrees'))
+  if (!(await isInside(canonicalWorktreesRoot, canonicalGitdir))) return false
+  let matches: RegisteredWorktreeAdmin[]
+  try {
+    matches = await findRegisteredWorktreeAdminDirs(commonDir, [worktreePath])
+  } catch {
+    return false
+  }
+  for (const match of matches) {
+    const canonicalAdmin = await canonicalizePath(match.adminDir)
+    if (path.relative(canonicalAdmin, canonicalGitdir) === '') return true
+  }
+  return false
+}
+
+/** Removes `.git/worktrees/<name>` entries targeting `worktreePath`, preserving locked registrations unless forced. */
 async function removeRegisteredWorktreeAdminDir(
   commonDir: string,
   worktreePath: string,
-  expectedBranch?: string
+  expectedBranch?: string,
+  options?: { readonly force?: boolean }
 ): Promise<void> {
   const matches = await findRegisteredWorktreeAdminDirs(commonDir, [worktreePath])
-  if (matches.some((entry) => entry.isLocked)) {
+  if (!options?.force && matches.some((entry) => entry.isLocked)) {
     throw new Error(`Worktree is locked and cannot be removed: ${worktreePath}`)
   }
   for (const match of matches) {

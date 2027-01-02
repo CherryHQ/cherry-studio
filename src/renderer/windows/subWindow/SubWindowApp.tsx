@@ -19,6 +19,7 @@ import { VoicePlaybackHost } from '@renderer/components/VoicePlaybackHost'
 import { WindowFatalFallback } from '@renderer/components/WindowFatalFallback'
 import { useAutoReadPreferenceSync } from '@renderer/hooks/useAutoReadPreferenceSync'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import { useWorkspaceEnvironmentCleanupNotification } from '@renderer/hooks/useWorkspaceEnvironmentCleanupNotification'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { SubWindowAppShell } from '@renderer/windows/subWindow/SubWindowAppShell'
 import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery'
@@ -30,6 +31,7 @@ import { WindowFileEditRecovery } from '@renderer/windows/WindowFileEditRecovery
 function SubWindowRuntime(): null {
   useWindowRuntime()
   useAutoReadPreferenceSync()
+  useWorkspaceEnvironmentCleanupNotification()
 
   // Same route tree as main, so topic/message exports run here too — register the
   // image-mode popup behind the services seam like MainApp does.

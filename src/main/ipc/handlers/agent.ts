@@ -271,8 +271,13 @@ export const agentHandlers: IpcHandlersFor<typeof agentRequestSchemas> = {
   'agent.workspace.environment.cancel': async ({ operationId }) => ({
     cancelled: workspaceEnvironmentService.cancel(operationId)
   }),
+  'agent.workspace.environment.get_release_state': async ({ environmentId, excludeSessionId }) =>
+    workspaceEnvironmentService.getReleaseState(environmentId, excludeSessionId),
   'agent.workspace.environment.inspect_release': ({ environmentId, excludeSessionId }) =>
     workspaceEnvironmentService.inspectRelease(environmentId, excludeSessionId),
+  'agent.workspace.environment.release_async': async ({ environmentId }, { senderId }) => {
+    workspaceEnvironmentService.scheduleRelease(environmentId, { targetWindowId: senderId })
+  },
   'agent.workspace.environment.release': ({ environmentId, ...input }) =>
     workspaceEnvironmentService.release(environmentId, input)
 }

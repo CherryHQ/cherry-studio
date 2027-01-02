@@ -1934,12 +1934,9 @@
   "common.you": "Vy",
   "conversation.delete_permanently.attachments": "Přílohy použité pouze zde budou následně vyčištěny. Soubory v knihovně souborů zůstanou zachovány.",
   "conversation.delete_permanently.derived_workspace.in_use": "Jiné konverzace tuto izolovanou kopii stále používají, proto zůstane zachována.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Tuto izolovanou kopii se nepodařilo zkontrolovat, takže zůstane v {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "Izolovaná kopie zůstane v {{path}}. Cherry Studio ji přestane sledovat.",
   "conversation.delete_permanently.derived_workspace.release_failed": "Konverzace byla smazána, ale izolovanou kopii se nepodařilo odebrat.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "Konverzace byla smazána, ale v izolované kopii byly nalezeny nové neuložené změny, takže byla ponechána.",
   "conversation.delete_permanently.derived_workspace.remove": "Odebrat také izolovanou kopii",
-  "conversation.delete_permanently.derived_workspace.risks": "Jejím odebráním můžete přijít o práci:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Plugin, který tuto izolovanou kopii vytvořil, je vypnutý. Kopie zůstane v {{path}}.",
   "conversation.delete_permanently.session_scope": "Tato konverzace, všechny její zprávy a podkonverzace budou trvale smazány. Tuto akci nelze vrátit zpět.",
   "conversation.delete_permanently.system_workspace": "Jeho pracovní složka bude také smazána z disku. Soubory v ní nelze obnovit.",
@@ -8500,5 +8497,12 @@
   "webview.tabs.empty": "Otevřete webovou stránku v této konverzaci",
   "webview.tabs.label": "Karty prohlížeče",
   "webview.tabs.new": "Nová karta",
-  "webview.tabs.view": "Zobrazit"
+  "webview.tabs.view": "Zobrazit",
+  "workspace_environment.cleanup.delete_anyway": "Přesto smazat",
+  "workspace_environment.cleanup.deleted": "Pracovní prostor „{{name}}“ byl odebrán",
+  "workspace_environment.cleanup.deleting": "Odebírání pracovního prostoru „{{name}}“…",
+  "workspace_environment.cleanup.failed_title": "Pracovní prostor „{{name}}“ se nepodařilo odebrat",
+  "workspace_environment.cleanup.force_delete_failed": "Odebrání pracovního prostoru „{{name}}“ selhalo",
+  "workspace_environment.cleanup.timeout": "Vypršel časový limit při kontrole nebo odebírání prostředí pracovního prostoru.",
+  "workspace_environment.cleanup.unknown_error": "Vyčištění selhalo kvůli neočekávané chybě."
 }

@@ -1971,12 +1971,9 @@
   "common.you": "Вы",
   "conversation.delete_permanently.attachments": "Вложения, используемые только здесь, будут очищены позже. Файлы в библиотеке файлов сохранятся.",
   "conversation.delete_permanently.derived_workspace.in_use": "Другие беседы всё ещё используют эту изолированную копию, поэтому она сохраняется.",
-  "conversation.delete_permanently.derived_workspace.inspect_failed": "Не удалось проверить эту изолированную копию, поэтому она будет сохранена в {{path}}.",
   "conversation.delete_permanently.derived_workspace.kept": "Изолированная копия остаётся в {{path}}. Cherry Studio больше не отслеживает её.",
   "conversation.delete_permanently.derived_workspace.release_failed": "Беседа удалена, но изолированную копию удалить не удалось.",
-  "conversation.delete_permanently.derived_workspace.release_risks_changed": "Беседа удалена, но в изолированной копии обнаружены новые несохранённые изменения, поэтому она была сохранена.",
   "conversation.delete_permanently.derived_workspace.remove": "Также удалить изолированную копию",
-  "conversation.delete_permanently.derived_workspace.risks": "При удалении может быть потеряна работа:",
   "conversation.delete_permanently.derived_workspace.unavailable": "Плагин, создавший эту изолированную копию, отключён. Копия остаётся в {{path}}.",
   "conversation.delete_permanently.session_scope": "Эта беседа, все её сообщения и вложенные беседы будут удалены навсегда. Это действие нельзя отменить.",
   "conversation.delete_permanently.system_workspace": "Её рабочая папка также будет удалена с диска. Файлы в ней нельзя будет восстановить.",
@@ -8616,5 +8613,12 @@
   "webview.tabs.empty": "Откройте веб-страницу в этом разговоре",
   "webview.tabs.label": "Вкладки браузера",
   "webview.tabs.new": "Новая вкладка",
-  "webview.tabs.view": "Показать"
+  "webview.tabs.view": "Показать",
+  "workspace_environment.cleanup.delete_anyway": "Удалить всё равно",
+  "workspace_environment.cleanup.deleted": "Рабочая область «{{name}}» удалена",
+  "workspace_environment.cleanup.deleting": "Удаление рабочей области «{{name}}»…",
+  "workspace_environment.cleanup.failed_title": "Не удалось удалить рабочую область «{{name}}»",
+  "workspace_environment.cleanup.force_delete_failed": "Ошибка удаления рабочей области «{{name}}»",
+  "workspace_environment.cleanup.timeout": "Превышено время ожидания проверки или удаления среды рабочей области.",
+  "workspace_environment.cleanup.unknown_error": "Очистка завершилась с непредвиденной ошибкой."
 }

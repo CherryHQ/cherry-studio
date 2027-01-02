@@ -34,6 +34,7 @@ import { useForegroundAnalytics } from '@renderer/hooks/useForegroundAnalytics'
 import { useIsPrivacyUpdateRequired } from '@renderer/hooks/useIsPrivacyUpdateRequired'
 import { useStorageMonitorNotification } from '@renderer/hooks/useStorageMonitorNotification'
 import { useWindowRuntime } from '@renderer/hooks/useWindowRuntime'
+import { useWorkspaceEnvironmentCleanupNotification } from '@renderer/hooks/useWorkspaceEnvironmentCleanupNotification'
 import { ipcApi } from '@renderer/ipc'
 import { registerImageModeChooser } from '@renderer/services/imageExportModeChooser'
 import { getSidebarDefaultLandingUrl } from '@renderer/utils/sidebar'
@@ -119,6 +120,7 @@ function MainWindowRuntime(): null {
   useStorageMonitorNotification()
   useTopicNamingErrorNotification()
   useCherryCloudSubscriptionReminder()
+  useWorkspaceEnvironmentCleanupNotification()
 
   return null
 }

@@ -396,13 +396,24 @@ or pooling its window also cancels the request.
   and leaves it to the user, which also works while the provisioning plugin is
   inactive. Otherwise the provisioner's `release` removes it; without `force`
   the host refuses while `inspectRelease` reports risks.
-- **Bulk purge** paths (`purgeSessions`, retention purge, permanent Agent
-  deletion with its Sessions, and parent `agent_workspace` deletion) then sweep
-  only the environment IDs owned by the deleted Sessions or workspace, releasing
-  those left without Sessions whose provisioner reports no risks and whose
-  directory contains no ordinary workspace. Risky ones stay unreleased on disk.
-  Permanently deleting an active Session skips the sweep: its confirmation
-  dialog asks the user to remove or keep the directory.
+- **Async cleanup & bulk purge** paths (`release_async` after permanent Session
+  deletion, `purgeSessions`, retention purge, permanent Agent deletion with its
+  Sessions, and parent `agent_workspace` deletion) sweep only the environment
+  IDs owned by the deleted Sessions or workspace under a bounded 15 s
+  cancellation budget, running a single `inspectRelease` + `release` pass for
+  unreferenced environments whose directory contains no ordinary workspace.
+  Release and path reservations remain held until the provider settles so an
+  older provider that ignores `ctx.signal` during destructive `release()` cannot
+  race with a competing release. When cleanup is blocked by risks, times out, or
+  throws an error, the environment stays unreleased on disk and main emits
+  `agent.workspace.environment.cleanup_failed` to the originating window (or
+  Main) so the user can force-remove it ("Delete anyway"). Clicking "Delete
+  anyway" revalidates `confirmedRisks` before removal (refreshing the notice if
+  new risks appear, and allowing uninspected forced removal only when
+  explicitly confirmed after an inspection failure). Permanently deleting an
+  active Session uses fast non-VCS eligibility (`get_release_state`) in its
+  confirmation dialog and schedules `release_async` (or `keepFiles: true`)
+  without blocking confirmation on VCS checks.
 
 ## Backup and shutdown
 
