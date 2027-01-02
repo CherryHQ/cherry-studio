@@ -25,10 +25,10 @@ Extend the message preview that already exists in Settings rather than adding a 
 
 Seven independent preferences, all per side where the side matters:
 
-- `chat.message.chrome.avatar.user` and `chat.message.chrome.avatar.assistant` — hiding an avatar removes its reserved space and keeps the rest of the header aligned; the author name is unaffected.
+- `chat.message.chrome.avatar.user` and `chat.message.chrome.avatar.assistant` — tri-state: `null` follows the simplified presentation, `true` shows the avatar, `false` hides it. Hiding an avatar removes its reserved space and keeps the rest of the header aligned; the author name is unaffected.
 - `chat.message.chrome.background.user` and `chat.message.chrome.background.assistant` — tri-state: `null` follows the message style, `true` shows fill, `false` removes it. The default is `null`, so no style change writes a background preference. Plain has no fill; Bubble keeps the user fill. An explicit value wins across style changes and relaunch, and the preview offers a "Use message style" action that saves `null` back.
 - `chat.message.chrome.provider_name` — assistant only, default off. Adds an optional provider label resolved from the reply's saved provider ID; missing metadata renders no label. Author and model labels are unchanged.
-- `chat.message.chrome.timestamp.user` and `chat.message.chrome.timestamp.assistant` — the timestamps already rendered by the header and the footer follow these per side.
+- `chat.message.chrome.timestamp.user` and `chat.message.chrome.timestamp.assistant` — tri-state: `null` follows the simplified presentation, `true` shows the timestamps, `false` hides them. They cover every timestamp the frame renders for that side, wherever the frame puts it.
 
 Precedence, settled here so implementation does not have to guess. The message frame already decides, per message, whether the author line and the header are rendered at all; these preferences sit on top of that decision instead of replacing it:
 
@@ -36,7 +36,7 @@ Precedence, settled here so implementation does not have to guess. The message f
 - Effective header and author visibility, not the saved switch, is the boundary. The frame derives it from the style, the side, multi-select mode, deliveries and grouped replies. Where it keeps a reduced header to tell messages apart — side-by-side replies, grouped replies that still need model identity, deliveries and their badge, multi-select and its checkbox — the elements it keeps go on rendering exactly as they do today, and the avatar and timestamp choices apply to what remains.
 - Timestamps are rendered by the header and, in some styles, by the footer. A timestamp preference covers every timestamp the frame renders for that side, wherever the frame puts it.
 - The simplified presentation is a separate mode, not another state of `show_header`: it suppresses author and model identity regardless of the switch. An explicitly set chrome preference wins over the simplified presentation, and an unset one follows it.
-- The default for every new preference is the value that preserves today's rendering, so a user who changes nothing sees no change under either presentation.
+- The six side-specific choices are tri-state and default to `null`, the value that preserves today's rendering: `null` follows the surface, `true` is an explicit show and `false` an explicit hide. The provider label is a plain boolean that defaults to `false`, because a stored `true` is necessarily explicit. Because an unset choice is stored as `null` rather than as a boolean, a user who changes nothing sees no change under either presentation, and an explicit choice can never be confused with the default.
 
 An explicit user fill uses `--chat-user`. There is no assistant fill token, so implementation may add `--chat-assistant` in the shared product-token registry, theme definitions and variable catalog, defaulting to `var(--chat-user)` in both themes; it must not introduce fill for an unset assistant choice. Both remain overridable by custom CSS. Keep existing DOM hooks stable: CSS can override presentation properties such as fill, but it cannot restore an element a visibility choice does not render, and this Spec does not promise otherwise.
 
