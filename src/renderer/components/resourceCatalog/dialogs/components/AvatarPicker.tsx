@@ -463,7 +463,11 @@ export function AvatarPicker({
                           type="button"
                           aria-label={colorLabel}
                           aria-pressed={isColorSelected}
-                          onClick={() => onPresetSelect(resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, true, colorId)}
+                          onClick={() => {
+                            clearTimeout(commitTimerRef.current)
+                            setDraftColor(undefined)
+                            onPresetSelect(resolvedPreset ?? DEFAULT_CHERRY_IP_OUTFIT, true, colorId)
+                          }}
                           style={{ backgroundColor: colorMeta.swatch }}
                           className={cn(
                             'size-6.5 cursor-pointer rounded-full transition-transform hover:scale-110',
