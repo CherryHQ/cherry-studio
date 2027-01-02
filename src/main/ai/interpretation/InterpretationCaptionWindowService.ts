@@ -17,7 +17,9 @@ import {
   captionBoxWidth,
   captionStripSide,
   defaultCaptionBox,
-  placeCaptionBox
+  minCaptionWidthPercent,
+  placeCaptionBox,
+  pullCaptionBoxSide
 } from '@shared/utils/interpretationCaption'
 
 import { captionStripRoom, captionWindowBounds } from './captionWindowBounds'
@@ -40,6 +42,8 @@ type CaptionView = {
   layout: Layout
   /** Pointer position inside the box while it is pressed. */
   grip?: { readonly x: number; readonly y: number }
+  /** Where the pointer took one side of the box, the box as it was then, and the width since. */
+  pull?: { readonly x: number; readonly from: Rectangle; readonly width?: number }
 }
 
 /**
@@ -91,6 +95,8 @@ export class InterpretationCaptionWindowService extends BaseService {
     const view = this.viewOf(senderId)
     if (!view) return null
     view.layout = layout
+    // The card of a session that has ended has no sides to pull.
+    if (layout.width !== undefined) view.pull = undefined
     return this.place(view)
   }
 
@@ -112,6 +118,38 @@ export class InterpretationCaptionWindowService extends BaseService {
       view.window.setBounds({ ...bounds, x: bounds.x + box.x - view.box.x, y: bounds.y + box.y - view.box.y })
       view.box = box
     }
+  }
+
+  async dragSide(
+    senderId: string | null,
+    { side, step }: InputFor<'ai.interpretation.caption_window.drag_side'>
+  ): Promise<void> {
+    const view = this.viewOf(senderId)
+    if (!view) return
+    const { x } = screen.getCursorScreenPoint()
+    const { pull } = view
+    view.pull = step === 'start' ? { x, from: view.box } : undefined
+    if (!pull || step === 'start' || step === 'cancel') return
+    const { workArea } = screen.getDisplayMatching(pull.from)
+    const { box, width } = pullCaptionBoxSide(pull.from, side, x - pull.x, workArea)
+    if (step === 'end') {
+      await this.setPlace({ box, width })
+      return
+    }
+    view.pull = { ...pull, width }
+    if (width === pull.width) return
+    view.window.setBounds({ ...view.window.getBounds(), x: box.x, width: box.width })
+    view.box = box
+  }
+
+  async widenBy(
+    senderId: string | null,
+    percent: InputFor<'ai.interpretation.caption_window.widen_by'>
+  ): Promise<void> {
+    const view = this.viewOf(senderId)
+    if (!view) return
+    const { workArea } = screen.getDisplayMatching(view.box)
+    await this.setPlace(pullCaptionBoxSide(view.box, 'right', (workArea.width * percent) / 100, workArea))
   }
 
   moveBy(senderId: string | null, offset: InputFor<'ai.interpretation.caption_window.move_by'>): void {
@@ -213,11 +251,13 @@ export class InterpretationCaptionWindowService extends BaseService {
   private place(view: CaptionView): CaptionWindowPlacement {
     const { layout, window } = view
     // While someone drags the captions, they belong where the pointer has them.
-    const anchor = view.grip ? view.box : view.anchor
+    const anchor = view.grip || view.pull ? view.box : view.anchor
     const { workArea } = screen.getDisplayMatching(anchor)
     const zoom = window.webContents.getZoomFactor()
     const width =
-      layout.width === undefined ? captionBoxWidth(workArea, this.chosenWidth()) : Math.ceil(layout.width * zoom)
+      layout.width === undefined
+        ? captionBoxWidth(workArea, view.pull?.width ?? this.chosenWidth())
+        : Math.ceil(layout.width * zoom)
     const stripSide = captionStripSide(anchor, workArea)
     view.box = placeCaptionBox(anchor, { width, height: Math.ceil(layout.height * zoom) }, workArea)
     // Beyond the work area the system may move the window, and the captions with it.
@@ -226,7 +266,9 @@ export class InterpretationCaptionWindowService extends BaseService {
     return {
       stripSide,
       stripHeight: Math.floor(stripHeight / zoom),
-      maxCaptionHeight: Math.floor(captionBoxMaxHeight(workArea) / zoom)
+      maxCaptionHeight: Math.floor(captionBoxMaxHeight(workArea) / zoom),
+      widthPercent: Math.round((view.box.width / workArea.width) * 100),
+      minWidthPercent: minCaptionWidthPercent(workArea)
     }
   }
 

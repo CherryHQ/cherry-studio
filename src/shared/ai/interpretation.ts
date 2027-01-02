@@ -213,6 +213,10 @@ export interface CaptionWindowPlacement {
   /** Less than asked for when the display has no more room on that side. */
   readonly stripHeight: number
   readonly maxCaptionHeight: number
+  /** How wide the captions are, in percent of the display. */
+  readonly widthPercent: number
+  /** The smallest width the user can choose on this display. */
+  readonly minWidthPercent: number
 }
 
 /** Everything published up to `sequence`. Apply only events with a higher sequence on top of it. */
