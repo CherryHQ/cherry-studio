@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { projectPiToolCall } from '@cherrystudio/agent-runtime-pi-durable/tools'
 import { DiffLane, getCanonicalDiffBlocks } from '@renderer/services/agentDiff'
 import { getEditLineStats } from '@renderer/utils/diffStats'
 import { PartOverrides, type MessagePartRows } from '@renderer/utils/message/messagePartRows'
@@ -1158,5 +1159,38 @@ describe('buildAgentSessionTurnDiffModel', () => {
       ['.context/cherry-electron-dev/inspect.mjs', 'notes.tmp', 'keep.log', 'drop.log', 'src/app.ts']
     )
     expect([...ignored].sort()).toEqual(['.context/cherry-electron-dev/inspect.mjs', 'drop.log', 'notes.tmp'])
+  })
+
+  it('includes aliased Pi edit and write calls in the turn diff when projected through projectPiToolCall', () => {
+    const editInput = { filename: 'sample.ts', old_string: 'old', new_string: 'new' }
+    const editOutput = { details: { patch: '@@ -1,1 +1,1 @@\n-old\n+new\n' } }
+    const writeInput = { filePath: 'created.ts', contents: 'hello\n' }
+    const editPart = makeToolPart({
+      toolCallId: 'pi-edit-alias',
+      toolName: 'edit',
+      input: editInput,
+      output: editOutput,
+      canonicalTool: projectPiToolCall('edit', editInput, editOutput)
+    })
+    const writePart = makeToolPart({
+      toolCallId: 'pi-write-alias',
+      toolName: 'write',
+      input: writeInput,
+      output: 'Wrote created.ts (1 line, 6 bytes).',
+      canonicalTool: projectPiToolCall('write', writeInput, 'Wrote created.ts (1 line, 6 bytes).')
+    })
+
+    const message = makeMessage('m1', 'assistant', [editPart, writePart])
+    const index = new SessionChangeIndex()
+    const model = index.reconcile([message], {})
+    expect(model.sessionFiles.map((file) => file.path).sort()).toEqual(['created.ts', 'sample.ts'])
+    expect(model.sessionFiles.find((file) => file.path === 'sample.ts')).toMatchObject({
+      path: 'sample.ts',
+      additions: 1,
+      deletions: 1
+    })
+    expect(index.getToolChanges('pi-edit-alias')?.[0]?.hunks).toEqual([
+      expect.objectContaining({ oldString: 'old', newString: 'new' })
+    ])
   })
 })

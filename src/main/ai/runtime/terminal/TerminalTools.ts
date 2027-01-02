@@ -22,6 +22,7 @@ import {
 import type { TerminalLease, TerminalResourceRef } from '@main/services/terminal/TerminalService'
 import { autoDiscoverGitBash, findExecutableInEnv } from '@main/utils/commandResolver'
 
+import { observePiShellStreamChunk } from '../piDurable/piCodingToolWrappers'
 import { loadPiSdk } from '../piDurable/piSdk'
 import { ShellOutput } from './ShellOutput'
 
@@ -558,7 +559,10 @@ export class TerminalTools {
     Result<ShellExecResult | { status: 'running'; executionId: string; outputCursor: number }, ExecutionError>
   > {
     const { ok, err, ExecutionError } = await import('@earendil-works/pi-durable/env')
-    const output = new ShellOutput(options?.spill, (text, stream) => options?.onOutput?.(text, context, { stream }))
+    const output = new ShellOutput(options?.spill, (text, stream) => {
+      observePiShellStreamChunk(text, stream)
+      options?.onOutput?.(text, context, { stream })
+    })
     try {
       let argv: string[]
       let stdin = ''

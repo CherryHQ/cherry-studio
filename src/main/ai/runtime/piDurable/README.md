@@ -23,7 +23,7 @@ retry plan, handles cancellation, and resumes the original run with its committe
 output stays in history as an aborted attempt and is excluded from subsequent model context. A final
 failure retains its upstream error. Reopening also resumes generation interrupted by host exit.
 
-`durableDesktop.ts` installs native coding tools, codemode and tool search, Cherry's
+`durableDesktop.ts` installs native coding tools (wrapped by `piCodingToolWrappers.ts` for common cross-harness argument aliasing, loud missing-argument errors, bounded edit diffs, write line/byte summaries, shell `\r` progress-bar collapsing, and 1/3 head + 2/3 tail shell truncation), codemode and tool search, Cherry's
 prompt (`cherry.desktop` for roots and `cherry.desktop-child` with only workspace `project_context`,
 `cwd` and the user's local `current_date` for isolated subagents) and selected skills. Non-forked subagents use `childAgentConfig` by default
 (clearing `instructions` with `null`), while `fork: true` children and Agents with

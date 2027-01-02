@@ -148,6 +148,80 @@ const PI_BUILTIN_TOOL_NAMES = new Set<string>([
   'tool_exec'
 ] satisfies PiBuiltinToolName[])
 
+export const PI_CODING_PATH_ALIASES: Readonly<Record<string, string>> = {
+  file_path: 'path',
+  filePath: 'path',
+  filename: 'path',
+  file: 'path',
+  absolute_path: 'path'
+}
+
+export const PI_READ_ARG_ALIASES: Readonly<Record<string, string>> = {
+  ...PI_CODING_PATH_ALIASES,
+  start_line: 'offset',
+  startLine: 'offset',
+  line: 'offset',
+  lines: 'limit',
+  max_lines: 'limit',
+  maxLines: 'limit'
+}
+
+export const PI_WRITE_ARG_ALIASES: Readonly<Record<string, string>> = {
+  ...PI_CODING_PATH_ALIASES,
+  contents: 'content',
+  text: 'content',
+  data: 'content'
+}
+
+export const PI_EDIT_ENTRY_ARG_ALIASES: Readonly<Record<string, string>> = {
+  old_string: 'oldText',
+  new_string: 'newText',
+  old_str: 'oldText',
+  new_str: 'newText',
+  old: 'oldText',
+  new: 'newText'
+}
+
+export const PI_SHELL_ARG_ALIASES: Readonly<Record<string, string>> = {
+  cmd: 'command',
+  script: 'command',
+  timeout_seconds: 'timeout',
+  timeoutSeconds: 'timeout',
+  timeout_sec: 'timeout'
+}
+
+export const PI_SHELL_BACKGROUND_ARG_ALIASES: Readonly<Record<string, string>> = {
+  runInBackground: 'run_in_background',
+  background: 'run_in_background'
+}
+
+const NUMERIC_STRING_RE = /^-?\d+(?:\.\d+)?$/
+
+/**
+ * Copy a plain argument object while mapping alias keys onto canonical names without mutating the
+ * input. Existing non-undefined canonical keys always take precedence over aliases.
+ */
+export function aliasPiToolArgs(args: unknown, map: Readonly<Record<string, string>>): unknown {
+  if (!isPlainRecord(args)) return args
+  const out: Record<string, unknown> = { ...args }
+  for (const [from, to] of Object.entries(map)) {
+    if (!(from in out)) continue
+    if (!(to in out) || out[to] === undefined) out[to] = out[from]
+    delete out[from]
+  }
+  return out
+}
+
+function asAliasedNumber(value: unknown): number | undefined {
+  const numeric = asNumber(value)
+  if (numeric !== undefined) return numeric
+  if (typeof value === 'string' && NUMERIC_STRING_RE.test(value)) {
+    const parsed = Number(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return undefined
+}
+
 function isPiBuiltinToolName(name: string): name is PiBuiltinToolName {
   return PI_BUILTIN_TOOL_NAMES.has(name)
 }
@@ -235,8 +309,9 @@ function extractFallbackEdits(input: Record<string, unknown>, completed: boolean
   for (let i = 0; i <= entries.length; i++) {
     const entry = i === entries.length ? input : entries[i]
     if (!isPlainRecord(entry)) continue
-    const oldString = asString(entry.oldText ?? entry.old_string)
-    const newString = asString(entry.newText ?? entry.new_string)
+    const aliasedEntry = aliasPiToolArgs(entry, PI_EDIT_ENTRY_ARG_ALIASES) as Record<string, unknown>
+    const oldString = asString(aliasedEntry.oldText)
+    const newString = asString(aliasedEntry.newText)
     remaining -= (oldString?.length ?? 0) + (newString?.length ?? 0)
     if (
       completed &&
@@ -356,10 +431,10 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
 
   switch (call.name) {
     case 'read': {
-      const legacy = call.input as Record<string, unknown>
-      const filePath = nonEmptyString(call.input.path ?? legacy.file_path)
-      const offset = asNumber(call.input.offset)
-      const limit = asNumber(call.input.limit)
+      const normalized = aliasPiToolArgs(call.input, PI_READ_ARG_ALIASES) as Record<string, unknown>
+      const filePath = nonEmptyString(normalized.path)
+      const offset = asAliasedNumber(normalized.offset)
+      const limit = asAliasedNumber(normalized.limit)
       return {
         kind: 'read',
         rawName: call.name,
@@ -370,9 +445,9 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
       }
     }
     case 'write': {
-      const legacy = call.input as Record<string, unknown>
-      const filePath = nonEmptyString(call.input.path ?? legacy.file_path)
-      const content = asString(call.input.content)
+      const normalized = aliasPiToolArgs(call.input, PI_WRITE_ARG_ALIASES) as Record<string, unknown>
+      const filePath = nonEmptyString(normalized.path)
+      const content = asString(normalized.content)
       return {
         kind: 'write',
         rawName: call.name,
@@ -383,7 +458,8 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
     }
     case 'edit': {
       const legacy = call.input as Record<string, unknown>
-      const filePath = nonEmptyString(call.input.path ?? legacy.file_path)
+      const normalized = aliasPiToolArgs(legacy, PI_CODING_PATH_ALIASES) as Record<string, unknown>
+      const filePath = nonEmptyString(normalized.path)
       const isErrorOutput = isPlainRecord(output) && output.isError === true
       if (!isErrorOutput && isPlainRecord(output)) {
         const details = isPlainRecord(output.details) ? output.details : output
@@ -446,10 +522,11 @@ function projectPiBuiltinToolCall(call: PiBuiltinToolCall): CanonicalToolCall {
     case 'bash':
     case 'pwsh':
     case 'powershell': {
-      const command = asString(call.input.command)
+      const normalized = aliasPiToolArgs(call.input, PI_SHELL_ARG_ALIASES) as Record<string, unknown>
+      const command = asString(normalized.command)
       const description = asString(call.input.description)
       const cwd = asString(call.input.cwd)
-      const timeout = asNumber(call.input.timeout)
+      const timeout = asAliasedNumber(normalized.timeout)
       return {
         kind: 'shell',
         rawName: call.name,
