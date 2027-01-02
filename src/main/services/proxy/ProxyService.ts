@@ -50,6 +50,31 @@ const PROXY_PREFERENCE_KEYS = [
   'app.proxy.bypass_rules'
 ] as const satisfies readonly UnifiedPreferenceKeyType[]
 
+const LINUX_SYSTEM_PROXY_ENV_KEYS = [
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'NO_PROXY',
+  'no_proxy'
+] as const
+type LinuxSystemProxyEnvKey = (typeof LINUX_SYSTEM_PROXY_ENV_KEYS)[number]
+
+/** Lowercase scheme/host without corrupting case-sensitive proxy credentials or paths. */
+function normalizeSystemProxyUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim()
+  try {
+    const parsed = new URL(trimmed)
+    const normalized = parsed.toString()
+    if (parsed.pathname === '/' && !parsed.search && !parsed.hash && !trimmed.endsWith('/')) {
+      return normalized.slice(0, -1)
+    }
+    return normalized
+  } catch {
+    return trimmed
+  }
+}
+
 /** Identity of an applied proxy config, for latest-wins settle detection. */
 const proxyConfigKey = (c: Pick<ProxyConfig, 'mode' | 'proxyRules' | 'proxyBypassRules'>): string =>
   `${c.mode}|${c.proxyRules ?? ''}|${c.proxyBypassRules ?? ''}`
@@ -148,6 +173,7 @@ export class ProxyService extends BaseService {
   private appliedKey: string | null = null
   private desiredKey: string | null = null
   private systemProxyReadFailed = false
+  private inheritedLinuxProxyEnv: Partial<Record<LinuxSystemProxyEnvKey, string | undefined>> | null = null
   private nodeProxyController: NodeProxyController | null = null
   private proxyTestQueue: Promise<void> = Promise.resolve()
 
@@ -283,6 +309,7 @@ export class ProxyService extends BaseService {
 
   /** Latest intent from preferences, resolving the concrete OS proxy for `system` mode. */
   private async snapshotProxyConfig(): Promise<ProxyConfig> {
+    this.captureInheritedLinuxProxyEnvOnce()
     const preferenceService = application.get('PreferenceService')
     const config = resolveProxyConfig({
       mode: preferenceService.get('app.proxy.mode'),
@@ -294,9 +321,9 @@ export class ProxyService extends BaseService {
       // A failed OS read must not abort the apply — fall back to bare system mode so Electron
       // still applies something instead of leaving the proxy unconfigured.
       try {
-        const currentProxy = await getSystemProxy()
+        const currentProxy = await this.readSystemProxy()
         if (currentProxy) {
-          config.proxyRules = currentProxy.proxyUrl.toLowerCase()
+          config.proxyRules = normalizeSystemProxyUrl(currentProxy.proxyUrl)
           config.proxyBypassRules = currentProxy.noProxy.join(',')
         }
       } catch (error) {
@@ -306,6 +333,34 @@ export class ProxyService extends BaseService {
     }
     this.desiredKey = proxyConfigKey(config)
     return config
+  }
+
+  private captureInheritedLinuxProxyEnvOnce(): void {
+    if (this.inheritedLinuxProxyEnv !== null || process.platform === 'win32' || process.platform === 'darwin') {
+      return
+    }
+    this.inheritedLinuxProxyEnv = Object.fromEntries(LINUX_SYSTEM_PROXY_ENV_KEYS.map((key) => [key, process.env[key]]))
+  }
+
+  private readSystemProxy(): ReturnType<typeof getSystemProxy> {
+    if (!this.inheritedLinuxProxyEnv) return getSystemProxy()
+    // On Linux, `os-proxy-config` reads `process.env` synchronously, which NodeProxyController
+    // mutates for active custom/none modes; temporarily expose the launch-time values around the call.
+    const current = Object.fromEntries(LINUX_SYSTEM_PROXY_ENV_KEYS.map((key) => [key, process.env[key]]))
+    for (const key of LINUX_SYSTEM_PROXY_ENV_KEYS) {
+      const value = this.inheritedLinuxProxyEnv[key]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    try {
+      return getSystemProxy()
+    } finally {
+      for (const key of LINUX_SYSTEM_PROXY_ENV_KEYS) {
+        const value = current[key]
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
   }
 
   private async applyProxyConfig(config: ProxyConfig): Promise<void> {
