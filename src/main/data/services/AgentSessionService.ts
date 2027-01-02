@@ -1,6 +1,4 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { createHash, randomBytes } from 'node:crypto'
-import { isDeepStrictEqual } from 'node:util'
 import { isDeepStrictEqual } from 'node:util'
 
 import {
@@ -78,8 +76,8 @@ import type {
   CreateAgentSessionDto,
   DeleteAgentSessionsResult,
   LatestAgentSessionQuery,
-  ModelSwitchHandoff,
   ListAgentSessionsQuery,
+  ModelSwitchHandoff,
   MoveAgentSessionDto,
   ReusableAgentSessionPlaceholdersResponse,
   ReuseOrCreateAgentSessionDto,
@@ -93,6 +91,11 @@ import { isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared
 import { sanitizeConversationTitle } from '@shared/utils/conversationTitle'
 import { createNameComparator } from '@shared/utils/nameOrdering'
 
+import {
+  ensureAgentSessionRootTx,
+  readAgentSessionPath,
+  touchAgentSessionHistoryRevisionTx
+} from './agentSessionMessageTree'
 import { evictAgentWorkbenchTabGroups } from './agentWorkbenchTabGroupsStore'
 import {
   deleteImportedHistoryTx,

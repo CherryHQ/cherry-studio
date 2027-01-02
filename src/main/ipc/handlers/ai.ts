@@ -16,7 +16,6 @@ import { AgentSessionArchiveBusyError } from '@main/ai/agents/AgentLifecycleServ
 import { createAgent } from '@main/ai/agents/createAgent'
 import { createBuiltinAssistantSession } from '@main/ai/agents/createBuiltinAssistantSession'
 import { createBuiltinSkillSession } from '@main/ai/agents/createBuiltinSkillSession'
-import { createBuiltinSupportSession } from '@main/ai/agents/createBuiltinSupportSession'
 import { createFeedbackSession } from '@main/ai/agents/createFeedbackSession'
 import { generateModelSwitchHandoff } from '@main/ai/agents/modelSwitchHandoff'
 import { BuiltinAssistantMissingError } from '@main/ai/agents/requireBuiltinAssistant'

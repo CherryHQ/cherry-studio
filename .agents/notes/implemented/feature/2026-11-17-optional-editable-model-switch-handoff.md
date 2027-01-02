@@ -6,7 +6,7 @@ English | [中文](2026-11-17-optional-editable-model-switch-handoff.zh.md)
 
 ## Problem
 
-Switching the model of a non-empty Agent session keeps the conversation history, but the new model may interpret a long or partially completed task poorly. Issue #18978 asks for an optional, user-editable task handoff at the switch point. The session owns its model selection, as recorded in [Session-owned model selection](../../implemented/bug-fix/2026-11-14-agent-session-model-ownership.md). Before this change, `AgentChat.tsx` showed a model-switch dialog with only a "skip for this app run" checkbox; confirming only updated the session model. Users had no built-in editable task brief or switch-provenance record.
+Switching the model of a non-empty Agent session keeps the conversation history, but the new model may interpret a long or partially completed task poorly. Issue #18978 asks for an optional, user-editable task handoff at the switch point. The session owns its model selection, as recorded in [Session-owned model selection](../../archived/bug-fix/2026-11-14-agent-session-model-ownership.md). Before this change, `AgentChat.tsx` showed a model-switch dialog with only a "skip for this app run" checkbox; confirming only updated the session model. Users had no built-in editable task brief or switch-provenance record.
 
 ## Decision
 
