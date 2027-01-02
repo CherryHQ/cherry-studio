@@ -42,6 +42,175 @@ ${body}
 @enduml`
 
 describe('plantUml.worker', () => {
+  it.each(['newpage', '@enduml\n@startuml'])('renders both sides of %s after a pause', async (boundary) => {
+    const result = await renderInWorker(`@startuml
+Alice -> Bob: First page
+@pause
+/' ignored source text
+newpage
+@unpause
+${boundary}
+Bob -> Alice: Second page
+@enduml`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
+  it('renders both pages when newpage is indented with a non-breaking space', async () => {
+    const result = await renderInWorker(
+      '@startuml\nAlice -> Bob: First page\n\u00A0newpage\nBob -> Alice: Second page\n@enduml'
+    )
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
+  it.each([
+    ['/// @unpause', 'newpage\nBob -> Alice: Second page\n@enduml'],
+    ['/// @unpause', '/// newpage\n/// Bob -> Alice: Second page\n/// @enduml'],
+    ['/// @unpause', '/// @enduml\n@startuml\nBob -> Alice: Second page\n@enduml'],
+    ['<!-- @unpause -->', 'newpage\nBob -> Alice: Second page\n@enduml']
+  ])('renders both outputs after comment-prefixed %s', async (unpauseLine, tail) => {
+    const result = await renderInWorker(`@startuml
+Alice -> Bob: First page
+@pause
+/' ignored source text
+${unpauseLine}
+${tail}`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('First page'), expect.stringContaining('Second page')] })
+  })
+
+  it.each(["/'\n@startuml draft\n'/", '@startuml draft'])('keeps the rendered diagram before %j', async (tail) => {
+    const result = await renderInWorker(`@startuml\nAlice -> Bob: active\n@end\n${tail}`)
+    expect(result).toEqual({ svgs: [expect.stringContaining('active')] })
+  })
+
+  it('preserves directive-like text in a continued message', async () => {
+    const source = ['@startuml', 'Alice -> Bob: first \\', '@enduml \\', '@startuml second', '@enduml'].join('\r\n')
+    expect(await renderInWorker(source)).toEqual({ svgs: [expect.stringContaining('first @enduml @startuml second')] })
+  })
+
+  it('keeps interstitial comments from ending a continuation before @pause and newpage', async () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: first \\',
+      "' interstitial comment",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(source)).toEqual({
+      svgs: [expect.stringContaining('first @pause'), expect.stringContaining('second')]
+    })
+  })
+
+  it('starts a continuation from a quote comment ending in a single backslash', async () => {
+    const withBackslash = [
+      '@startuml',
+      'Alice -> Bob: first',
+      "' comment \\",
+      '@pause',
+      'newpage',
+      'Bob -> Alice: second',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(withBackslash)).toEqual({
+      svgs: [expect.stringContaining('first'), expect.stringContaining('second')]
+    })
+
+    const withoutBackslash = withBackslash.replace("' comment \\", "' comment")
+    expect(await renderInWorker(withoutBackslash)).toEqual({
+      svgs: [expect.stringContaining('first')]
+    })
+  })
+
+  it.each(["/' comment '/", "  /' comment '/   "])(
+    'keeps block comment line %j from ending a continuation before @pause',
+    async (commentLine) => {
+      const source = [
+        '@startuml',
+        'Alice -> Bob: first \\',
+        commentLine,
+        '@pause',
+        'newpage',
+        'Bob -> Alice: second',
+        '@enduml'
+      ].join('\n')
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining('first @pause'), expect.stringContaining('second')]
+      })
+    }
+  )
+
+  it.each(["\u00A0' c", "\u00A0/' c '/", "\u2003/' c '/", "/' c '/\u00A0"])(
+    'ends a continuation on non-ASCII-whitespace comment-like line %j before newpage',
+    async (line) => {
+      const source = ['@startuml', 'Alice -> Bob: first \\', line, 'newpage', 'Bob -> Alice: second', '@enduml'].join(
+        '\n'
+      )
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining('first'), expect.stringContaining('second')]
+      })
+    }
+  )
+
+  it.each(['@pause', '\\pause', '!exit'])(
+    'treats U+00A0-prefixed %s inside a note as literal text without suppressing newpage',
+    async (directive) => {
+      const source = [
+        '@startuml',
+        'note over Alice',
+        `\u00A0${directive}`,
+        'end note',
+        'newpage',
+        'Bob -> Alice: second',
+        '@enduml'
+      ].join('\n')
+      expect(await renderInWorker(source)).toEqual({
+        svgs: [expect.stringContaining(directive), expect.stringContaining('second')]
+      })
+    }
+  )
+
+  it('reports original source line numbers for errors in later diagrams', async () => {
+    const source = [
+      '@startuml',
+      'Alice -> Bob: First',
+      '@enduml',
+      '',
+      '@startuml',
+      '!include <awslib/AWSCommon>',
+      'Alice -> Bob',
+      '@enduml'
+    ].join('\n')
+    expect(await renderInWorker(source)).toEqual({ error: 'cannot include <awslib/AWSCommon>', line: 6 })
+  })
+
+  it('renders consecutive diagrams closed with bare @end in order', async () => {
+    const source = '@startuml\nAlice -> Bob: First message\n@end\n@startuml\nBob -> Alice: Second message\n@end'
+    expect(await renderInWorker(source)).toEqual({
+      svgs: [expect.stringContaining('First message'), expect.stringContaining('Second message')]
+    })
+  })
+
+  it('renders every page of consecutive diagrams with different wrappers', async () => {
+    const result = await renderInWorker(`@startuml checkout
+Customer -> Shop: Place order
+newpage
+Shop -> Courier: Dispatch order
+@enduml
+
+@startmindmap
+* Delivery plan
+** Shipped
+@endmindmap`)
+    expect(result).toEqual({
+      svgs: [
+        expect.stringContaining('Place order'),
+        expect.stringContaining('Dispatch order'),
+        expect.stringContaining('Shipped')
+      ]
+    })
+  })
+
   it.each([
     ['', '#FFFFFF'],
     ['skinparam backgroundColor black', '#000000'],

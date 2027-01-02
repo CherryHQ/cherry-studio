@@ -1,7 +1,7 @@
 import { renderSvg } from '@plantuml/mcp-js/engine.js'
 import { instance } from '@viz-js/viz'
 
-import { splitPlantUmlPages } from '../utils/plantUmlPages'
+import { splitPlantUmlPageSources } from '../utils/plantUmlPages'
 import { registerPlantUmlOpeniconic } from './plantUmlOpeniconic'
 import { loadPlantUmlStdlib } from './plantUmlStdlib'
 
@@ -30,13 +30,17 @@ self.onmessage = async ({ data: source }: MessageEvent<string>) => {
   try {
     // PlantUML renders only the first page of a multi-page (`newpage`) diagram,
     // so each page is rendered separately.
-    const pages = splitPlantUmlPages(source)
+    const pages = splitPlantUmlPageSources(source)
     const svgs: string[] = []
     for (const page of pages) {
-      const json = await new Promise<string>((resolve) => renderSvg(page, resolve))
+      const json = await new Promise<string>((resolve) => renderSvg(page.source, resolve))
       const result: PlantUmlEngineResult = JSON.parse(json)
       if (!result.valid) {
-        response = { error: result.errorMessage, line: result.errorLineNumber }
+        const line =
+          result.errorLineNumber !== undefined
+            ? (page.lineNumbers[result.errorLineNumber - 1] ?? result.errorLineNumber)
+            : undefined
+        response = { error: result.errorMessage, line }
         self.postMessage(response)
         return
       }
