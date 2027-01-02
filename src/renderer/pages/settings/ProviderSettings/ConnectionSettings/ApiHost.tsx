@@ -2,6 +2,7 @@ import { useState } from 'react'
 
 import { useProvider, useProviderMutations, useProviderPreset } from '@renderer/hooks/useProvider'
 import { isManagedCherryCloudModel } from '@shared/data/presets/cherryai'
+import { isModelRoutedGatewayProvider } from '@shared/data/presets/gatewayChatRouting'
 import { ENDPOINT_TYPE } from '@shared/data/types/model'
 import { isAIGatewayProvider, isAzureOpenAIProvider, isVertexProvider } from '@shared/utils/provider'
 import { getProviderHostTopology } from '@shared/utils/providerTopology'
@@ -40,12 +41,18 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
   // mislead. GitHub Copilot is excluded for a different reason: its adapter
   // chooses `/responses` vs `/chat/completions` per model id (`gpt-5*`/
   // `gpt-6*` take Responses), so no static preview path is exact either.
+  // AiHubMix and Dmxapi also switch endpoints per model (`resolveGatewayChatRoute`),
+  // so their primary endpoint preview cannot represent every model. Their API
+  // host field explains that the endpoint depends on the model instead of
+  // showing a static URL; Dmxapi's settings page hides this generic field in
+  // favor of its platform selector.
   // Only show the preview where the path is derivable. The gateway/copilot
   // adapter checks cover migrated custom rows whose id is not the canonical
   // id: production routes by `adapterFamily`, not provider id.
   const isGatewayAdapter =
     provider !== undefined &&
     (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'gateway' || isAIGatewayProvider(provider))
+  const isModelRoutedGateway = provider !== undefined && isModelRoutedGatewayProvider(provider)
   const isCopilotAdapter =
     provider !== undefined &&
     (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'github-copilot-openai-compatible' ||
@@ -76,6 +83,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     !isAzureOpenAIProvider(provider) &&
     !isVertexProvider(provider) &&
     !isGatewayAdapter &&
+    !isModelRoutedGateway &&
     !isCopilotAdapter
   const hostPreview = useProviderHostPreview({
     provider,
@@ -143,6 +151,7 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
             providerIdForSettings={provider.id}
             apiHost={apiHost}
             hostPreview={isHostPreviewable ? hostPreview.hostPreview : ''}
+            isModelRoutedGateway={isModelRoutedGateway}
             isCherryIN={meta.isCherryIN}
             isChineseUser={meta.isChineseUser}
             isVertexAI={provider.id === 'vertexai'}

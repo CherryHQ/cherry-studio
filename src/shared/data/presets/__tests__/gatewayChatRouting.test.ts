@@ -4,7 +4,7 @@ import { ENDPOINT_TYPE, type Model } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 import { SystemProviderIds } from '@shared/utils/systemProviderId'
 
-import { resolveGatewayChatRoute } from '../gatewayChatRouting'
+import { isModelRoutedGatewayProvider, resolveGatewayChatRoute } from '../gatewayChatRouting'
 
 const provider = (partial: Record<string, unknown>): Provider => partial as unknown as Provider
 const model = (apiModelId: string): Model => ({ id: `test::${apiModelId}`, apiModelId }) as unknown as Model
@@ -49,5 +49,20 @@ describe('resolveGatewayChatRoute', () => {
         model('Claude-Opus-4-6')
       )
     ).toEqual({ endpointType: ENDPOINT_TYPE.ANTHROPIC_MESSAGES, providerOptionsKey: 'anthropic' })
+  })
+})
+
+describe('isModelRoutedGatewayProvider', () => {
+  it.each([
+    ['aihubmix', undefined],
+    ['custom-aihubmix', SystemProviderIds.aihubmix],
+    ['dmxapi', undefined],
+    ['custom-dmxapi', SystemProviderIds.dmxapi]
+  ])('recognizes %s (preset %s) as model-routed', (id, presetProviderId) => {
+    expect(isModelRoutedGatewayProvider(provider({ id, presetProviderId }))).toBe(true)
+  })
+
+  it.each(['openai', 'gateway', '__proto__'])('does not treat %s as a model-routed gateway', (id) => {
+    expect(isModelRoutedGatewayProvider(provider({ id }))).toBe(false)
   })
 })

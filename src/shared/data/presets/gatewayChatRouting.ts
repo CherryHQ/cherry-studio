@@ -116,3 +116,8 @@ export function resolveGatewayChatRoute(provider: Provider, model: Model): Gatew
   const route = router?.(model.apiModelId ?? model.id)
   return route && provider.endpointConfigs?.[route.endpointType] ? route : undefined
 }
+
+/** Whether chat requests for this provider can target different wire endpoints depending on the model. */
+export function isModelRoutedGatewayProvider(provider: Pick<Provider, 'id' | 'presetProviderId'>): boolean {
+  return (resolveModelRouter(provider.id) ?? resolveModelRouter(provider.presetProviderId)) !== undefined
+}
