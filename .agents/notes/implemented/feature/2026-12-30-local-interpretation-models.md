@@ -1,24 +1,18 @@
 # Agent Note: Local recognition and translation models for live interpretation
 
-Status: proposed
+Status: implemented
 
 English | [中文](2026-12-30-local-interpretation-models.zh.md)
 
 ## Problem
 
-Offline live interpretation needs two local models at the same time: one that recognises speech while people talk, and one that translates. The local model catalog has neither. Its recognisers either wait for the end of a recording or stop after five minutes, and it has no translation model.
+Offline live interpretation needs two local models at the same time: one that recognises speech while people talk, and one that translates. The local model catalog had neither. Its recognisers either waited for the end of a recording or stopped after five minutes, and it had no translation model.
 
-Three more things are missing around them. A caller cannot ask whether a model suits live use and get a reason if it does not. Only one local language model stays loaded, so a translator in that place would push out the user's chat model, or be pushed out by it. And a model that is working can be deleted.
+Three more things were missing around them. A caller could not ask whether a model suits live use and get a reason if it does not. Only one local language model stayed loaded, so a translator in that place would have pushed out the user's chat model, or been pushed out by it. And a model could be deleted while it was working.
 
 This note covers the models and what is needed to run them side by side. The engine that joins recognition and translation, its settings, microphone capture and cloud services are separate work.
 
 ## Current behavior and evidence
-
-- `bundledModelAssets` holds the pinned files, checksums, sources and licences of models that ship with the client. Its speech recognisers are FunASR Nano and Qwen3-ASR. The published chat catalog holds language models only.
-- `AsrInferenceService.stream()` accepts only the MLX engine, so live recognition with a downloaded model exists only on Apple silicon with macOS 26.2 or later. Its worker refuses more than 300 seconds of audio. Apple's system recogniser can also stream from macOS 26, in one language at a time.
-- Voice adapters declare typed operations, and `voiceCapabilities` is derived from them. Nothing states languages or the longest stream.
-- Each inference task runs in its own utility process with one resident model. `LlmInferenceService` replaces its resident model when another one is requested and releases it after an idle time.
-- `LocalModelService.remove()` asks a task for a removal guard. Only embedding has one. For every other task, removal stops the worker and cuts off the request in progress.
 
 A trial on an Apple M5 Mac with 32 GB measured both models with the runtimes Cherry already ships:
 
@@ -94,36 +88,38 @@ For example, an engine asks whether Qwen3-ASR suits a live session of two hours 
 - **Extend `transcribe` with segments.** Its revisions carry the whole text, which grows without end in a long session and has no word times. Live segments are a second stream, and dictation folds them into revisions.
 - **Use the 480 ms model.** It answers about 0.15 seconds earlier, but makes more errors and needs more computing. Both meet the delay target.
 - **Unpack the official X-ASR archive.** It is one `.tar.bz2` file, which the installer cannot unpack. Single-file copies with matching checksums need no new code.
-- **Stop the work and delete the model anyway.** That is what happens today. It ends a session in the middle without an explanation.
+- **Stop the work and delete the model anyway.** That is what happened before. It ends a session in the middle without an explanation.
 
-## Proposal
+## Decision
 
-1. **Catalog.** Add X-ASR-zh-en (960 ms, int8) with its voice detection file, and Hy-MT3-1.8B (Q4_K_M), with pinned revisions, sizes, SHA-256 digests and licences. Both are Apache-2.0. Voice detection is MIT.
-2. **Live recognition.** Run X-ASR in the existing recognition worker with the `sherpa-onnx` runtime that Cherry already downloads. `AsrInferenceService.recognize()` returns segments. A voice adapter offers X-ASR for dictation as well.
-3. **Suitability.** State languages and the longest stream for Apple, Windows, FunASR, Qwen3-ASR and X-ASR. One function combines them with the platform check and the declared operations. The reasons are: unknown model, unsupported platform, architecture or system version, only after a segment, language, unknown languages, and session too long.
-4. **Translation.** Add the model task `translation` and `TranslationInferenceService.openSession()`, which returns `translate()` and `close()`. It reuses the `llama-server` engine and its memory planning with a context of 2,048 tokens. The same kind of check answers for translation directions and says which of them were measured.
-5. **Protection.** Recognition, translation and chat tell `LocalModelService` when a model is in use. `local_model.remove` keeps `removed: false` and adds the reason. Settings show it.
+1. **Catalog.** `bundledModelAssets` holds X-ASR-zh-en (960 ms, int8) with its voice detection file, and Hy-MT3-1.8B (Q4_K_M), with pinned revisions, sizes, SHA-256 digests and licences. Both are Apache-2.0. Voice detection is MIT.
+2. **Live recognition.** X-ASR runs in the existing recognition worker with the `sherpa-onnx` runtime. `AsrInferenceService.recognize()` returns segments. The `xAsr` voice adapter offers it for dictation as well.
+3. **Suitability.** `checkTranscriptionModel()` combines languages, the longest stream, the platform check and the declared operations for Apple, Windows, FunASR, Qwen3-ASR and X-ASR. The reasons are: unknown model, unsupported platform, architecture or system version, only after a segment, language, unknown languages, and session too long.
+4. **Translation.** The model task `translation` has its own service, `TranslationInferenceService`. `openSession()` returns `translate()` and `close()`. It reuses the `llama-server` engine and its memory planning with a context of 2,048 tokens. `checkModel()` answers for a direction and says whether it was measured.
+5. **Protection.** `InferenceServiceBase` counts the work of each model from the moment it is accepted. Recognition, translation and chat refuse a deletion while there is any, and an open translation session counts even in silence. `local_model.remove` returns `removed: false` and a `reason`, which settings shows.
 
 ## Compatibility and migration
 
-Existing installations, model IDs and preferences stay valid. `local_model.remove` gains an optional field. Deleting a chat model while it is answering is now refused, where it used to cut the answer off. The published registry format does not change, so older clients are not affected.
+Existing installations, model IDs and preferences stay valid. `local_model.remove` and `ai.voice.model.remove` add a `reason` when a model is kept. The published registry format does not change, so older clients are not affected.
 
-## Acceptance criteria
+## Consequences
 
-- AC1 — The catalog offers both models with pinned revisions, sizes, SHA-256 digests and licences, and the installer installs them from their declared sources. (verification: unit, catalog; integration, real installer)
-- AC2 — While a person speaks, X-ASR returns segments with word times, ends a stretch after the limit, and accepts a stream longer than five minutes. (verification: unit, recognition worker)
-- AC3 — Dictation works with X-ASR through live revisions and through a finished recording, and automatic selection prefers every other ready recogniser. (verification: unit, voice adapter)
-- AC4 — For Apple, Windows, FunASR, Qwen3-ASR and X-ASR the check answers suitable or unsuitable with every reason, and for Hy-MT3 it does so per direction. (verification: unit, model facts)
-- AC5 — A chat model and a translation session are loaded together, neither unloads the other, and the translator stays loaded through silence. (verification: unit, inference services)
-- AC6 — Close, abort and application stop end the translation process, and after a crash the next translation works. (verification: unit, inference service)
-- AC7 — With too little memory, opening a session fails with a reason and the chat model stays loaded. (verification: unit, inference service)
-- AC8 — Deleting a model during recognition, a translation session or a chat answer is refused with a reason that settings show, and an idle model is deleted. (verification: unit, model service; renderer)
-- AC9 — Updating the shared runtime during a translation session is refused with a reason. (verification: unit, model service)
-- AC10 — Both models are installed by the real installer and run side by side with a chat model on macOS, with the memory of every process recorded. (verification: integration, recorded run)
-
-## Risks
-
-- Windows, Linux and Intel Macs run the same code but were not measured. A slow computer may not keep up.
-- The owners of the X-ASR copies can delete them. Checksums prevent changed files, not missing ones. A copy in the project's own repositories would remove this risk.
+- Chat and translation can be loaded at the same time, at the price of a second `llama-server` process. On an Apple M5 Mac with 32 GB, recognition took 0.3 to 0.5 GB, translation 1.6 GB, and the stand-in for the chat model 5.5 GB (a second Hy-MT3 with a context of 32,768 tokens).
+- On a computer with 8 GB of memory, a chat model and a translation session often do not fit together. Opening the session then fails with a reason.
+- Deleting a chat model while it answers is refused. It used to cut the answer off. Speech synthesis, OCR and redaction still stop when their model is deleted.
+- The single-file copies of X-ASR belong to two individuals who can delete them. Checksums prevent changed files, not missing ones. Voice detection has no ModelScope copy.
 - X-ASR describes its training data only as open-source and collected speech. Its licence allows commercial use, but the sources cannot be checked.
-- On a computer with 8 GB of memory, a chat model and a translation session often will not fit together. The refusal explains this, but does not solve it.
+- Windows, Linux and Intel Macs run the same code but were not measured.
+
+## Verification
+
+- AC1 — `modelBundles.test.ts`, `BundleInstaller.test.ts` and a recorded run: the installer put both models in place and checked every digest; the files came from local copies, and every declared address reported the expected size
+- AC2 — `inferenceEntryStreamingAsr.test.ts`, `recognize.test.ts`, `recognizedText.test.ts`: word times, the limit of a stretch, one reused stream, and more than five minutes of audio
+- AC3 — `xAsr.test.ts`, `localAdapters.test.ts`, `voiceConfiguration.test.ts`: dictation in both ways, and the place at the end of automatic selection
+- AC4 — `modelSuitability.test.ts`, `localTranslation.test.ts`: every reason for the five recognisers, the directions of Hy-MT3, and which of them were measured
+- AC5 — `TranslationInferenceService.test.ts` and the recorded run: chat and translation stay loaded beside each other, also through silence
+- AC6 — `TranslationInferenceService.test.ts`: close, abort, application stop and a crash
+- AC7 — `TranslationInferenceService.test.ts`: too little memory gives a reason and leaves the chat model loaded
+- AC8 — `InferenceServiceBase.test.ts`, `LlmInferenceService.test.ts`, `LocalModelService.test.ts`, `LocalModelsSection.test.tsx`: refusals with their reasons, and deletion of an idle model
+- AC9 — `LocalModelService.test.ts`, `LocalModelsSection.test.tsx`: the shared server is not updated during a session, and settings says why
+- AC10 — a recorded run of the production worker bundles in plain Node on macOS: 65 seconds of synthetic speech were recognised and translated while a second Hy-MT3 in the chat service gave 33 answers; no process was replaced, deletion was refused, and closing the session ended the translation process

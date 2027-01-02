@@ -235,6 +235,7 @@ describe('InferenceServiceBase stream ownership', () => {
     try {
       const first = await service.stream()
       await entered.promise
+      expect(service.isInUse('qwen3-embedding-0.6b')).toBe(true)
       const controller = new AbortController()
       const queued = service.stream(controller.signal)
       const ordinary = service.ping()
@@ -248,6 +249,7 @@ describe('InferenceServiceBase stream ownership', () => {
       await cancelled
       await expect(ordinary).resolves.toBe('pong')
       expect(streams).toBe(1)
+      expect(service.isInUse('qwen3-embedding-0.6b')).toBe(false)
     } finally {
       cleanup.resolve()
       await manager._doStop()
@@ -555,6 +557,44 @@ describe('model replacement', () => {
 })
 
 describe('model-scoped removal', () => {
+  it('grants a removal guard only when no work with the model is running or waiting', async () => {
+    const { service } = await createService()
+    const [running, waiting] = ['qwen3-embedding-0.6b', 'pp-ocrv6-medium'] as const
+    const active = service.block()
+    const queued = service.ping(undefined, waiting)
+    await waitUntil(() => childStates[0]?.waitSignals.length === 1, 'active inference')
+    expect(service.acquireRemovalGuard(running)).toBeUndefined()
+    expect(service.acquireRemovalGuard(waiting)).toBeUndefined()
+
+    childStates[0].release()
+    await Promise.all([active, queued])
+    // The model is still loaded, but nobody uses it.
+    expect(service.acquireRemovalGuard(running)).toBeTypeOf('function')
+    expect(service.acquireRemovalGuard(waiting)).toBeTypeOf('function')
+    await service.terminate()
+  })
+
+  it('counts a model as free again after its work failed', async () => {
+    const { service } = await createService()
+    await service.boom().catch(() => {})
+    expect(service.isInUse('qwen3-embedding-0.6b')).toBe(false)
+    await service.terminate()
+  })
+
+  it('turns new work away while a guard is held, lets its holder remove, and admits work afterwards', async () => {
+    const { service, adapter } = await createService()
+    const id = 'qwen3-embedding-0.6b'
+    const release = service.acquireRemovalGuard(id)!
+    await expect(service.ping()).rejects.toHaveProperty('code', 'PROCESS_BLOCKED')
+    await expect(service.ping(undefined, 'pp-ocrv6-medium')).resolves.toBe('pong')
+    await expect(service.removeModelThen(id, async () => 'removed')).resolves.toBe('removed')
+    await expect(service.ping()).rejects.toHaveProperty('code', 'PROCESS_BLOCKED')
+    release()
+    await expect(service.ping()).resolves.toBe('pong')
+    expect(adapter.spawns).not.toHaveLength(0)
+    await service.terminate()
+  })
+
   it('removes an unused model without interrupting another model using the same process', async () => {
     const { service, adapter } = await createService()
     const active = service.block()

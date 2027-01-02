@@ -13,6 +13,7 @@ import {
   LOCAL_MODEL_DOWNLOAD_RESULTS,
   LOCAL_MODEL_ERROR_CODES,
   LOCAL_MODEL_HARDWARE_VENDORS,
+  LOCAL_MODEL_REMOVAL_BLOCKERS,
   LOCAL_MODEL_STATUS_HINT_CODES,
   LOCAL_MODEL_STATUSES
 } from '@shared/data/presets/localModel'
@@ -33,6 +34,11 @@ import { defineRoute } from '../define'
 const bundleIdSchema = z.string().refine(isValidLocalModelBundleId, 'Invalid local model bundle id')
 const bundleInput = z.object({ id: bundleIdSchema })
 const runtimeInput = z.object({ id: z.enum(LOCAL_INFERENCE_RUNTIMES) })
+
+export const localModelRemovalSchema = z.discriminatedUnion('removed', [
+  z.strictObject({ removed: z.literal(true) }),
+  z.strictObject({ removed: z.literal(false), reason: z.enum(LOCAL_MODEL_REMOVAL_BLOCKERS) })
+])
 
 const backend = z.enum(['metal', 'cpu', 'cuda', 'vulkan'])
 const chatRelease = z.object({
@@ -300,7 +306,6 @@ export const localModelRequestSchemas = {
     output: z.object({ result: z.enum(LOCAL_MODEL_DOWNLOAD_RESULTS) })
   }),
   'local_model.cancel': defineRoute({ input: bundleInput, output: z.void() }),
-  // `removed: false` means the model was kept because something still depends on it
-  // (an embedding model still wired to a knowledge base); the weights are not deleted.
-  'local_model.remove': defineRoute({ input: bundleInput, output: z.object({ removed: z.boolean() }) })
+  // `removed: false` means the model was kept, because `reason` still depends on it.
+  'local_model.remove': defineRoute({ input: bundleInput, output: localModelRemovalSchema })
 }

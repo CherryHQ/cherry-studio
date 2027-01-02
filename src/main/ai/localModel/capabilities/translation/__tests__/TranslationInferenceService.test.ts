@@ -279,6 +279,23 @@ describe('a translation session', () => {
   })
 })
 
+describe('deletion', () => {
+  it('is refused for as long as the session is open, also through silence', async () => {
+    const session = await translation.openSession(HY_MT3)
+    await session.translate({ text: 'Hello.', from: 'en', to: 'zh' })
+    expect(translation.hasOpenSession()).toBe(true)
+    expect(translation.acquireRemovalGuard(HY_MT3)).toBeUndefined()
+
+    await session.close()
+    expect(translation.hasOpenSession()).toBe(false)
+    const release = translation.acquireRemovalGuard(HY_MT3)!
+    // A session that starts while the files are being deleted finds no model.
+    await expect(translation.openSession(HY_MT3)).rejects.toMatchObject({ reason: 'not_installed' })
+    release()
+    await expect(translation.openSession(HY_MT3)).resolves.toBeDefined()
+  })
+})
+
 describe('memory', () => {
   const GPU = { ...ROOMY, backend: 'vulkan' }
 
