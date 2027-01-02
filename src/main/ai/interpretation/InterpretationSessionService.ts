@@ -17,7 +17,6 @@ import {
 } from '@main/core/lifecycle'
 import { openRouteInMainWindow } from '@main/services/mainWindowNavigation'
 import {
-  type CaptionSegment,
   LIVE_INTERPRETER_PLUGIN_ID,
   type InterpretationClock,
   type InterpretationDirection,
