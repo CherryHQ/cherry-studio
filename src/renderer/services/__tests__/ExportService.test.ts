@@ -1987,6 +1987,7 @@ describe('ExportService image capture serialization', () => {
     let canvasCalls = 0
     vi.mocked(htmlToImage.toCanvas).mockImplementation(async () => {
       canvasCalls += 1
+      // These roots hold no remote resource, so the capture has nothing to neutralize and does not retry.
       if (canvasCalls === 1) throw new Error('rasterization failed')
       return canvasStub('data:image/png;base64,c2Vjb25k')
     })

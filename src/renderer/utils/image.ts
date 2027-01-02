@@ -424,10 +424,37 @@ async function captureScrollableElement(el: HTMLElement | null, backdropVariable
       }
 
       // Warm up html-to-image resource caches before taking the final canvas.
-      const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
-      warmupCanvas.width = 0
-      warmupCanvas.height = 0
-      return await htmlToImage.toCanvas(el, captureOptions)
+      const rasterize = async () => {
+        const warmupCanvas = await htmlToImage.toCanvas(el, captureOptions)
+        warmupCanvas.width = 0
+        warmupCanvas.height = 0
+        return htmlToImage.toCanvas(el, captureOptions)
+      }
+      try {
+        return await rasterize()
+      } catch (error) {
+        // One resource the clone cannot fetch (a blocked external icon in CSS, an unreachable background) rejects
+        // the whole capture, so the message is lost for the sake of a decoration. Drop those references and try
+        // once more, but only when there is something to drop: a plain rasterization failure has nothing to
+        // neutralize, and retrying it would swallow the error the caller needs to see.
+        const baseUrl = el.ownerDocument.baseURI
+        const css = neutralizeNonLocalCssUrls(el, el.ownerDocument.defaultView ?? window, baseUrl)
+        const svg = neutralizeNonLocalSvgResources(el, baseUrl)
+        if (!css.neutralized && !svg.neutralized) {
+          svg.restore()
+          css.restore()
+          throw error
+        }
+        try {
+          logger.warn('Retrying image capture without unresolvable resources', error as Error)
+          return await rasterize()
+        } catch {
+          throw error
+        } finally {
+          svg.restore()
+          css.restore()
+        }
+      }
     } catch (error) {
       logger.error('Error capturing scrollable element:', error as Error)
       throw error
@@ -888,15 +915,24 @@ function isNonLocalCssUrl(url: string, baseUrl: string): boolean {
   return trimmed !== '' && !trimmed.startsWith('#') && !isLocalResourceUrl(trimmed, baseUrl)
 }
 
-/** Neutralizes computed CSS `url()` values that point outside the local-only policy; returns a restore function. */
-function neutralizeNonLocalCssUrls(doc: Document, win: Window): () => void {
+/**
+ * What a neutralizer changed and how to put it back. `neutralized` is false when nothing in the subtree pointed
+ * outside the local-only policy, which means a capture failure there was not a blocked resource.
+ */
+interface Neutralization {
+  restore: () => void
+  neutralized: boolean
+}
+
+/** Neutralizes computed CSS `url()` values that point outside the local-only policy; returns what it changed. */
+function neutralizeNonLocalCssUrls(root: ParentNode, win: Window, baseUrl: string): Neutralization {
   const restores: Array<() => void> = []
-  doc.querySelectorAll<HTMLElement>('*').forEach((el) => {
+  root.querySelectorAll<HTMLElement>('*').forEach((el) => {
     const computed = win.getComputedStyle(el)
     for (const property of CSS_URL_PROPERTIES) {
       const value = computed.getPropertyValue(property)
       if (!value || !value.toLowerCase().includes('url(')) continue
-      const hasRemote = parseCssUrlTokens(value).some((token) => isNonLocalCssUrl(token.url, doc.baseURI))
+      const hasRemote = parseCssUrlTokens(value).some((token) => isNonLocalCssUrl(token.url, baseUrl))
       if (!hasRemote) continue
       const previousValue = el.style.getPropertyValue(property)
       const previousPriority = el.style.getPropertyPriority(property)
@@ -907,7 +943,7 @@ function neutralizeNonLocalCssUrls(doc: Document, win: Window): () => void {
       })
     }
   })
-  return () => restores.forEach((restore) => restore())
+  return { restore: () => restores.forEach((restore) => restore()), neutralized: restores.length > 0 }
 }
 
 const XLINK_NS = 'http://www.w3.org/1999/xlink'
@@ -933,10 +969,9 @@ export function neutralizeCssText(text: string, baseUrl: string): string {
  * finds there. Strip non-local resource references (`href`/`xlink:href` on image, use, feImage, pattern, etc., inline
  * styles and `<style>` text) from every SVG subtree before cloning; returns a function that restores them.
  */
-function neutralizeNonLocalSvgResources(doc: Document): () => void {
+function neutralizeNonLocalSvgResources(root: ParentNode, baseUrl: string): Neutralization {
   const restores: Array<() => void> = []
-  const baseUrl = doc.baseURI
-  doc.querySelectorAll('svg').forEach((svg) => {
+  root.querySelectorAll('svg').forEach((svg) => {
     const nodes: Element[] = [svg, ...Array.from(svg.querySelectorAll('*'))]
     for (const el of nodes) {
       for (const attr of SVG_RESOURCE_ATTRIBUTES) {
@@ -997,7 +1032,7 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
       }
     }
   })
-  return () => restores.reverse().forEach((restore) => restore())
+  return { restore: () => restores.reverse().forEach((restore) => restore()), neutralized: restores.length > 0 }
 }
 
 /** Overrides blocked pseudo-element URLs during cloning, preserving the remaining computed styles. */
@@ -1452,8 +1487,8 @@ export async function captureScrollableIframe(
       restorePseudoResources = neutralizeNonLocalPseudoResources(doc, win)
       assertRestrictedCaptureIsSafe(doc, win)
       restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
-      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
-      restoreSvgResources = neutralizeNonLocalSvgResources(doc)
+      restoreCssUrls = neutralizeNonLocalCssUrls(doc, win, doc.baseURI).restore
+      restoreSvgResources = neutralizeNonLocalSvgResources(doc, doc.baseURI).restore
     }
 
     // 强制加载懒加载图片
