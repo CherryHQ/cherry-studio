@@ -32,7 +32,8 @@ const MISSING_LABELS = {
 } as const satisfies Record<InterpretationSoundSource, string>
 
 export function gapText(t: TFunction, { fromMs, toMs, reason, missing }: InterpretationGap): string {
+  const reasonLabel = Object.hasOwn(GAP_LABELS, reason) ? GAP_LABELS[reason] : 'interpretation.caption.notice.gap_other'
   // Nothing went wrong with the microphone then, so this reason has its own words for what is missing.
-  const label = missing && reason !== 'reading-aloud' ? MISSING_LABELS[missing] : GAP_LABELS[reason]
+  const label = missing && reason !== 'reading-aloud' ? MISSING_LABELS[missing] : reasonLabel
   return t(label, { seconds: Math.round((toMs - fromMs) / 1000) })
 }

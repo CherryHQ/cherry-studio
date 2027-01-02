@@ -16,6 +16,16 @@ const toPart = (start: number, end: number): PartRange => ({
   end
 })
 
+function fitContext(part: PartRange, sizes: readonly number[], limit: number): PartRange {
+  let room = limit - sumBy(sizes.slice(part.start, part.end), (size) => size)
+  let context = part.start
+  while (context > part.context && sizes[context - 1] <= room) {
+    context--
+    room -= sizes[context]
+  }
+  return { ...part, context }
+}
+
 /** Cuts at the longest pause near `share` of the text. A part needs at least two sentences for that. */
 function cut(
   sentences: readonly Sentence[],
@@ -44,9 +54,9 @@ export function planParts(sentences: readonly Sentence[], sizes: readonly number
     const [first, second] = cut(sentences, sizes, part, Math.ceil(count / 2) / count)
     return [...split(first), ...split(second)]
   }
-  return split(toPart(0, sentences.length))
+  return split(toPart(0, sentences.length)).map((part) => fitContext(part, sizes, limit))
 }
 
 /** Undefined if there is nothing left to halve. */
-export const halve = (sentences: readonly Sentence[], sizes: readonly number[], part: PartRange) =>
-  part.end - part.start < 2 ? undefined : cut(sentences, sizes, part, 0.5)
+export const halve = (sentences: readonly Sentence[], sizes: readonly number[], part: PartRange, limit: number) =>
+  part.end - part.start < 2 ? undefined : cut(sentences, sizes, part, 0.5).map((half) => fitContext(half, sizes, limit))

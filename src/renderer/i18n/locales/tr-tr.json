@@ -2680,6 +2680,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "Mikrofon kesildi. {{seconds}} sn yalnızca bilgisayarın altyazıları var.",
   "interpretation.caption.notice.gap_not_recognized": "Konuşmanın bir kısmı tanınamadı. {{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} sn konuşma çevrilmedi.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} sn altyazı yok.",
   "interpretation.caption.notice.gap_reading_aloud": "Çeviri okunurken mikrofon sessizdi. Odadaki birinin {{seconds}} sn konuşması eksik.",
   "interpretation.caption.notice.gap_system_sound_missing": "Bilgisayarın sesi kesildi. {{seconds}} sn yalnızca mikrofonun altyazıları var.",
   "interpretation.caption.notice.listening": "Dinleniyor. Biri konuştuğunda altyazılar görünür.",

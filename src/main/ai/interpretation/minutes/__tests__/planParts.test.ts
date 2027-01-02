@@ -38,6 +38,14 @@ describe('planParts', () => {
       [0, 1],
       [1, 2]
     ])
-    expect(halve(two, [1_000, 5], parts[0])).toBeUndefined()
+    expect(halve(two, [1_000, 5], parts[0], 10)).toBeUndefined()
+  })
+
+  it('leaves out an earlier sentence when it crowds out the next part', () => {
+    const { sentences: pair } = prepareMeeting(shortTranscript(['An earlier sentence', 'A later sentence']))
+    expect(planParts(pair, [96, 8], 100)).toEqual([
+      { context: 0, start: 0, end: 1 },
+      { context: 1, start: 1, end: 2 }
+    ])
   })
 })

@@ -2680,6 +2680,7 @@
   "interpretation.caption.notice.gap_microphone_missing": "O microfone foi interrompido. {{seconds}} s só com legendas do computador.",
   "interpretation.caption.notice.gap_not_recognized": "Parte da fala não foi reconhecida. {{seconds}} s sem legendas.",
   "interpretation.caption.notice.gap_not_translated": "{{seconds}} s de fala não foram traduzidos.",
+  "interpretation.caption.notice.gap_other": "{{seconds}} s sem legendas.",
   "interpretation.caption.notice.gap_reading_aloud": "O microfone esteve em silêncio durante a leitura. Faltam {{seconds}} s de alguém na sala.",
   "interpretation.caption.notice.gap_system_sound_missing": "O som do computador foi interrompido. {{seconds}} s só com legendas do microfone.",
   "interpretation.caption.notice.listening": "A ouvir. As legendas aparecem quando alguém fala.",
