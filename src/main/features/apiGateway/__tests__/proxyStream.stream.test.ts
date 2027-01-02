@@ -1029,7 +1029,7 @@ describe('processMessage (error & pause)', () => {
   it.each([
     ['public', 'plain text', 'RBAC: access denied', 'permission_error'],
     ['internal', 'plain text', 'RBAC: access denied', 'permission_error'],
-    ['public', 'JSON', '{"error":{"message":"Key has no access"}}', 'authentication_error']
+    ['public', 'JSON', '{"error":{"message":"Key has no access"}}', 'permission_error']
   ])('reports a 403 to a %s Anthropic client by who refused it (%s)', async (caller, _body, responseBody, type) => {
     mockIsInternalAgentRequest.mockReturnValue(caller === 'internal')
     const pending = processMessage({
