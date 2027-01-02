@@ -11,12 +11,12 @@ const logger = loggerService.withContext('paintings/usePaintingFileDisplayUrl')
 /**
  * Renderable `<img src>` for a painting output file. Raster files resolve
  * synchronously to their `file://` URL; SVG files resolve asynchronously to a
- * `data:` URL of their markup (see `svgSourceToDataUrl`), `undefined` until read.
+ * `data:` URL of their markup, `undefined` while pending, or `null` if the read failed.
  */
-export function usePaintingFileDisplayUrl(file: FileMetadata | undefined): string | undefined {
+export function usePaintingFileDisplayUrl(file: FileMetadata | undefined): string | null | undefined {
   const svg = isSvgPaintingFile(file)
   const fileId = file?.id
-  const [svgUrl, setSvgUrl] = useState<{ fileId: string; url: string } | null>(null)
+  const [svgUrl, setSvgUrl] = useState<{ fileId: string; url: string | null } | null>(null)
 
   useEffect(() => {
     if (!svg || !fileId) return
@@ -25,7 +25,10 @@ export function usePaintingFileDisplayUrl(file: FileMetadata | undefined): strin
       .then((source) => {
         if (active) setSvgUrl({ fileId, url: svgSourceToDataUrl(source) })
       })
-      .catch((error) => logger.warn('Failed to read SVG painting output', { fileId, error }))
+      .catch((error) => {
+        if (active) setSvgUrl({ fileId, url: null })
+        logger.warn('Failed to read SVG painting output', { fileId, error })
+      })
     return () => {
       active = false
     }
