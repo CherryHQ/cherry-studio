@@ -9,13 +9,27 @@ export interface InterpretationDirection {
   readonly target: string
 }
 
+/** Who receives the recognised text of an engine that does not translate by itself. */
+export interface InterpretationTranslator {
+  readonly model: string
+  readonly provider: string
+  readonly providerId: string
+  /** The text stays on this computer. */
+  readonly local: boolean
+}
+
 /**
  * Where audio is processed. `cloud` means it leaves this computer; `service` is the name of who receives it, and
- * `providerId` the provider whose settings hold its address and key.
+ * `providerId` the provider whose settings hold its address and key. With a `translator`, text goes there as well.
  */
 export type InterpretationEngineLocation =
   | { readonly kind: 'local' }
-  | { readonly kind: 'cloud'; readonly service: string; readonly providerId?: string }
+  | {
+      readonly kind: 'cloud'
+      readonly service: string
+      readonly providerId?: string
+      readonly translator?: InterpretationTranslator
+    }
 
 export type InterpretationEngineIdentity = InterpretationEngineLocation & {
   readonly id: string
@@ -25,7 +39,8 @@ export type InterpretationEngineIdentity = InterpretationEngineLocation & {
 
 /**
  * `installing` means that waiting is enough; `needs-download` that something still has to be installed.
- * `unsupported-provider` means that the address in the provider's settings does not offer interpretation.
+ * `unsupported-provider` means that the address in the provider's settings does not offer interpretation, and
+ * `needs-translation-model` that the one in Cherry's settings is missing or of no use to this engine.
  */
 export type InterpretationEngineStatus =
   | 'ready'
@@ -33,6 +48,7 @@ export type InterpretationEngineStatus =
   | 'installing'
   | 'needs-key'
   | 'unsupported-provider'
+  | 'needs-translation-model'
   | 'unsupported'
 
 export type InterpretationEngineInfo = InterpretationEngineIdentity & {

@@ -1,14 +1,16 @@
-import type { InterpretationGap } from '@shared/ai/interpretation'
+import type { InterpretationDirection, InterpretationGap } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
 
 import {
   type CloudLink,
   CloudLinkError,
+  type CloudService,
   isDone,
   type LinkFailure,
   type LinkListener,
-  type OpenLink,
-  type Utterance
+  textOf,
+  type Utterance,
+  type UtteranceWord
 } from './cloudLink'
 import { endOf, HeldSound, span, startOf, type TimeRange } from './heldSound'
 
@@ -48,8 +50,8 @@ interface OpenUtterance {
 type Unheard = 'since-report' | 'since-answer' | 'nothing'
 
 /**
- * Keeps one target language going: one link after another hears the same sound. What a broken link may have missed
- * is sent again to the next one, or reported as lost. A lane is used once and ends with `finish`.
+ * Keeps one connection to a service going: one link after another hears the same sound. What a broken link may have
+ * missed is sent again to the next one, or reported as lost. A lane is used once and ends with `finish`.
  */
 export class CloudLane {
   private readonly open = new Map<string, OpenUtterance>()
@@ -78,8 +80,8 @@ export class CloudLane {
 
   constructor(
     private readonly name: string,
-    private readonly target: string,
-    private readonly openLink: OpenLink,
+    private readonly directions: readonly InterpretationDirection[],
+    private readonly service: CloudService,
     private readonly listener: LaneListener,
     private readonly signal: AbortSignal
   ) {
@@ -132,6 +134,11 @@ export class CloudLane {
     return this.ended.promise
   }
 
+  /** Ends at once with what has arrived. */
+  giveUp(): void {
+    this.link ? this.end('not-recognized', 'since-report') : this.end('connection-lost', 'since-answer')
+  }
+
   private async connect(): Promise<void> {
     const index = ++this.index
     let failedEarly: LinkFailure | undefined
@@ -146,7 +153,7 @@ export class CloudLane {
     }
     this.sentMs = 0
     this.jumps = []
-    const link = await this.openLink(this.target, listener, this.controller.signal)
+    const link = await this.service.open(this.directions, listener, this.controller.signal)
     if (this.over) return
     if (failedEarly) throw new CloudLinkError(failedEarly)
     this.link = link
@@ -204,20 +211,27 @@ export class CloudLane {
     const id = inSession(utterance.id)
     const startMs = this.sessionTime(utterance.startMs)
     const endMs = utterance.endMs === undefined ? undefined : Math.max(startMs, this.sessionTime(utterance.endMs, true))
+    const words = utterance.words?.map((word) => ({
+      ...word,
+      startMs: this.sessionTime(word.startMs),
+      endMs: this.sessionTime(word.endMs, true)
+    }))
     const inTime: Utterance = {
       ...utterance,
       id,
       startMs,
       endMs,
+      ...(words && { words }),
       speaker: utterance.speaker && inSession(utterance.speaker)
     }
     const before = this.open.get(id)
+    const lastWordMs = words?.at(-1)?.endMs
     const lastWords =
       before && wordsOf(before.utterance) === wordsOf(utterance)
         ? before.lastWords
         : {
-            fromMs: Math.max(startMs, this.answeredMs ?? startMs),
-            toMs: Math.max(startMs, this.sessionTime(this.sentMs, true))
+            fromMs: Math.max(startMs, lastWordMs ?? this.answeredMs ?? startMs),
+            toMs: Math.max(startMs, lastWordMs ?? this.sessionTime(this.sentMs, true))
           }
     if (isDone(inTime)) this.open.delete(id)
     else this.open.set(id, { utterance: inTime, lastWords })
@@ -227,13 +241,18 @@ export class CloudLane {
 
   private advance(linkMs: number): void {
     this.answeredMs = this.sessionTime(linkMs, true)
-    this.held.dropBefore(this.answeredMs - LOOKBACK_MS)
+    this.held.dropBefore(
+      this.service.translator ? Math.max(this.repeatFromMs(), this.answeredMs - HELD_MS) : this.answeredMs - LOOKBACK_MS
+    )
     this.listener.progress()
   }
 
   private makeRoom(): void {
     const dropped = this.held.trim()
-    if (dropped) this.lost = span(this.lost, dropped)
+    if (!dropped) return
+    // What the service heard long enough ago and did not mention was silence.
+    const fromMs = Math.max(dropped.fromMs, (this.answeredMs ?? 0) - LOOKBACK_MS)
+    if (dropped.toMs > fromMs) this.lost = span(this.lost, { fromMs, toMs: dropped.toMs })
   }
 
   /** The link is gone, or it has finished. */
@@ -246,11 +265,35 @@ export class CloudLane {
     if (performance.now() - this.openedAt >= STABLE_MS) this.beginTrouble()
     if (this.open.size) this.goDown()
     else this.noticeSoon()
-    const missed = this.settle(true)
-    if (missed) this.lost = span(this.lost, missed)
-    this.held.dropBefore(Math.max((this.answeredMs ?? 0) - LOOKBACK_MS, this.reportedMs, missed?.toMs ?? 0))
-    this.makeRoom()
+    if (this.service.translator) {
+      this.rewind()
+    } else {
+      const missed = this.settle(true)
+      if (missed) this.lost = span(this.lost, missed)
+      this.held.dropBefore(Math.max((this.answeredMs ?? 0) - LOOKBACK_MS, this.reportedMs, missed?.toMs ?? 0))
+      this.makeRoom()
+    }
     this.retry(failure ?? 'connection_lost')
+  }
+
+  /** Where the next link has to begin, so that it hears what is not fixed, and nothing else for a second time. */
+  private repeatFromMs(): number {
+    const [first] = this.open.values()
+    if (!first) return this.reportedMs
+    const { startMs, words = [] } = first.utterance
+    return fixedOf(words).at(-1)?.endMs ?? Math.max(this.reportedMs, startMs - LOOKBACK_MS)
+  }
+
+  /** Ends the open sentence after its fixed words. The rest comes again from the next link, as far as it is held. */
+  private rewind(): void {
+    const fromMs = this.repeatFromMs()
+    this.held.dropBefore(fromMs)
+    this.makeRoom()
+    if (!this.open.size) return
+    for (const { utterance } of this.open.values()) this.closeFixed(utterance)
+    this.open.clear()
+    this.answeredMs = this.held.startMs ?? fromMs
+    if (this.answeredMs > fromMs) this.lost = span(this.lost, { fromMs, toMs: this.answeredMs })
   }
 
   /**
@@ -266,11 +309,16 @@ export class CloudLane {
       // The next link must not hear any of these words again.
       const captionedMs = wordsOf(utterance) ? lastWords.toMs : startMs
       const spokenUntilMs = utterance.endMs ?? Math.max(captionedMs, this.answeredMs ?? 0)
+      if (this.service.translator && !isHeard) {
+        const endMs = this.closeFixed(utterance)
+        missed = span(missed, { fromMs: endMs, toMs: spokenUntilMs })
+        continue
+      }
       const surelyUntilMs = this.surelyHeardUntil(open)
       const lastWordMs = surelyUntilMs > startMs ? surelyUntilMs : lastWords.toMs
       const endMs = isHeard ? spokenUntilMs : original ? Math.min(lastWordMs, spokenUntilMs) : startMs
       if (!isHeard || isLineBroken) {
-        const isCaptioned = !isHeard && (translation || !isLineBroken)
+        const isCaptioned = !isHeard && (translation || utterance.words || !isLineBroken)
         const fromMs = isCaptioned ? Math.min(surelyUntilMs, endMs) : startMs
         missed = span(missed, { fromMs, toMs: spokenUntilMs })
       }
@@ -285,10 +333,20 @@ export class CloudLane {
     return missed
   }
 
-  /** Words arrive a moment after they were said. Once the speech is over, they no longer show how far it was heard. */
+  private closeFixed(utterance: Utterance): number {
+    const words = fixedOf(utterance.words ?? [])
+    const endMs = words.at(-1)?.endMs ?? utterance.startMs
+    this.listener.utterance({ ...utterance, endMs, words, original: textOf(words), originalState: 'complete' })
+    return endMs
+  }
+
+  /**
+   * Words arrive a moment after they were said. Once the speech is over, they no longer show how far it was heard,
+   * unless they come with their times.
+   */
   private surelyHeardUntil({ utterance, lastWords }: OpenUtterance): number {
     const spokenUntilMs = utterance.endMs ?? (this.finishing ? this.held.endMs : undefined)
-    if (spokenUntilMs === undefined) return lastWords.fromMs
+    if (spokenUntilMs === undefined || utterance.words?.length) return lastWords.fromMs
     return Math.max(utterance.startMs, Math.min(lastWords.fromMs, spokenUntilMs - LOOKBACK_MS))
   }
 
@@ -345,5 +403,7 @@ export class CloudLane {
     this.ended.resolve()
   }
 }
+
+const fixedOf = (words: readonly UtteranceWord[]) => words.filter(({ fixed }) => fixed)
 
 const wordsOf = ({ original, translation }: Utterance) => original || translation

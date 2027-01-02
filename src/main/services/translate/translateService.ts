@@ -28,10 +28,11 @@ import {
 import { modelService } from '@main/data/services/ModelService'
 import { providerService } from '@main/data/services/ProviderService'
 import { translateLanguageService } from '@main/data/services/TranslateLanguageService'
-import { deriveThinkingOptions, resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
+import { deriveThinkingOptions, nearestThinkingOption, resolveSupportedReasoningEffort } from '@shared/ai/reasoning'
 import { isTranslateLangCode, type TranslateLangCode } from '@shared/data/preference/preferenceTypes'
 import type { Model } from '@shared/data/types/model'
 import { createUniqueModelId, isUniqueModelId, parseUniqueModelId, type UniqueModelId } from '@shared/data/types/model'
+import type { Provider } from '@shared/data/types/provider'
 import type { TranslateLanguage } from '@shared/data/types/translate'
 import type { ReasoningEffortOption } from '@shared/types/aiSdk'
 import { isNonChatModel, isQwenMTModel } from '@shared/utils/model'
@@ -91,6 +92,22 @@ interface ResolvedPayload {
   /** Carried out so `open` can gate the sampling settings against this model's capabilities. */
   model: Model
 }
+
+/** What translates at one moment. It stays the same when the settings change later. */
+export interface ResolvedTranslator {
+  readonly uniqueModelId: UniqueModelId
+  readonly model: Model
+  readonly provider: Provider
+  readonly reasoningEffort: ReasoningEffortOption
+  readonly callOverrides: CallOverrides
+  /** `targetLanguage` is an English name, as in the presets. */
+  promptFor(text: string, targetLanguage: string): string
+}
+
+const fillPrompt = (prompt: string, text: string, targetLanguage: string) =>
+  prompt.replaceAll(/{{target_language}}|{{text}}/g, (placeholder) =>
+    placeholder === '{{target_language}}' ? targetLanguage : text
+  )
 
 export class TranslateService {
   /**
@@ -153,12 +170,17 @@ export class TranslateService {
    * re-projects against the endpoint the request actually uses. #19693 is the
    * exit — it moves this gate inside the pipeline, where both are known.
    */
-  resolveRequestParameters(model: Model): { reasoningEffort: ReasoningEffortOption; callOverrides: CallOverrides } {
+  resolveRequestParameters(
+    model: Model,
+    { leastReasoning = false } = {}
+  ): { reasoningEffort: ReasoningEffortOption; callOverrides: CallOverrides } {
     const preferenceService = application.get('PreferenceService')
     const storedEffort = preferenceService.get('feature.translate.reasoning_effort')
-    const reasoningEffort = deriveThinkingOptions(model)?.length
-      ? resolveSupportedReasoningEffort(model, storedEffort)
-      : storedEffort
+    const options = deriveThinkingOptions(model)
+    const supportedEffort = options?.length ? resolveSupportedReasoningEffort(model, storedEffort) : storedEffort
+    const reasoningEffort = leastReasoning
+      ? (nearestThinkingOption('none', options ?? []) ?? 'default')
+      : supportedEffort
     const settings = {
       temperature: preferenceService.get('feature.translate.temperature'),
       enableTemperature: preferenceService.get('feature.translate.enable_temperature'),
@@ -188,41 +210,42 @@ export class TranslateService {
    * matches the renderer-side v1 behaviour.
    */
   resolveTranslatePayload(text: string, targetLanguage: TranslateLanguage): ResolvedPayload {
-    const preferenceService = application.get('PreferenceService')
-    const modelIdRaw = preferenceService.get('feature.translate.model_id')
-    if (!modelIdRaw || !isUniqueModelId(modelIdRaw)) {
-      throw new Error(NOT_CONFIGURED_ERROR)
-    }
-    const { providerId, modelId } = parseUniqueModelId(modelIdRaw)
-    let provider: ReturnType<typeof providerService.getByProviderId> | undefined
-    let model: ReturnType<typeof modelService.getByKey> | undefined
-    try {
-      provider = providerService.getByProviderId(providerId)
-      model = modelService.getByKey(providerId, modelId)
-    } catch {
-      provider = undefined
-      model = undefined
-    }
-    if (
-      !provider ||
-      !model ||
-      !provider.isEnabled ||
-      isAgentOnlyProvider(provider) ||
-      !model.isEnabled ||
-      isNonChatModel(model)
-    ) {
-      throw new Error(NOT_CONFIGURED_ERROR)
-    }
-    const uniqueModelId = createUniqueModelId(providerId, modelId)
-    const content = isQwenMTModel(model)
-      ? text
-      : preferenceService
-          .get('feature.translate.model_prompt')
-          .replaceAll(/{{target_language}}|{{text}}/g, (placeholder) =>
-            placeholder === '{{target_language}}' ? targetLanguage.value : text
-          )
-
+    const configured = this.findConfigured()
+    if (!configured) throw new Error(NOT_CONFIGURED_ERROR)
+    const { uniqueModelId, model } = configured
+    const prompt = application.get('PreferenceService').get('feature.translate.model_prompt')
+    const content = isQwenMTModel(model) ? text : fillPrompt(prompt, text, targetLanguage.value)
     return { uniqueModelId, content, model }
+  }
+
+  /**
+   * For a caller without a window that translates many texts with the same model and prompt, as fast as the model
+   * can. Undefined when no model is set or it cannot be used.
+   */
+  resolveTranslator(): ResolvedTranslator | undefined {
+    const configured = this.findConfigured()
+    if (!configured) return undefined
+    const prompt = application.get('PreferenceService').get('feature.translate.model_prompt')
+    return {
+      ...configured,
+      ...this.resolveRequestParameters(configured.model, { leastReasoning: true }),
+      promptFor: (text, targetLanguage) => fillPrompt(prompt, text, targetLanguage)
+    }
+  }
+
+  private findConfigured(): { uniqueModelId: UniqueModelId; model: Model; provider: Provider } | undefined {
+    const modelIdRaw = application.get('PreferenceService').get('feature.translate.model_id')
+    if (!modelIdRaw || !isUniqueModelId(modelIdRaw)) return undefined
+    const { providerId, modelId } = parseUniqueModelId(modelIdRaw)
+    try {
+      const provider = providerService.getByProviderId(providerId)
+      const model = modelService.getByKey(providerId, modelId)
+      const isUsable =
+        provider?.isEnabled && !isAgentOnlyProvider(provider) && model?.isEnabled && !isNonChatModel(model)
+      return isUsable ? { uniqueModelId: createUniqueModelId(providerId, modelId), model, provider } : undefined
+    } catch {
+      return undefined
+    }
   }
 }
 

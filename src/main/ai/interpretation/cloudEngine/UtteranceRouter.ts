@@ -92,7 +92,7 @@ export class UtteranceRouter {
 const isSilent = ({ original, translation }: Utterance) => !original && !translation
 
 /** A related language goes where its script fits, like Cantonese to Chinese. */
-function closest(language: string, first: string, second: string): string | undefined {
+export function closest(language: string, first: string, second: string): string | undefined {
   if (language === first || language === second) return language
   const fitsFirst = shareScript(language, first)
   const fitsSecond = shareScript(language, second)

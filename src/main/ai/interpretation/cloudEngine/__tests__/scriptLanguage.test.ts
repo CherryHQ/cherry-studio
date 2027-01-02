@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { languageByScript } from '../scriptLanguage'
+import { languageByScript, likelyLanguage } from '../scriptLanguage'
 
 describe('languageByScript', () => {
   it.each([
@@ -25,5 +25,17 @@ describe('languageByScript', () => {
     const decided = answers.slice(answers.findIndex((answer) => answer !== undefined))
     expect(decided.length).toBeGreaterThan(20)
     expect(new Set(decided).size).toBe(1)
+  })
+})
+
+describe('likelyLanguage', () => {
+  it.each([
+    ['好的。', ['en', 'zh'], 'zh'],
+    ['Okay.', ['zh', 'en'], 'en'],
+    ['GitHub 上的', ['zh', 'en'], 'zh'],
+    ['12345', ['zh', 'en'], 'zh'],
+    ['Oui.', ['en', 'fr'], 'en']
+  ] as const)('guesses that %s among %j is %s', (text, languages, expected) => {
+    expect(likelyLanguage(text, languages)).toBe(expected)
   })
 })

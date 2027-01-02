@@ -1,8 +1,9 @@
 import type { InterpretationDirection } from '@shared/ai/interpretation'
 import type { SpeechPcmChunk } from '@shared/ai/voice'
+import type { InterpretationErrorReason } from '@shared/ipc/errors/interpretation'
 
 import type { InterpretationEngineRequest, InterpretationEngineRun } from '../engineTypes'
-import type { OpenLink } from './cloudLink'
+import type { CloudService } from './cloudLink'
 import { CloudStretch } from './CloudStretch'
 
 /** How long a service may take to complete what was said before a pause or a change of direction. */
@@ -21,12 +22,14 @@ export class CloudEngineRun implements InterpretationEngineRun {
   private readonly finishing = new Set<CloudStretch>()
   private stretches = 0
   private connected = true
+  private stopping = false
 
   constructor(
     private readonly request: InterpretationEngineRequest,
-    private readonly openLink: OpenLink
+    private readonly service: CloudService
   ) {
     this.directions = request.directions
+    void service.translator?.unavailable.then(() => this.fail('translation_unavailable'))
   }
 
   /** Rejects when the service cannot be used. */
@@ -56,8 +59,20 @@ export class CloudEngineRun implements InterpretationEngineRun {
   }
 
   async stop(): Promise<void> {
+    this.stopping = true
     this.finishCurrent()
-    await Promise.all([...this.finishing].map((stretch) => stretch.finish(STOP_LIMIT_MS)))
+    try {
+      await Promise.all([...this.finishing].map((stretch) => stretch.stop(STOP_LIMIT_MS)))
+    } finally {
+      this.service.translator?.dispose()
+    }
+  }
+
+  /** The session ends with this, so what is missing comes first. During a stop, the service may still finish. */
+  private fail(reason: InterpretationErrorReason): void {
+    this.service.translator?.dispose()
+    if (!this.stopping) for (const stretch of [...this.finishing, this.current]) stretch?.giveUp()
+    this.request.emit({ type: 'failed', reason })
   }
 
   private finishCurrent(): void {
@@ -73,14 +88,14 @@ export class CloudEngineRun implements InterpretationEngineRun {
     const stretch: CloudStretch = new CloudStretch({
       name: `${++this.stretches}`,
       directions: this.directions,
-      openLink: this.openLink,
+      service: this.service,
       emit,
       onConnected: (connected) => {
         if (this.current !== stretch || this.connected === connected) return
         this.connected = connected
         emit({ type: 'connection', connected })
       },
-      onFailed: (reason) => emit({ type: 'failed', reason }),
+      onFailed: (reason) => this.fail(reason),
       signal
     })
     if (connectNow) stretch.startUnnoticed()

@@ -7,14 +7,17 @@ import type { Provider } from '@shared/data/types/provider'
 import type { InterpretationEngine, InterpretationEngineRequest, InterpretationEngineRun } from '../../engineTypes'
 import { InterpretationRuntimeError } from '../../InterpretationRuntimeError'
 import { CloudEngineRun } from '../CloudEngineRun'
-import { CloudLinkError } from '../cloudLink'
-import { openQwenLink, type QwenService } from './qwenLink'
+import { CloudLinkError, type OpenLink } from '../cloudLink'
+import { cloudTranslator } from '../cloudTranslator'
+import { findTranslator } from '../translator'
+import { QWEN_ASR_LANGUAGES } from './qwenAsrLanguages'
+import { openQwenAsrLink } from './qwenAsrLink'
+import { openQwenLink } from './qwenLink'
+import type { QwenService } from './qwenSocket'
 
-const MODEL = 'qwen3.8-livetranslate-flash-realtime'
-const NAME = 'Qwen LiveTranslate'
 const COMPANY = 'Alibaba Cloud'
 
-/** Every address of the service and the region that receives the sound. The model exists in these two only. */
+/** Every address of the service and the region that receives the sound. The models exist in these two only. */
 const REGIONS: readonly (readonly [RegExp, string])[] = [
   [/^(?:cn-beijing\.)?maas\.qianwenaiapi\.com$/, 'Beijing'],
   [/^cn-beijing\.maas\.qwencloudapi\.com$/, 'Beijing'],
@@ -26,67 +29,116 @@ const REGIONS: readonly (readonly [RegExp, string])[] = [
   [/^dashscope-intl\.aliyuncs\.com$/, 'Singapore']
 ]
 
-/** Spoken languages and targets are the same. https://help.aliyun.com/zh/model-studio/live-translate */
-const LANGUAGES = (
-  'zh en yue ja ko ar de fr es pt it ru id ms th vi tr hi ur nl nb sv da fi pl cs is he fa fil ' +
-  'af ast az be bg bn bs ca ceb el et gl gu hr hu jv kk kn ky lv mk ml mr pa ro sk sl sw tg uk'
-).split(' ')
+const eachIntoEach = (languages: readonly string[]): readonly InterpretationDirection[] =>
+  languages.flatMap((source) => languages.filter((target) => target !== source).map((target) => ({ source, target })))
 
-const DIRECTIONS: readonly InterpretationDirection[] = LANGUAGES.flatMap((source) =>
-  LANGUAGES.filter((target) => target !== source).map((target) => ({ source, target }))
-)
+interface QwenProduct {
+  readonly id: string
+  readonly name: string
+  readonly path: string
+  readonly directions: readonly InterpretationDirection[]
+  readonly speakers: boolean
+  /** It only recognises, and Cherry's translation model does the rest. */
+  readonly needsTranslator: boolean
+  readonly connect: (service: QwenService) => OpenLink
+}
+
+const LIVE_TRANSLATE: QwenProduct = {
+  id: 'qwen-live-translate',
+  name: 'Qwen LiveTranslate',
+  path: '/api-ws/v1/realtime?model=qwen3.8-livetranslate-flash-realtime',
+  /** Spoken languages and targets are the same. https://help.aliyun.com/zh/model-studio/live-translate */
+  directions: eachIntoEach(
+    (
+      'zh en yue ja ko ar de fr es pt it ru id ms th vi tr hi ur nl nb sv da fi pl cs is he fa fil ' +
+      'af ast az be bg bn bs ca ceb el et gl gu hr hu jv kk kn ky lv mk ml mr pa ro sk sl sw tg uk'
+    ).split(' ')
+  ),
+  speakers: true,
+  needsTranslator: false,
+  connect:
+    (service) =>
+    ([{ target }], ...rest) =>
+      openQwenLink(service, target, ...rest)
+}
+
+const AUDIO_ASR: QwenProduct = {
+  id: 'qwen-audio-asr',
+  name: 'Qwen Audio ASR',
+  path: '/api-ws/v1/inference',
+  directions: eachIntoEach(QWEN_ASR_LANGUAGES),
+  speakers: false,
+  needsTranslator: true,
+  // Both languages, also for one direction: people may answer in the other one.
+  connect:
+    (service) =>
+    ([{ source, target }], ...rest) =>
+      openQwenAsrLink(service, [source, target], ...rest)
+}
 
 interface QwenPlatform {
-  readonly id: string
+  readonly idSuffix: string
   readonly providerId: string
   readonly pricingUrl: string
 }
 
-/** Two engines, so that a removed key never moves the sound to another region by itself. */
+/** An engine for each, so that a removed key never moves the sound to another region by itself. */
 const PLATFORMS: readonly QwenPlatform[] = [
   {
-    id: 'qwen-live-translate',
+    idSuffix: '',
     providerId: 'dashscope',
     pricingUrl: 'https://platform.qianwenai.com/docs/developer-guides/getting-started/model-prices'
   },
   {
-    id: 'qwen-live-translate-intl',
+    idSuffix: '-intl',
     providerId: 'qwencloud',
     pricingUrl: 'https://docs.qwencloud.com/developer-guides/getting-started/model-prices'
   }
 ]
 
-function createEngine({ id, providerId, pricingUrl }: QwenPlatform): InterpretationEngine {
+function createEngine(product: QwenProduct, platform: QwenPlatform): InterpretationEngine {
+  const { providerId, pricingUrl } = platform
   return {
-    id,
+    id: product.id + platform.idSuffix,
     async getInfo() {
       const { status, region } = readSetup(providerId)
+      const translator = product.needsTranslator ? findTranslator({ preview: true })?.info : undefined
+      const lacksTranslator = product.needsTranslator && !translator
       return {
         kind: 'cloud',
-        name: NAME,
+        name: translator ? `${product.name} + ${translator.model}` : product.name,
         service: region ? `${COMPANY} (${region})` : COMPANY,
         providerId,
+        ...(translator && { translator }),
         pricingUrl,
-        languages: DIRECTIONS,
-        status,
+        languages: product.directions,
+        status: status === 'ready' && lacksTranslator ? 'needs-translation-model' : status,
         offline: false,
         speech: false,
         hotwords: false,
-        speakers: true
+        speakers: product.speakers
       }
     },
-    start: (request) => start(providerId, request)
+    start: (request) => start(product, providerId, request)
   }
 }
 
-async function start(providerId: string, request: InterpretationEngineRequest): Promise<InterpretationEngineRun> {
+async function start(
+  product: QwenProduct,
+  providerId: string,
+  request: InterpretationEngineRequest
+): Promise<InterpretationEngineRun> {
   const { host } = readSetup(providerId)
   const key = providerService.resolveApiKey(providerId).value
+  const translator = product.needsTranslator ? findTranslator() : undefined
   if (!host) throw new InterpretationRuntimeError('provider_unsupported')
   if (!key) throw new InterpretationRuntimeError('key_required')
-  // Read once: the session keeps its address and key, whatever happens to the settings.
-  const service: QwenService = { url: `wss://${host}/api-ws/v1/realtime?model=${MODEL}`, key }
-  const run = new CloudEngineRun(request, (target, listener, signal) => openQwenLink(service, target, listener, signal))
+  if (product.needsTranslator && !translator) throw new InterpretationRuntimeError('translation_model_required')
+  // Read once: the session keeps its address, key and translator, whatever happens to the settings.
+  const run = new CloudEngineRun(request, {
+    open: product.connect({ url: `wss://${host}${product.path}`, key }),
+    ...(translator && { translator: cloudTranslator(translator, request.signal) })
+  })
   try {
     await run.start()
     return run
@@ -122,4 +174,6 @@ function findProvider(providerId: string): Provider | undefined {
   }
 }
 
-export const qwenEngines: readonly InterpretationEngine[] = PLATFORMS.map(createEngine)
+export const qwenEngines: readonly InterpretationEngine[] = [LIVE_TRANSLATE, AUDIO_ASR].flatMap((product) =>
+  PLATFORMS.map((platform) => createEngine(product, platform))
+)
