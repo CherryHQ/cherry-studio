@@ -6,6 +6,7 @@ import type { FileHandle } from '@shared/data/types/file'
 import { fileErrorCodes } from '@shared/ipc/errors/file'
 import { IpcError } from '@shared/ipc/errors/IpcError'
 import type { FileEditBaseline, FileEditResource } from '@shared/ipc/schemas/fileEdit'
+import { FILE_EDIT_MAX_SIZE_BYTES } from '@shared/types/file'
 
 const logger = loggerService.withContext('FileEditSessionManager')
 
@@ -92,7 +93,21 @@ class AcquisitionInterruptedError extends Error {}
 function targetUnavailable(error: unknown): boolean {
   return (
     error instanceof IpcError &&
-    (error.code === fileErrorCodes.EDIT_MISSING || error.code === fileErrorCodes.EDIT_TARGET_CHANGED)
+    (error.code === fileErrorCodes.EDIT_MISSING ||
+      error.code === fileErrorCodes.EDIT_TARGET_CHANGED ||
+      error.code === fileErrorCodes.EDIT_UNSUPPORTED)
+  )
+}
+
+function isOversizedSession(session: Session): boolean {
+  return session.disk.baseline.version.size > FILE_EDIT_MAX_SIZE_BYTES
+}
+
+function isUnsupportedSizeError(error: unknown): boolean {
+  return (
+    error instanceof IpcError &&
+    error.code === fileErrorCodes.EDIT_UNSUPPORTED &&
+    (error.data as { reason?: unknown } | undefined)?.reason === 'size'
   )
 }
 
@@ -620,6 +635,10 @@ export class FileEditSessionManager {
       })
     } catch (error) {
       if (generation === session.readGeneration) {
+        if (isOversizedSession(session) && isUnsupportedSizeError(error)) {
+          if (checking) this.publish(session, { target: 'ready', readError: undefined, freshness: 'unknown' })
+          return
+        }
         if (targetUnavailable(error)) this.retire(session, asError(error))
         else if (checking) this.publish(session, { target: 'unverified', readError: asError(error) })
         logger.warn('File edit observation read failed', {

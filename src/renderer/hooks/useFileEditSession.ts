@@ -118,9 +118,16 @@ export function useFileEditSession(
         if (acquisitionError && (command === 'flush' || command === 'discard')) return Promise.resolve()
         return Promise.reject(new Error('File session is not ready'))
       }
+      const current = lease.getSnapshot()
+      if (current.target === 'retired') {
+        if (!current.isDirty && (command === 'flush' || command === 'discard')) return Promise.resolve()
+        if (current.isDirty && command === 'discard') {
+          return manager.recover(current.sessionId, 'discard')
+        }
+      }
       return lease[command]()
     },
-    [lease, acquisitionError]
+    [lease, acquisitionError, manager]
   )
 
   const commands = useMemo(

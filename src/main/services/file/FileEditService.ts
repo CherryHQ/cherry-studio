@@ -196,7 +196,8 @@ export class FileEditService extends BaseService {
     const failure = this.normalize(error)
     const classifiedError =
       error instanceof PathStaleVersionError || error instanceof StaleVersionError ? failure : error
-    logFailure(logger, 'File editing failed', error, operation, classifyFileFailure(classifiedError, externalPath))
+    const facts = classifyFileFailure(classifiedError, externalPath)
+    logFailure(logger, 'File editing failed', error, operation, facts, facts.kind === 'expected' ? 'warn' : 'error')
     markReportingHandled(failure)
     return failure
   }
