@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/feature/2026-12-12-scheduled-task-catch-up-policy.md
+2026-12-12-scheduled-task-catch-up-policy.md: 715a11b81b02f748a13bedd94f2c84be6a459ddd
+2026-12-12-scheduled-task-catch-up-policy.zh.md: 7ec3ae97545558e239235ea45474ad4b76b46fbb
