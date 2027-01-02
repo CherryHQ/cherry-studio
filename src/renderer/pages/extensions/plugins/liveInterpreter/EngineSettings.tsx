@@ -69,6 +69,16 @@ function CloudModels({ engine }: { readonly engine: Extract<InterpretationEngine
     needsTranslator && !engine.translator
       ? t('interpretation.settings.privacy_no_translator', { service: engine.service })
       : receiversText(engine, t)
+  const pricingNote =
+    realtime?.role === 'combined'
+      ? t('interpretation.settings.cost_cloud')
+      : needsTranslator
+        ? t(
+            engine.translator?.local
+              ? 'interpretation.settings.cost_recognition'
+              : 'interpretation.settings.cost_separate'
+          )
+        : undefined
 
   return (
     <>
@@ -83,9 +93,12 @@ function CloudModels({ engine }: { readonly engine: Extract<InterpretationEngine
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>{receivers}</p>
           {engine.pricingUrl && (
-            <a href={engine.pricingUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">
-              {t('interpretation.settings.prices')}
-            </a>
+            <p>
+              {pricingNote && `${pricingNote} `}
+              <a href={engine.pricingUrl} target="_blank" rel="noreferrer" className="underline underline-offset-2">
+                {t('interpretation.settings.prices')}
+              </a>
+            </p>
           )}
         </div>
         {engine.providerId && <SettingsButton place={providerSettings(engine.providerId)} />}

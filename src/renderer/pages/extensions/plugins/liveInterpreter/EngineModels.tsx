@@ -1,9 +1,11 @@
 import { useTranslation } from 'react-i18next'
+import useSWR from 'swr'
 
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@cherrystudio/ui'
 import { useSharedCacheSelector } from '@data/hooks/useCache'
 import { usePreference } from '@data/hooks/usePreference'
 import { loggerService } from '@logger'
+import { ipcApi } from '@renderer/ipc'
 import { openSettingsTab } from '@renderer/services/mainWindowNavigation'
 import type { InterpretationModelChoice } from '@shared/ai/interpretation'
 import { LOCAL_MODEL_STATUS_CACHE_KEY } from '@shared/data/presets/localModel'
@@ -16,8 +18,20 @@ export function EngineModels({ models }: { readonly models: readonly Interpretat
   const { t } = useTranslation()
   const [recognition, chooseRecognition] = usePreference('feature.interpretation.local.recognition_model')
   const [translation, chooseTranslation] = usePreference('feature.interpretation.local.translation_model')
+  const compatible = models.filter(({ unusable }) => !unusable)
+  const bundles = [...new Set(compatible.map(({ bundleId }) => bundleId))]
+  const { isLoading } = useSWR(
+    bundles.length ? (['local_model.get_status', bundles] as const) : null,
+    ([route, ids]) => Promise.all(ids.map((id) => ipcApi.request(route, { id }))),
+    {
+      revalidateOnFocus: false,
+      revalidateOnReconnect: false,
+      shouldRetryOnError: false,
+      onError: (error) => logger.warn('Failed to check interpretation model status', error)
+    }
+  )
   const statuses = useSharedCacheSelector([LOCAL_MODEL_STATUS_CACHE_KEY], ([entries]) => entries)
-  const available = models.filter(({ bundleId, unusable }) => !unusable && statuses?.[bundleId]?.status === 'ready')
+  const available = compatible.filter(({ bundleId }) => statuses?.[bundleId]?.status === 'ready')
   const roles = [
     {
       role: 'recognition',
@@ -62,7 +76,7 @@ export function EngineModels({ models }: { readonly models: readonly Interpretat
                 </SelectContent>
               </Select>
             ) : (
-              <span className="text-sm text-muted-foreground">{t('common.none')}</span>
+              <span className="text-sm text-muted-foreground">{t(isLoading ? 'common.loading' : 'common.none')}</span>
             )}
           </Setting>
         )

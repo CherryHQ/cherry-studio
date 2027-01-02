@@ -22,6 +22,8 @@ import { toast } from '@renderer/services/toast'
 import { VoiceDomainError, voiceService } from '@renderer/services/voice'
 import { appLaunchpadPageSlot } from '@renderer/utils/pluginUi'
 import { type CaptionPlace, LIVE_INTERPRETER_PLUGIN_ID } from '@shared/ai/interpretation'
+import { HY_MT3_BUNDLE_ID } from '@shared/ai/localTranslation'
+import { FUNASR_BUNDLE_ID, FUNASR_MODEL_ID, X_ASR_BUNDLE_ID, X_ASR_MODEL_ID } from '@shared/ai/localVoice'
 import type { Model } from '@shared/data/types/model'
 import { interpretationErrorCodes, transcriptErrorCodes } from '@shared/ipc/errors/interpretation'
 import { IpcError } from '@shared/ipc/errors/IpcError'
@@ -505,6 +507,8 @@ describe('engines in the cloud', () => {
     openAt(RECOGNITION)
     expect(await screen.findByText('qwen-realtime')).toBeVisible()
     expect(screen.queryByRole('combobox', { name: 'Translation model' })).toBeNull()
+    expect(await screen.findByText(/Using both directions costs about twice as much/)).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Prices' })).toHaveAttribute('href', BEIJING.pricingUrl)
   })
 
   it.each([
@@ -554,20 +558,34 @@ describe('engines in the cloud', () => {
     })
 
     it.each([
-      ['another service', {}, 'Audio is sent to Example Cloud (Beijing), text to Example Text'],
-      ['the same service', { providerId: 'example-cn' }, 'Audio and text are sent to Example Cloud (Beijing)'],
-      ['this computer', { local: true }, 'Audio is sent to Example Cloud (Beijing), text stays on this computer']
-    ])('tells who receives the audio and the text: %s', async (_case, translator, receivers) => {
-      engines = [LOCAL, recogniser({ translator: { ...TRANSLATOR, ...translator } })]
-      storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
-      openAt(RECOGNITION)
-      expect(await screen.findByText(receivers, { selector: 'p' })).toBeVisible()
-      cleanup()
+      ['another service', {}, 'Audio is sent to Example Cloud (Beijing), text to Example Text', /charges depend/],
+      [
+        'the same service',
+        { providerId: 'example-cn' },
+        'Audio and text are sent to Example Cloud (Beijing)',
+        /charges depend/
+      ],
+      [
+        'this computer',
+        { local: true },
+        'Audio is sent to Example Cloud (Beijing), text stays on this computer',
+        /Translation on this computer costs nothing/
+      ]
+    ])(
+      'tells who receives the audio and the text and how translation is charged: %s',
+      async (_case, translator, receivers, cost) => {
+        engines = [LOCAL, recogniser({ translator: { ...TRANSLATOR, ...translator } })]
+        storedPreferences.values = { 'feature.interpretation.engine': 'recogniser' }
+        openAt(RECOGNITION)
+        expect(await screen.findByText(receivers, { selector: 'p' })).toBeVisible()
+        expect(await screen.findByText(cost)).toBeVisible()
+        cleanup()
 
-      openAt(PAGE)
-      await button('Start')
-      expect(screen.getByText(receivers, { selector: 'p' })).toBeVisible()
-    })
+        openAt(PAGE)
+        await button('Start')
+        expect(screen.getByText(receivers, { selector: 'p' })).toBeVisible()
+      }
+    )
 
     it('name both services in the rows of the first page', async () => {
       engines = [LOCAL, recogniser({ translator: TRANSLATOR })]
@@ -796,6 +814,39 @@ describe('the local models', () => {
     expect(screen.queryByRole('option', { name: 'Example Slow' })).toBeNull()
     await userEvent.click(await screen.findByRole('option', { name: 'Example Hears' }))
     expect(read('feature.interpretation.local.recognition_model')).toBe(HEARS.modelId)
+  })
+
+  it('offers installed replacements on a cold start with an incompatible saved recognizer', async () => {
+    engines = [{ ...LOCAL, status: 'unsupported' }]
+    models = [
+      { ...HEARS, selected: false, name: 'X-ASR', modelId: X_ASR_MODEL_ID, bundleId: X_ASR_BUNDLE_ID },
+      {
+        ...HEARS,
+        name: 'FunASR Nano',
+        modelId: FUNASR_MODEL_ID,
+        bundleId: FUNASR_BUNDLE_ID,
+        unusable: ['segment-only']
+      },
+      { ...TRANSLATES, name: 'Hy-MT3', modelId: HY_MT3_BUNDLE_ID, bundleId: HY_MT3_BUNDLE_ID }
+    ]
+    storedPreferences.values['feature.interpretation.local.recognition_model'] = FUNASR_MODEL_ID
+    storedPreferences.values['feature.interpretation.local.translation_model'] = HY_MT3_BUNDLE_ID
+    const cached: Record<string, typeof READY> = {}
+    MockUseCacheUtils.setSharedCacheValue('local_model.statuses', {})
+    captionIpc.answer('local_model.get_status', (input) => {
+      const { id } = input as { id: string }
+      cached[id] = READY
+      MockUseCacheUtils.setSharedCacheValue('local_model.statuses', { ...cached } as never)
+      return READY
+    })
+
+    openAt(RECOGNITION)
+    expect(await screen.findByRole('combobox', { name: 'Translation' })).toHaveTextContent('Hy-MT3')
+    expect(read('feature.interpretation.local.recognition_model')).toBe(FUNASR_MODEL_ID)
+    await openSelector('Recognition')
+    expect(screen.queryByRole('option', { name: 'FunASR Nano' })).toBeNull()
+    await userEvent.click(await screen.findByRole('option', { name: 'X-ASR' }))
+    expect(read('feature.interpretation.local.recognition_model')).toBe(X_ASR_MODEL_ID)
   })
 })
 
