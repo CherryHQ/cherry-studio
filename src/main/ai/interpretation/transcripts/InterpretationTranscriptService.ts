@@ -23,6 +23,7 @@ import { TranscriptReadError } from './TranscriptReadError'
 const logger = loggerService.withContext('InterpretationTranscriptService')
 
 const KEEP = 'feature.interpretation.transcript.keep'
+const RESULT = 'interpretation.transcript.result'
 /** What a crash can cost at most. */
 const SAVE_INTERVAL_MS = 60_000
 const FILE_NAME = 'transcript.jsonl'
@@ -33,6 +34,7 @@ const HEAD_BYTES = 16 * 1024
 type Current = {
   readonly sessionId: string
   active: boolean
+  withdrawals: number
   /** Of the snapshot that was stored last. */
   savedSequence?: number
 }
@@ -151,7 +153,7 @@ export class InterpretationTranscriptService extends BaseService {
   private follow(state: InterpretationSessionState): void {
     if (state.phase === 'idle') return
     if (state.phase === 'starting') {
-      this.current = { sessionId: state.sessionId, active: true }
+      this.current = { sessionId: state.sessionId, active: true, withdrawals: 0 }
     } else if ((state.phase === 'stopped' || state.phase === 'failed') && this.current) {
       this.current.active = false
       this.save()
@@ -186,19 +188,23 @@ export class InterpretationTranscriptService extends BaseService {
     const content = writeTranscript(snapshot, last)
     if (!content) return
     current.savedSequence = snapshot.sequence
-    const { sessionId } = current
+    const { sessionId, withdrawals } = current
+    const wasWithdrawn = () => current.withdrawals !== withdrawals
     this.run(async () => {
-      if (!this.hasConsent()) return
+      if (wasWithdrawn() || !this.hasConsent()) return
       try {
         await mkdir(this.directoryOf(sessionId), { recursive: true, mode: 0o700 })
+        if (wasWithdrawn()) return
         await atomicWriteFile(this.fileOf(sessionId), content, { mode: 0o600 })
-        this.report({ sessionId })
+        if (!wasWithdrawn()) this.report({ sessionId })
       } catch (error) {
-        current.savedSequence = undefined
         logger.error('Failed to keep an interpretation transcript', error as Error, { sessionId })
         // A folder means that the transcript is kept. This leaves one that holds an earlier save.
         await rmdir(this.directoryOf(sessionId)).catch(() => undefined)
-        this.report({ sessionId, problem: problemOf(error) })
+        if (!wasWithdrawn()) {
+          current.savedSequence = undefined
+          this.report({ sessionId, problem: problemOf(error) })
+        }
       }
       if (!this.isActive(sessionId)) this.announceChange()
     })
@@ -211,9 +217,14 @@ export class InterpretationTranscriptService extends BaseService {
 
   /** Takes back what was stored of a session that is still active. Transcripts from before stay. */
   private withdraw(): void {
-    if (!this.current?.active) return
-    this.current.savedSequence = undefined
-    this.withdrawn.add(this.current.sessionId)
+    const { current } = this
+    if (!current?.active) return
+    const { sessionId } = current
+    current.withdrawals++
+    current.savedSequence = undefined
+    this.withdrawn.add(sessionId)
+    // The checkpoint stops representing this session as soon as consent is withdrawn.
+    if (application.get('CacheService').getShared(RESULT)?.sessionId === sessionId) this.report(null)
     this.removeWithdrawn()
   }
 
@@ -224,8 +235,7 @@ export class InterpretationTranscriptService extends BaseService {
       this.run(async () => {
         if (!this.withdrawn.has(sessionId)) return
         await this.removeDirectory(sessionId)
-        if (inMemory) this.report(null)
-        else this._onDeleted.fire([sessionId])
+        if (!inMemory) this._onDeleted.fire([sessionId])
         if (!this.isActive(sessionId)) this.announceChange()
       })
     }
@@ -294,7 +304,7 @@ export class InterpretationTranscriptService extends BaseService {
   }
 
   private report(result: InterpretationTranscriptResult | null): void {
-    application.get('CacheService').setShared('interpretation.transcript.result', result)
+    application.get('CacheService').setShared(RESULT, result)
   }
 
   private announceChange(): void {
