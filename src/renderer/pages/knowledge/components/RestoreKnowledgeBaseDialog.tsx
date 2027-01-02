@@ -56,14 +56,14 @@ const RestoreKnowledgeBaseDialog = ({
   const [submitError, setSubmitError] = useState<string | null>(null)
   const { fetchDimensions, isFetchingDimensions } = useEmbeddingDimensions()
   const handleSettingsNavigate = useCloseBeforeAction(onOpenChange)
-  // Changes when the dialog closes, so a submission still looking up dimensions can tell it was cancelled.
+  // Ignore pending submissions after the dialog closes or switches to another base.
   const sessionRef = useRef(0)
 
   useEffect(
     () => () => {
       sessionRef.current += 1
     },
-    [open]
+    [base.id, open]
   )
 
   useEffect(() => {
@@ -112,9 +112,12 @@ const RestoreKnowledgeBaseDialog = ({
         dimensions
       })
     } catch (error) {
-      setSubmitError(formatErrorMessageWithPrefix(error, t('knowledge.restore.failed_to_restore')))
+      if (session === sessionRef.current) {
+        setSubmitError(formatErrorMessageWithPrefix(error, t('knowledge.restore.failed_to_restore')))
+      }
       return
     }
+    if (session !== sessionRef.current) return
 
     // Restore drops root items whose source is gone (a v1-migrated directory child's virtual path,
     // a deleted file). Tell the user instead of silently restoring fewer items than expected.

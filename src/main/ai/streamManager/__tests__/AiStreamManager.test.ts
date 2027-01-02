@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 
+import type { Span } from '@opentelemetry/api'
 import { mockMainLoggerService } from '@test-mocks/MainLoggerService'
 import { APICallError, readUIMessageStream, type UIMessageChunk } from 'ai'
 import Database from 'better-sqlite3'
@@ -5184,22 +5185,18 @@ describe('AiStreamManager', () => {
   // tool-part ids and silently halts, so `exec.finalMessage` never lands.
 
   describe('continue-conversation accumulator seed', () => {
-    it('seeds the accumulator from a trailing assistant message so finalMessage accumulates', async () => {
-      // readUIMessageStream relies on real microtask / timer scheduling.
-      vi.useRealTimers()
-
-      const controlled = controlledStream()
-      mockStreamText.mockImplementationOnce(async () => controlled.stream)
-
-      // The resumed assistant turn carries a tool part still awaiting its
-      // output (input-available). The continuation stream below references
-      // that same toolCallId via `tool-output-available`; only the seed lets
-      // readUIMessageStream's `getToolInvocation` find the part instead of
-      // throwing "No tool invocation found" and halting the accumulator.
-      const resumedAssistant = {
+    // The resumed assistant turn carries a tool part still awaiting its
+    // output (input-available). A continuation stream references that same
+    // toolCallId via `tool-output-available`; only the seed lets
+    // readUIMessageStream's `getToolInvocation` find the part instead of
+    // throwing "No tool invocation found" and halting the accumulator.
+    // A factory, because readUIMessageStream mutates its seed in place.
+    const resumedAssistant = () =>
+      ({
         id: 'assistant-resume',
         role: 'assistant',
         parts: [
+          { type: 'text', text: 'Let me look that up.' },
           {
             type: 'tool-myTool',
             toolCallId: 'tc-1',
@@ -5207,10 +5204,17 @@ describe('AiStreamManager', () => {
             input: { q: 'x' }
           }
         ]
-      } as unknown as CherryUIMessage
+      }) as unknown as CherryUIMessage
+
+    it('seeds the accumulator from a trailing assistant message so finalMessage accumulates', async () => {
+      // readUIMessageStream relies on real microtask / timer scheduling.
+      vi.useRealTimers()
+
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
 
       const listener = new FakeListener('l:a')
-      const request = { ...req('a'), messages: [resumedAssistant] }
+      const request = { ...req('a'), messages: [resumedAssistant()] }
       startSingle(mgr, {
         topicId: 'a',
         modelId: 'provider-a::model-a',
@@ -5241,6 +5245,53 @@ describe('AiStreamManager', () => {
       }>
       expect(parts.some((p) => p.type === 'text' && p.text === 'continued')).toBe(true)
       expect(parts.some((p) => p.type === 'tool-myTool' && p.state === 'output-available')).toBe(true)
+    })
+
+    it('keeps the resumed message when the continuation is stopped before its first chunk', async () => {
+      vi.useRealTimers()
+      const controlled = controlledStream()
+      mockStreamText.mockImplementationOnce(async () => controlled.stream)
+      const listener = new FakeListener('l:a')
+      startSingle(mgr, {
+        topicId: 'a',
+        modelId: 'provider-a::model-a',
+        request: { ...req('a'), messageId: 'assistant-resume', messages: [resumedAssistant()] },
+        listeners: [listener]
+      })
+
+      mgr.abort('a', 'user-stop')
+
+      await vi.waitFor(() => expect(listener.pausedResults).toHaveLength(1))
+      // The persistence listener writes this message over the resumed row.
+      expect(listener.pausedResults[0].finalMessage?.parts).toEqual(resumedAssistant().parts)
+    })
+
+    it('keeps the resumed message when the continuation fails before the stream starts', async () => {
+      vi.useRealTimers()
+      mockStreamText.mockRejectedValueOnce(new Error('connect ECONNREFUSED'))
+      const listener = new FakeListener('l:a')
+      const span = { setAttribute: vi.fn(), setStatus: vi.fn(), recordException: vi.fn(), end: vi.fn() }
+      mgr.send({
+        topicId: 'a',
+        models: [
+          {
+            modelId: 'provider-a::model-a',
+            request: { ...req('a'), messageId: 'assistant-resume', messages: [resumedAssistant()] },
+            compactionAnchors: [{ id: 'fold', data: { phase: 'turn-start', status: 'done' } }],
+            rootSpan: span as unknown as Span
+          }
+        ],
+        listeners: [listener]
+      })
+
+      await vi.waitFor(() => expect(listener.errorResults).toHaveLength(1))
+      expect(listener.errorResults[0].finalMessage?.parts).toEqual([
+        expect.objectContaining({ type: 'data-compaction-anchor', id: 'fold' }),
+        ...resumedAssistant().parts
+      ])
+      expect(span.end).toHaveBeenCalledOnce()
+      expect(span.setAttribute).not.toHaveBeenCalledWith('outputs', expect.anything())
+      expect(span.setAttribute).not.toHaveBeenCalledWith('cs.tool_calls', expect.anything())
     })
   })
 

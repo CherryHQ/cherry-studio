@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -344,7 +345,7 @@ export function useMessageSelectionController({
 
       if (!contentToSave) return
 
-      const fileName = `chat_export_${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.md`
+      const fileName = `chat_export_${dayjs().format('YYYY-MM-DD-HH-mm-ss')}.md`
       try {
         const savedPath = await saveTextFile(fileName, contentToSave)
         if (savedPath === null) return

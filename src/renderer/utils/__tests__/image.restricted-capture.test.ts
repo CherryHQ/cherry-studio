@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@renderer/ipc', () => ({ ipcApi: { request: vi.fn() } }))
 vi.mock('@renderer/i18n/resolver', () => ({ default: { t: (key: string) => key } }))
 
-import { captureScrollableIframe, neutralizeCssText, parseCssUrlTokens } from '../image'
+import {
+  captureScrollableIframe,
+  type CaptureScrollableIframeOptions,
+  neutralizeCssText,
+  parseCssUrlTokens
+} from '../image'
 
 // Runs the real html-to-image library (not mocked) and records every network fetch it attempts.
 // html-to-image caches fetched resources by URL for the whole module lifetime, so every case needs its own URL.
@@ -23,7 +28,8 @@ function createIframeRef(bodyHtml: string, headHtml = '') {
   // jsdom does not implement pseudo-element computed styles, which html-to-image requests for every node.
   const win = iframe.contentWindow!
   const getComputedStyle = win.getComputedStyle.bind(win)
-  win.getComputedStyle = (el: Element) => getComputedStyle(el)
+  win.getComputedStyle = (el: Element, pseudo?: string | null) =>
+    pseudo ? doc.createElement('span').style : getComputedStyle(el)
   return { current: iframe }
 }
 
@@ -329,7 +335,7 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
   async function captureSerializedSvg(
     bodyHtml: string,
     setup: (doc: Document, win: Window) => void,
-    options: { restrictToLocalResources?: boolean } = {}
+    options: CaptureScrollableIframeOptions = {}
   ) {
     const fetchMock = vi.fn().mockResolvedValue(new Response('', { status: 404 }))
     vi.stubGlobal('fetch', fetchMock)
@@ -396,6 +402,57 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
     }
   }
 
+  it.each([false, true])(
+    'keeps viewport-fixed content at its live position in a scrolled message snapshot (%s)',
+    async (preserveViewportFixedElements) => {
+      const html =
+        '<div id="notice" style="position:fixed;left:4px;top:6px;width:120px;height:20px;transform:rotate(2deg)">Delayed</div><section id="panel" style="transform:translateX(10px)"><div id="local" style="position:fixed;top:8px">Local</div></section>'
+      const { svgDoc, doc } = await captureSerializedSvg(
+        html,
+        (frameDoc, win) => {
+          Object.defineProperty(win, 'scrollX', { configurable: true, value: 12 })
+          Object.defineProperty(win, 'scrollY', { configurable: true, value: 140 })
+          Object.defineProperty(frameDoc.querySelector('#local'), 'offsetParent', {
+            value: frameDoc.querySelector('#panel')
+          })
+        },
+        { preserveViewportFixedElements }
+      )
+
+      const notice = svgDoc.querySelector<HTMLElement>('#notice')!
+      expect(notice.style.left).toBe(preserveViewportFixedElements ? '16px' : '4px')
+      expect(notice.style.top).toBe(preserveViewportFixedElements ? '146px' : '6px')
+      expect(notice.style.width).toBe('120px')
+      expect(notice.style.height).toBe('20px')
+      expect(notice.style.transform).toBe('rotate(2deg)')
+      expect(svgDoc.querySelector<HTMLElement>('#local')!.style.top).toBe('8px')
+      expect(doc.body.innerHTML).toBe(html)
+    }
+  )
+
+  it('keeps resolved auto margins when freezing centered fixed content', async () => {
+    const html =
+      '<div id="notice" style="position:fixed;left:0;right:0;top:100px;width:100px;height:20px;margin:0 auto">Delayed</div>'
+    const { svgDoc, doc } = await captureSerializedSvg(
+      html,
+      (frameDoc, win) => {
+        const getComputedStyle = win.getComputedStyle.bind(win)
+        win.getComputedStyle = (element) => {
+          const style = getComputedStyle(element)
+          // jsdom has no layout engine to resolve an auto margin against the 400px viewport.
+          if (element === frameDoc.querySelector('#notice'))
+            Object.defineProperty(style, 'margin', { value: '0px 150px' })
+          return style
+        }
+      },
+      { preserveViewportFixedElements: true }
+    )
+
+    expect(svgDoc.querySelector<HTMLElement>('#notice')!.style.marginLeft).toBe('150px')
+    expect(svgDoc.querySelector<HTMLElement>('#notice')!.style.marginRight).toBe('150px')
+    expect(doc.body.innerHTML).toBe(html)
+  })
+
   it('translates direct children of a scrolled table container and restores scroll after clamping', async () => {
     const { svgDoc, doc } = await captureSerializedSvg(
       '<div id="wrap" style="height:120px;overflow-y:auto"><table id="report-table"><tbody><tr><td>W2</td></tr></tbody></table></div>',
@@ -416,6 +473,50 @@ describe('captureScrollableIframe inner scroll preservation with the real html-t
     expect(clonedStyle).toContain('translate(0px, -89px)')
     expect(doc.querySelector('#report-table')?.getAttribute('style')).toBeNull()
     expect(doc.querySelector('#wrap')!.scrollTop).toBe(89)
+  })
+
+  it.each(['inline', 'inline-block'])(
+    'keeps mixed text and %s rows together in the serialized scrolled viewport and restores their nodes',
+    async (display) => {
+      const readyStyle = `color:green;display:${display}`
+      const html = `<pre id="log" style="height:60px;overflow:auto">Pending\nProcessing\n<strong id="ready" style="${readyStyle}">Ready to ship</strong>\nDispatched</pre>`
+      let originalNodes: Node[] = []
+      const { svgDoc, doc } = await captureSerializedSvg(html, (iframeDoc) => {
+        const log = iframeDoc.querySelector('#log')!
+        originalNodes = Array.from(log.childNodes)
+        log.scrollTop = 50
+        log.scrollLeft = 12
+      })
+
+      const clonedLog = svgDoc.querySelector('#log')!
+      const ready = clonedLog.querySelector('#ready')!
+      const content = ready.parentElement!
+      expect(content).not.toBe(clonedLog)
+      expect(content.textContent).toBe('Pending\nProcessing\nReady to ship\nDispatched')
+      expect(content.getAttribute('style')).toContain('translate(-12px, -50px)')
+      expect(ready.getAttribute('style')).not.toContain('translate(')
+      const liveLog = doc.querySelector('#log')!
+      expect(Array.from(liveLog.childNodes)).toEqual(originalNodes)
+      expect(liveLog.querySelector('#ready')?.getAttribute('style')).toBe(readyStyle)
+      expect(liveLog.scrollTop).toBe(50)
+      expect(liveLog.scrollLeft).toBe(12)
+    }
+  )
+
+  it('retains selector-based inline formatting when preparing mixed text for capture', async () => {
+    const { svgDoc, doc } = await captureSerializedSvg(
+      '<style>#log > strong { background:green; font-size:32px }</style><pre id="log" style="height:60px;overflow:auto">Pending\n<strong>Ready to ship</strong>\nDispatched</pre>',
+      (iframeDoc) => {
+        iframeDoc.querySelector('#log')!.scrollTop = 50
+      }
+    )
+
+    const style = document.createElement('span').style
+    style.cssText = svgDoc.querySelector('#log strong')!.getAttribute('style') ?? ''
+    expect(style.backgroundColor).toBe('green')
+    expect(style.fontSize).toBe('32px')
+    expect(doc.querySelector('#log strong')!.getAttribute('style')).toBeNull()
+    expect(doc.querySelector('#log')!.scrollTop).toBe(50)
   })
 
   it('preserves both horizontal and vertical scroll offsets and restores inline styles', async () => {

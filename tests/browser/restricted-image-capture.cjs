@@ -428,6 +428,8 @@ async function main() {
       'shadow',
       'pseudo content',
       'pseudo background',
+      'pseudo layered variable',
+      'pseudo nested frame',
       'quoted paren url',
       'style @import',
       'style font-face used',
@@ -460,8 +462,10 @@ async function main() {
               'nested srcdoc': `<iframe srcdoc="&lt;img src='${remote}'&gt;"></iframe>`,
               'same-origin iframe': '<iframe></iframe>',
               shadow: '<div id="host"></div>',
-              'pseudo content': `<style>div::before{content:url('${remote}')}</style><div>hello</div>`,
-              'pseudo background': `<style>div::after{content:'';background-image:url('${remote}');display:block;width:20px;height:20px}</style><div>hello</div>`,
+              'pseudo content': `<style>div::before{content:url('${remote}')}</style><div style="width:100px;height:60px;background:rgb(0,200,0)">hello</div>`,
+              'pseudo background': `<style>div::after{content:'';background-image:url('${remote}');display:block;width:20px;height:20px}</style><div style="width:100px;height:60px;background:rgb(0,200,0)">hello</div>`,
+              'pseudo layered variable': `<style>@layer existing{#report::before{content:var(--icon)!important}}</style><div id="report" style="--icon:url('${remote}');width:100px;height:60px;background:rgb(0,200,0)">hello</div>`,
+              'pseudo nested frame': `<style>div::before{content:url('${remote}')}</style><div>hello<iframe></iframe></div>`,
               'quoted paren url': `<style>div{background-image:url('${remote})b.png');width:20px;height:20px}</style><div>hello</div>`,
               'style @import': `<style>@import url('${remote}');</style><div>hello</div>`,
               'style font-face used': `<style>@font-face{font-family:BypassProbe;src:url('${remote}')}</style><div style="font-family:BypassProbe">hello</div>`,
@@ -490,6 +494,9 @@ async function main() {
           },
           { name }
         )
+        const originalDocument = await page
+          .locator('iframe')
+          .evaluate((el) => el.contentDocument.documentElement.outerHTML)
         const before = requests.length
         const result = await page.evaluate(
           ({ name, filterHidden }) =>
@@ -504,6 +511,9 @@ async function main() {
         assert.equal(before, 0, `${name}: preview made a request`)
         assert.deepEqual(requests, [], `${name}: export made a request`)
         const safe = [
+          'pseudo content',
+          'pseudo background',
+          'pseudo layered variable',
           'svg',
           'xlink',
           'quoted paren url',
@@ -517,6 +527,17 @@ async function main() {
           'safe content'
         ].includes(name)
         assert.equal(result.ok, safe, `${name}: ${result.error}`)
+        if (name.startsWith('pseudo')) {
+          assert.equal(
+            await page.locator('iframe').evaluate((el) => el.contentDocument.documentElement.outerHTML),
+            originalDocument,
+            `${name}: live preview changed after capture`
+          )
+          if (safe) {
+            const [bodyPixel] = await samplePixels(page, result.png, [[50, 40]])
+            assert.ok(isGreen(bodyPixel), `${name}: visible body missing, got rgba(${bodyPixel.join(',')})`)
+          }
+        }
         if (safe) {
           assert.equal(await page.locator('iframe').evaluate((el) => el.style.display), '')
           assert.equal(await page.locator('#root > img').count(), 0)

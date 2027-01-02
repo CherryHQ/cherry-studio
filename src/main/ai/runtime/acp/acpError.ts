@@ -1,5 +1,6 @@
 import { formatAcpError } from '@cherrystudio/agent-runtime-acp/v1'
 import { t } from '@main/i18n'
+import { isInvalidRequestHeaderMessage } from '@shared/ai/providerError'
 import { redactSecretText, redactSecretTokens } from '@shared/utils/redaction'
 
 const DIAGNOSTIC_TAIL_CHARS = 4_000
@@ -12,7 +13,9 @@ function keepDiagnosticTail(text: string): string {
 }
 
 export function acpError(error: unknown, stderr?: string): unknown {
-  return formatAcpError(error, stderr, (originalMessage, detail) => {
+  let invalidRequestHeader = false
+  const failure = formatAcpError(error, stderr, (originalMessage, detail) => {
+    invalidRequestHeader = isInvalidRequestHeaderMessage(detail.trim())
     const diagnostic = keepDiagnosticTail(redactSecretTokens(redactSecretText(detail)))
     const message =
       /no model selected|(?:no|missing|provide|didn't provide).*api.?key|api.?key.*(?:missing|required|not set)/i.test(
@@ -22,4 +25,7 @@ export function acpError(error: unknown, stderr?: string): unknown {
         : originalMessage
     return `${message}\n${diagnostic}`
   })
+  return invalidRequestHeader && failure instanceof Error
+    ? Object.assign(failure, { i18nKey: 'provider_request_headers_invalid' })
+    : failure
 }

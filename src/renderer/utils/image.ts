@@ -683,6 +683,8 @@ export interface CaptureScrollableIframeOptions {
    * stylesheets, fonts or images from the parent renderer that the sandboxed document itself could not load.
    */
   restrictToLocalResources?: boolean
+  /** Preserve viewport-fixed content when the full raster will be cropped to the current scroll position. */
+  preserveViewportFixedElements?: boolean
 }
 
 const LOCAL_RESOURCE_PROTOCOLS = new Set(['data:', 'blob:', 'file:'])
@@ -998,6 +1000,54 @@ function neutralizeNonLocalSvgResources(doc: Document): () => void {
   return () => restores.reverse().forEach((restore) => restore())
 }
 
+/** Overrides blocked pseudo-element URLs during cloning, preserving the remaining computed styles. */
+function neutralizeNonLocalPseudoResources(doc: Document, win: Window): () => void {
+  const changes: Array<{ el: Element; pseudo: string; properties: Array<[string, string]> }> = []
+  for (const el of doc.querySelectorAll('*')) {
+    for (const pseudo of ['::before', '::after']) {
+      const computed = win.getComputedStyle(el, pseudo)
+      const properties: Array<[string, string]> = []
+      for (const property of Array.from(computed)) {
+        const value = computed.getPropertyValue(property)
+        const next = neutralizeCssText(value, doc.baseURI)
+        if (next !== value) properties.push([property, next])
+      }
+      if (properties.length) changes.push({ el, pseudo, properties })
+    }
+  }
+  if (changes.length === 0) return () => {}
+
+  const marker = 'data-cs-capture-pseudo'
+  const attributes = new Map<Element, string | null>()
+  const style = doc.createElement('style')
+  const restore = () => {
+    style.remove()
+    for (const [el, value] of attributes) {
+      if (value === null) el.removeAttribute(marker)
+      else el.setAttribute(marker, value)
+    }
+  }
+  try {
+    // Important declarations in the first anonymous layer outrank existing author rules, regardless of specificity.
+    doc.head.prepend(style)
+    const sheet = style.sheet!
+    const layer = sheet.cssRules[sheet.insertRule('@layer {}')] as CSSGroupingRule
+    for (const { el, pseudo, properties } of changes) {
+      if (!attributes.has(el)) {
+        attributes.set(el, el.getAttribute(marker))
+        el.setAttribute(marker, String(attributes.size))
+      }
+      const index = layer.insertRule(`[${marker}="${el.getAttribute(marker)}"]${pseudo} {}`)
+      const rule = layer.cssRules[index] as CSSStyleRule
+      for (const [property, value] of properties) rule.style.setProperty(property, value, 'important')
+    }
+    return restore
+  } catch (error) {
+    restore()
+    throw error
+  }
+}
+
 /** Reject surfaces the local-only clone cannot safely traverse. Never retry these without restrictions. */
 function assertRestrictedCaptureIsSafe(doc: Document, win: Window): void {
   for (const el of doc.querySelectorAll('*')) {
@@ -1108,6 +1158,7 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   // Step 2: Merge container scroll translations and sticky counter-offsets into one inline style pass.
   const offsets = new Map<StyledElement, { dx: number; dy: number; neutralizeSticky: boolean }>()
   const textWrappers: Array<{ container: Element; wrapper: HTMLDivElement }> = []
+  const styleRestores: Array<() => void> = []
   const addOffset = (el: StyledElement, dx: number, dy: number, neutralizeSticky = false) => {
     const entry = offsets.get(el)
     if (entry) {
@@ -1120,32 +1171,64 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
   }
 
   for (const { el: container, left, top } of scrolledContainers) {
-    if (container.children.length > 0) {
-      for (const child of Array.from(container.children)) {
-        if (!isStyledElement(child, iframeWin)) continue
-        const childStyle = win.getComputedStyle(child)
-        if (childStyle.position === 'fixed') continue
-        if (
-          childStyle.position === 'absolute' &&
-          child instanceof iframeWin.HTMLElement &&
-          child.offsetParent &&
-          !container.contains(child.offsetParent)
-        ) {
-          continue
+    if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
+      let inlineNodes: Node[] = []
+      const wrapInlineText = () => {
+        if (inlineNodes.some((node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0)) {
+          const styles = inlineNodes.flatMap((node) => {
+            if (!isStyledElement(node, iframeWin)) return []
+            return [node, ...node.querySelectorAll('*')]
+              .filter((el) => isStyledElement(el, iframeWin))
+              .map((el) => {
+                const original = el.getAttribute('style')
+                const computed = win.getComputedStyle(el)
+                const properties = Array.from(computed).map((name) => [name, computed.getPropertyValue(name)])
+                return { el, original, properties }
+              })
+          })
+          for (const { el, original, properties } of styles) {
+            for (const [name, value] of properties) el.style.setProperty(name, value)
+            styleRestores.push(() => {
+              if (original === null) el.removeAttribute('style')
+              else el.setAttribute('style', original)
+            })
+          }
+          const wrapper = doc.createElement('div')
+          container.insertBefore(wrapper, inlineNodes[0])
+          for (const node of inlineNodes) wrapper.appendChild(node)
+          textWrappers.push({ container, wrapper })
         }
-        addOffset(child, -left, -top)
+        inlineNodes = []
       }
-    } else if (!TABLE_STRUCTURAL_TAGS.has(container.localName)) {
-      const hasDirectText = Array.from(container.childNodes).some(
-        (node) => node.nodeType === 3 && (node.textContent?.trim().length ?? 0) > 0
-      )
-      if (hasDirectText) {
-        const wrapper = doc.createElement('div')
-        while (container.firstChild) wrapper.appendChild(container.firstChild)
-        container.appendChild(wrapper)
-        textWrappers.push({ container, wrapper })
-        addOffset(wrapper, -left, -top)
+      for (const node of Array.from(container.childNodes)) {
+        if (isStyledElement(node, iframeWin)) {
+          const style = win.getComputedStyle(node)
+          if (
+            (style.display && !style.display.startsWith('inline') && style.display !== 'contents') ||
+            style.position === 'fixed' ||
+            style.position === 'absolute'
+          ) {
+            wrapInlineText()
+            continue
+          }
+        }
+        inlineNodes.push(node)
       }
+      wrapInlineText()
+    }
+    for (const child of Array.from(container.children)) {
+      if (!isStyledElement(child, iframeWin)) continue
+      const childStyle = win.getComputedStyle(child)
+      if (childStyle.position === 'fixed') continue
+      if (
+        childStyle.position === 'absolute' &&
+        child instanceof iframeWin.HTMLElement &&
+        child.offsetParent &&
+        !container.contains(child.offsetParent)
+      ) {
+        continue
+      }
+      addOffset(child, -left, -top)
     }
   }
 
@@ -1153,7 +1236,6 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
     addOffset(el, dx, dy, true)
   }
 
-  const styleRestores: Array<() => void> = []
   for (const [el, { dx, dy, neutralizeSticky }] of offsets) {
     const prevStyle = el.getAttribute('style')
     const existingTransform = win.getComputedStyle(el).transform
@@ -1188,6 +1270,42 @@ function applyInnerScrollOffsets(doc: Document, win: Window): () => void {
     }
     for (const { el, left, top } of scrolledContainers) {
       restoreElementScroll(el, left, top)
+    }
+  }
+}
+
+function preserveViewportFixedElements(doc: Document, win: Window): () => void {
+  const iframeWin = win as Window & typeof globalThis
+  const fixed = Array.from(doc.querySelectorAll<HTMLElement>('*')).flatMap((el) => {
+    if (!(el instanceof iframeWin.HTMLElement) || el.offsetParent !== null) return []
+    const style = win.getComputedStyle(el)
+    if (style.position !== 'fixed') return []
+    return [
+      {
+        el,
+        original: el.getAttribute('style'),
+        left:
+          (Number.parseFloat(style.left) || el.offsetLeft - (Number.parseFloat(style.marginLeft) || 0)) + win.scrollX,
+        top: (Number.parseFloat(style.top) || el.offsetTop - (Number.parseFloat(style.marginTop) || 0)) + win.scrollY,
+        width: style.width,
+        height: style.height,
+        margin: style.margin
+      }
+    ]
+  })
+  for (const { el, left, top, width, height, margin } of fixed) {
+    el.style.setProperty('left', `${left}px`, 'important')
+    el.style.setProperty('top', `${top}px`, 'important')
+    el.style.setProperty('right', 'auto', 'important')
+    el.style.setProperty('bottom', 'auto', 'important')
+    el.style.setProperty('width', width, 'important')
+    el.style.setProperty('height', height, 'important')
+    el.style.setProperty('margin', margin, 'important')
+  }
+  return () => {
+    for (const { el, original } of fixed) {
+      if (original === null) el.removeAttribute('style')
+      else el.setAttribute('style', original)
     }
   }
 }
@@ -1311,10 +1429,12 @@ export async function captureScrollableIframe(
 
   const animationStyle = disableAnimations()
   let injectedFontStyle: HTMLStyleElement | null = null
+  let restorePseudoResources: (() => void) | undefined
   let restoreSrcsetImages: (() => void) | undefined
   let restoreCssUrls: (() => void) | undefined
   let restoreSvgResources: (() => void) | undefined
   let restoreInnerScrollOffsets: (() => void) | undefined
+  let restoreFixedElements: (() => void) | undefined
 
   const createFontStyle = (css: string): HTMLStyleElement => {
     const style = doc.createElement('style')
@@ -1329,6 +1449,7 @@ export async function captureScrollableIframe(
     await new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(() => r(null))))
 
     if (restrictToLocalResources) {
+      restorePseudoResources = neutralizeNonLocalPseudoResources(doc, win)
       assertRestrictedCaptureIsSafe(doc, win)
       restoreSrcsetImages = await pinLocalSrcsetImages(doc, win)
       restoreCssUrls = neutralizeNonLocalCssUrls(doc, win)
@@ -1373,6 +1494,7 @@ export async function captureScrollableIframe(
     const color = styles.color || '#000000'
 
     const htmlToImage = await loadHtmlToImage()
+    if (options.preserveViewportFixedElements) restoreFixedElements = preserveViewportFixedElements(doc, win)
     restoreInnerScrollOffsets = applyInnerScrollOffsets(doc, win)
 
     return await htmlToImage.toCanvas(de, {
@@ -1401,9 +1523,11 @@ export async function captureScrollableIframe(
     return undefined
   } finally {
     restoreInnerScrollOffsets?.()
+    restoreFixedElements?.()
     restoreSvgResources?.()
     restoreCssUrls?.()
     restoreSrcsetImages?.()
+    restorePseudoResources?.()
     injectedFontStyle?.remove()
     // 恢复动画
     animationStyle.remove()
