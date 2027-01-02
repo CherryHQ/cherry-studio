@@ -662,8 +662,9 @@ const ChatComposerInner = ({
   const { bases: allKnowledgeBases, isLoading: isKnowledgeBasesLoading } = useKnowledgeBases({
     enabled: knowledgeBasesDataEnabled
   })
-  // Restored from the draft cache by projectDraft(); the cache is the single owner.
-  const [modelPrompts, setModelPrompts] = useState<ModelPromptPair[]>([])
+  // Seeded from the draft this composer opened on, like the mentioned-model selection above;
+  // projectDraft keeps it in step with later projections.
+  const [modelPrompts, setModelPrompts] = useState<ModelPromptPair[]>(() => [...(ordinaryDraft.modelPrompts ?? [])])
   const modelPromptsRef = useLatest(modelPrompts)
   const filesRef = useLatest(files)
   const selectedKnowledgeBasesRef = useLatest(selectedKnowledgeBases)
