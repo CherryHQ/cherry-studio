@@ -6991,7 +6991,7 @@
   "settings.models.retry.image_max_attempts": "Tentatives de génération d'image",
   "settings.models.retry.image_max_attempts_description": "Nouvelles tentatives de génération directe d'image en cas d'erreurs temporaires. Chaque tentative peut être facturée à nouveau — 0 pour désactiver.",
   "settings.models.retry.max_attempts": "Nombre maximum de tentatives",
-  "settings.models.retry.tooltip": "Les erreurs réessayables relancent le modèle actuel jusqu'à la limite configurée. S'il échoue encore, ou si l'erreur n'est pas réessayable, les modèles de secours sont essayés une fois chacun dans l'ordre. Si plusieurs clés API existent pour le même modèle, les erreurs 401/429 passent d'abord à la clé suivante. Les nouvelles tentatives et les secours ne s'appliquent qu'avant le début de la diffusion du contenu.",
+  "settings.models.retry.tooltip": "Les erreurs réessayables relancent le modèle actuel jusqu'à la limite configurée. S'il échoue encore, ou si l'erreur n'est pas réessayable, les modèles de secours sont essayés une fois chacun dans l'ordre. Si plusieurs clés API existent pour le même modèle, les erreurs 401/429 passent d'abord à la clé suivante. Les nouvelles tentatives et les secours s'appliquent avant le début de la diffusion du contenu ; une réponse en texte brut interrompue reprend aussi en cours de diffusion dans la limite des tentatives.",
   "settings.models.toolbar.pull_short": "Synchroniser les modèles",
   "settings.models.topic_naming.auto": "Renommage automatique des sujets",
   "settings.models.topic_naming.label": "Nom de sujet",

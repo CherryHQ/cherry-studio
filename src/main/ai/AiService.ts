@@ -329,6 +329,7 @@ function createCallerRetryWrap(
   >,
   onRetryEvent?: Parameters<typeof createRetryableWrap>[0]['onRetryEvent'],
   handlesTransportRetry?: boolean,
+  streamContinuation?: boolean,
   callerFallbacks?: {
     apiKeyFallbacks: FallbackResolver[]
     buildFallbacks: (retryPolicy: RetryPolicy) => FallbackResolver[]
@@ -354,6 +355,7 @@ function createCallerRetryWrap(
     apiKeyFallbacks,
     fallbacks,
     onRetryEvent,
+    ...(streamContinuation === false ? { streamContinuation } : {}),
     onFallbackActivated: callerFallbacks?.onFallbackActivated,
     onPrimaryActivated: callerFallbacks?.onPrimaryActivated,
     labelClaudeCodeRuntimeContext: Boolean(request.replayProviderState)
@@ -507,6 +509,12 @@ export interface AiRequestOptions extends AiTransportOptions {
   signal?: AbortSignal
   /** Trusted caller owns retry scheduling for reported transport failures. */
   onModelTransportFailure?: (failure: RecoverableModelTransportFailure) => void
+  /**
+   * In-process only. `false` disables mid-stream resume for consumers that
+   * cannot splice a continuation (structured-output transports parsing the
+   * whole body as one document); pre-content retries still apply.
+   */
+  streamContinuation?: boolean
 }
 
 /** Widens `requestOptions` to accept the in-process shape on `AiService.*` method signatures. */
@@ -1236,6 +1244,7 @@ export class AiService extends BaseService {
             request,
             (event) => agentRef.current?.write({ type: 'data-retry', id: 'retry', data: event }),
             !!reportTransportFailure,
+            request.requestOptions?.streamContinuation,
             request.allowCallerFallbacks
               ? {
                   apiKeyFallbacks: buildApiKeyFallbackModels({
@@ -1320,7 +1329,9 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        ...(request.requestOptions?.streamContinuation === false ? { streamContinuation: false } : {}),
         ...(route && routeRetryOptions(route, model.id)),
+        ...(request.requestOptions?.timeout !== undefined ? { idleTimeoutMs: request.requestOptions.timeout } : {}),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () =>
           Boolean(
@@ -1547,7 +1558,10 @@ export class AiService extends BaseService {
       : undefined
 
     // An explicit per-request `maxRetries: 0` disables retry for this request.
-    let wrapModel = request.contextOwner === 'caller' ? createCallerRetryWrap(request) : undefined
+    let wrapModel =
+      request.contextOwner === 'caller'
+        ? createCallerRetryWrap(request, undefined, undefined, request.requestOptions?.streamContinuation)
+        : undefined
     let sdkMaxRetries = wrapModel ? 0 : options.maxRetries
     if (request.contextOwner !== 'caller' && request.requestOptions?.maxRetries !== 0) {
       const apiKeyFallbacks = buildApiKeyFallbackModels({
@@ -1577,6 +1591,7 @@ export class AiService extends BaseService {
         apiKeyFallbacks,
         retryPolicy,
         requestRepairRetries,
+        ...(request.requestOptions?.streamContinuation === false ? { streamContinuation: false } : {}),
         ...(route && routeRetryOptions(route, model.id)),
         primaryToolChoice: { endpointType, model },
         hasPersistedOutputs: () => Boolean((options.context as RequestContext | undefined)?.persistedOutputPaths?.size),

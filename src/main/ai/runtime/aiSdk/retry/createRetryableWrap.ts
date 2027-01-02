@@ -14,8 +14,12 @@
  * A fail-closed redaction block must never replay the prompt on another model.
  *
  * Streaming caveat: ai-retry can only retry/fall back before the first
- * content chunk is emitted; mid-stream errors surface as stream errors.
+ * content chunk is emitted. Mid-stream interruptions of plain-text replies are
+ * resumed by `withStreamContinuation` (same retry budget); other mid-stream
+ * errors surface as stream errors.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
+
 import type { LanguageModelV3, LanguageModelV3CallOptions, LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { APICallError, type ToolCallRepairFunction, type ToolSet, wrapLanguageModel } from 'ai'
 import {
@@ -46,6 +50,7 @@ import { MAX_REACTIVE_MEDIA_RETRIES, reactiveMediaRetry } from './reactiveMediaR
 import { developerRoleRetry } from './responsesDeveloperRoleRetry'
 import { createModelRetryEvents } from './retryEvents'
 import type { RetryPolicy } from './retryPolicy'
+import { withStreamContinuation } from './streamContinuation'
 
 const logger = loggerService.withContext('ModelRetry')
 
@@ -92,6 +97,18 @@ export interface CreateRetryableWrapOptions {
   fallbacks: FallbackResolver[]
   retryPolicy: RetryPolicy
   requestRepairRetries?: number
+  /**
+   * Mid-stream resume of interrupted text output (default on). Callers whose
+   * consumer cannot splice a continuation — structured-output transports that
+   * parse the whole body as one document — disable it so a mid-stream failure
+   * surfaces instead of re-issuing behind partial output.
+   */
+  streamContinuation?: boolean
+  /**
+   * The consumer's idle-chunk timeout (ms). While a resumed attempt is buffered the live retry status is the
+   * only chunk the consumer sees, so its heartbeat interval is kept well under this bound.
+   */
+  idleTimeoutMs?: number
   primaryToolChoice?: { endpointType: string | undefined; model: Pick<Model, 'customParameters'> }
   hasPersistedOutputs?: () => boolean
   labelClaudeCodeRuntimeContext?: boolean
@@ -109,6 +126,19 @@ export interface CreateRetryableWrapOptions {
 }
 
 const RETRY_BASE_DELAY_MS = 1_000
+const BUFFERED_ACTIVITY_INTERVAL_MS = 5_000
+const MIN_BUFFERED_ACTIVITY_INTERVAL_MS = 100
+
+/** Heartbeat interval: 5s by default, shortened to a third of a smaller idle timeout so the timer never starves. */
+export function bufferedActivityIntervalMs(idleTimeoutMs?: number): number {
+  if (idleTimeoutMs === undefined || !Number.isFinite(idleTimeoutMs) || idleTimeoutMs <= 0) {
+    return BUFFERED_ACTIVITY_INTERVAL_MS
+  }
+  return Math.min(
+    BUFFERED_ACTIVITY_INTERVAL_MS,
+    Math.max(MIN_BUFFERED_ACTIVITY_INTERVAL_MS, Math.floor(idleTimeoutMs / 3))
+  )
+}
 
 function retryModelKey(model: LanguageModel): string {
   return `${model.provider}/${model.modelId}`
@@ -346,6 +376,33 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
   // original call in `maxAttempts`, so +1 yields that many same-model retries.
   const retryCount = options.retryPolicy.maxAttempts
   const backoffEnabled = options.retryPolicy.backoffEnabled
+  type RetryBudget = {
+    remaining: number
+    /** Retries this operation has consumed so far, shared by pre-content retries and continuations. */
+    used: number
+    /** Credential that produced this operation's visible output; the shared `activeCredential` can move under concurrent calls. */
+    credential?: { index: number; fallback: RetryFallback }
+  }
+  const retryScope = new AsyncLocalStorage<RetryBudget>()
+  const takeRetry = () => {
+    const budget = retryScope.getStore()
+    return !budget || (budget.remaining > 0 && (budget.remaining--, budget.used++, true))
+  }
+  // Evaluate the native retry rule first. Consume only an eligible same-model retry,
+  // not a result probe, exhausted per-model rule, API-key switch or model fallback.
+  const budgeted =
+    (retry: Retryable<LanguageModel>): Retryable<LanguageModel> =>
+    async (context) => {
+      const candidate = await retry(context)
+      if (!candidate || !retryScope.getStore()) return candidate
+      const model = candidate.model
+      if (typeof model === 'string') return candidate
+      const used = context.attempts.filter(
+        (attempt) => attempt.model.provider === model.provider && attempt.model.modelId === model.modelId
+      ).length
+      if (used >= (candidate.maxAttempts ?? 1)) return undefined
+      return takeRetry() ? candidate : undefined
+    }
   // ai-retry rejects `maxAttempts` below 2, so a policy that only switches models builds no same-model retry.
   const transientRetry =
     retryCount > 0
@@ -371,9 +428,10 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         }
       )
     })
+  const budgetedTransient = options.retryPolicy.enabled && retryTransient ? budgeted(retryTransient) : undefined
   const sameModelRetries: Retryable<LanguageModel>[] = [
     ...requestRepairs,
-    ...(options.retryPolicy.enabled && retryTransient ? [retryTransient] : [])
+    ...(budgetedTransient ? [budgetedTransient] : [])
   ]
   const canSwitchModel = error((cause, { current }) => {
     const terminal = getTerminalModelError(cause)
@@ -430,6 +488,20 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
     const primary = withActivation(options.attemptPolicy?.wrapAttempt?.(base) ?? base, options.onPrimaryActivated)
     let activeCredential: { index: number; fallback: RetryFallback } | undefined
     let exhaustedApiKeyError: APICallError | undefined
+    let retryActive = false
+    let lastRetryEvent: RetryPartData | undefined
+    let lastActivityEmit = 0
+    let trailingActivity: ReturnType<typeof setTimeout> | undefined
+    const activityIntervalMs = bufferedActivityIntervalMs(options.idleTimeoutMs)
+    const settleRetryStatus = () => {
+      if (!retryActive) return
+      retryActive = false
+      if (trailingActivity) clearTimeout(trailingActivity)
+      trailingActivity = undefined
+      // A settled badge must not be replayed by a late buffered-activity heartbeat.
+      lastRetryEvent = undefined
+      options.onRetryEvent?.({ state: 'settled' })
+    }
 
     const createCall = async (
       params: LanguageModelV3CallOptions,
@@ -564,14 +636,19 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
         const model = withActivation(trackCredentialAttempts(candidate, attemptModel(candidate.fallback)), () => {
           selectedCredential = candidate
           activeCredential = candidate
+          const budget = retryScope.getStore()
+          if (budget) budget.credential = candidate
           options.onFallbackActivated?.(candidate.fallback)
         })
         if (repairPrimary) autoToolChoiceEligible.add(model)
         if (!sameModelRetries.length) return model
+        // A replacement credential keeps its own pre-content allowance: the shared operation budget
+        // bounds continuation attempts, not the first request a fresh key makes. A key that already
+        // ran continues its existing allowance instead of starting a second one.
         const retries =
           priorAttempts > 0
             ? sameModelRetries.map((rule) => limitRetriesAfterPriorAttempts(rule, priorAttempts))
-            : sameModelRetries
+            : sameModelRetries.map((rule) => (rule === budgetedTransient && retryTransient ? retryTransient : rule))
         return createRetryableModel({ model, retries: observeRetryDelays(retries), onRetry })
       }
 
@@ -649,7 +726,7 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
       return { model: retries.length ? wrapWithRetries(keyPoolModel, retries) : keyPoolModel, params }
     }
 
-    return wrapLanguageModel({
+    const retryModel = wrapLanguageModel({
       model: base,
       middleware: {
         specificationVersion: 'v3',
@@ -672,6 +749,92 @@ export function createRetryableWrap(options: CreateRetryableWrapOptions): WrapLa
             throw error
           }
         }
+      }
+    })
+
+    return new Proxy(retryModel, {
+      get(target, prop) {
+        if (prop === 'doStream')
+          return (callOptions: Parameters<LanguageModelV3['doStream']>[0]) => {
+            const budget: RetryBudget = { remaining: retryCount, used: 0 }
+            const scopedModel = new Proxy(target, {
+              get(model, key) {
+                if (key === 'doStream')
+                  return (params: Parameters<LanguageModelV3['doStream']>[0]) =>
+                    retryScope.run(budget, () => model.doStream(params))
+                const value = Reflect.get(model, key, model)
+                return typeof value === 'function' ? value.bind(model) : value
+              }
+            })
+            // The resumed request goes back through the fallback chain, which restarts at the primary and
+            // can hand one model's partial answer to another with different options. Until a continuation
+            // can be bound to the model, credential and options that produced the visible text, a chain
+            // with model fallbacks surfaces the interruption instead of resuming.
+            if (!options.retryPolicy.enabled || options.streamContinuation === false || options.fallbacks.length > 0) {
+              return scopedModel.doStream(callOptions)
+            }
+            // With an API-key pool the resumed request is pinned to the key that produced the visible text:
+            // it never goes back through the pool, so a 401/429 on the continuation surfaces the interruption
+            // instead of handing that key's output to the next key, which may belong to another project.
+            // Only this operation's own credential may serve its continuation: the wrapper-wide
+            // `activeCredential` moves under concurrent calls, so consulting it would carry one
+            // operation's partial answer onto another operation's key.
+            const activeModel = () => budget.credential?.fallback.model ?? base
+            const resumeModel: LanguageModelV3 | undefined =
+              apiKeyFallbacks.length > 0
+                ? {
+                    specificationVersion: 'v3',
+                    provider: activeModel().provider,
+                    modelId: activeModel().modelId,
+                    supportedUrls: activeModel().supportedUrls,
+                    doGenerate: (params) => activeModel().doGenerate(params),
+                    doStream: (params) => {
+                      if (exhaustedApiKeyError) throw exhaustedApiKeyError
+                      return retryScope.run(budget, () => activeModel().doStream(params))
+                    }
+                  }
+                : undefined
+            const operation = withStreamContinuation(scopedModel, {
+              maxAttempts: retryCount,
+              takeRetry: () => budget.remaining > 0 && (budget.remaining--, budget.used++, true),
+              operationRetries: () => budget.used,
+              baseDelayMs: RETRY_BASE_DELAY_MS,
+              backoffEnabled,
+              ...(resumeModel && { resumeModel }),
+              onRetry: ({ attempt, reason }) => {
+                const event = { state: 'retrying' as const, modelId: base.modelId, attempt: attempt + 1, reason }
+                lastRetryEvent = event
+                logger.info('resuming interrupted stream', { ...options.diagnosticContext, ...event })
+                retryActive = true
+                options.onRetryEvent?.(event)
+              },
+              onSettled: settleRetryStatus,
+              // Re-emit the live retry status (idempotent, same part id) so the stream manager's
+              // idle-chunk timer sees activity while the resumed attempt is buffered.
+              onBufferedActivity: () => {
+                if (!retryActive || !lastRetryEvent) return
+                const now = Date.now()
+                const wait = lastActivityEmit + activityIntervalMs - now
+                if (wait <= 0) {
+                  lastActivityEmit = now
+                  options.onRetryEvent?.(lastRetryEvent)
+                  return
+                }
+                // A throttled delta still counts as activity: emit once at the end of the window, or the
+                // idle timer would only see the earlier signal and abort a stream that is still delivering.
+                if (trailingActivity) return
+                trailingActivity = setTimeout(() => {
+                  trailingActivity = undefined
+                  if (!retryActive || !lastRetryEvent) return
+                  lastActivityEmit = Date.now()
+                  options.onRetryEvent?.(lastRetryEvent)
+                }, wait)
+              }
+            })
+            return operation.doStream(callOptions)
+          }
+        const value = Reflect.get(target, prop, target)
+        return typeof value === 'function' ? value.bind(target) : value
       }
     })
   }

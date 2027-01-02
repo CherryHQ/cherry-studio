@@ -6991,7 +6991,7 @@
   "settings.models.retry.image_max_attempts": "Bild-Wiederholungsversuche",
   "settings.models.retry.image_max_attempts_description": "Wiederholungen für direkte Bilderzeugung bei vorübergehenden Fehlern. Jeder Versuch kann erneut abgerechnet werden — 0 deaktiviert die Wiederholung.",
   "settings.models.retry.max_attempts": "Maximale Wiederholungsversuche",
-  "settings.models.retry.tooltip": "Bei wiederholbaren Fehlern wird das aktuelle Modell bis zum konfigurierten Limit erneut versucht. Schlägt es weiterhin fehl oder ist der Fehler nicht wiederholbar, werden die Ersatzmodelle der Reihe nach jeweils einmal versucht. Bei mehreren API-Schlüsseln für dasselbe Modell wird bei 401/429 zuerst zum nächsten Schlüssel gewechselt. Wiederholungen und Ersatzmodelle gelten nur, bevor die Inhaltsausgabe beginnt.",
+  "settings.models.retry.tooltip": "Bei wiederholbaren Fehlern wird das aktuelle Modell bis zum konfigurierten Limit erneut versucht. Schlägt es weiterhin fehl oder ist der Fehler nicht wiederholbar, werden die Ersatzmodelle der Reihe nach jeweils einmal versucht. Bei mehreren API-Schlüsseln für dasselbe Modell wird bei 401/429 zuerst zum nächsten Schlüssel gewechselt. Wiederholungen und Ersatzmodelle gelten, bevor die Inhaltsausgabe beginnt; eine unterbrochene Nur-Text-Antwort wird außerdem innerhalb des Wiederholungslimits mitten im Stream fortgesetzt.",
   "settings.models.toolbar.pull_short": "Modelle synchronisieren",
   "settings.models.topic_naming.auto": "Thema automatisch umbenennen",
   "settings.models.topic_naming.label": "Thema-Benennung",
