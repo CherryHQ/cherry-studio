@@ -109,7 +109,7 @@ The loader for packages builds a contribution field by field from validated data
 - **Captions.** A small screen on which the captions can be dragged to nine places and widened with the pointer or the arrow keys, preset thumbnails, then content, size, lines, the two opacities, font, edge and colours. A changed value can return to its default. An open caption window follows at once, and the page follows a drag of the window.
 - **Transcript.** The text of the last session with its speakers and pauses, and a button to copy it. It stays in memory as today and ends with the application.
 - **General.** The shortcuts for starting and stopping and for pausing. Both work in every application and are unset at first. A locked screen and sleep always pause, so neither is a choice.
-- **Sound.** The source comes first. Microphone device, gain, sensitivity and testing are shown only for a source that uses the microphone. System-sound and microphone states expose the permission or retry action that applies. A real input test remains available without starting an interpretation session.
+- **Sound.** The source comes first. The microphone device and test are shown only for a source that uses the microphone. Gain and sensitivity apply to either source. System-sound and microphone states expose the permission or retry action that applies. A real input test remains available without starting an interpretation session.
 
 Explanations sit behind an info icon beside the name. Only the current state, errors and the notice of who receives sound or text stay visible.
 
