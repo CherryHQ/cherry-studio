@@ -28,6 +28,17 @@ export type StoredEndpointConfigOverride = EndpointConfigOverride & {
   adapterFamily?: string
 }
 
+/**
+ * Durable revision per endpoint configuration, keyed by endpoint type.
+ *
+ * Deliberately separate from `endpointConfigs`: that map is endpoint *membership* plus the user's
+ * deltas, and an endpoint can lose its entry (a reset to the preset deletes the key) while the
+ * configuration it falls back to is still a different one that evidence must stop trusting. Keeping
+ * the revision here lets a reset mint a new revision without recreating membership, and lets an
+ * endpoint the registry declares - one that never needed an override - carry its own identity.
+ */
+export type EndpointRevisions = Partial<Record<EndpointType, string>>
+
 export const userProviderTable = sqliteTable(
   'user_provider',
   {
@@ -54,6 +65,14 @@ export const userProviderTable = sqliteTable(
     endpointConfigs: text('endpoint_configs', { mode: 'json' }).$type<
       Partial<Record<EndpointType, StoredEndpointConfigOverride>>
     >(),
+
+    /**
+     * Durable revision per endpoint configuration. Rotated whenever the effective configuration of
+     * that endpoint changes - its URL or dialect - and kept across unrelated edits. Never derived
+     * from the URL or its secrets: model-check evidence compares it to decide whether a past result
+     * still describes the current endpoint.
+     */
+    endpointRevisions: text('endpoint_revisions', { mode: 'json' }).$type<EndpointRevisions>(),
 
     /** Default text generation endpoint (when supporting multiple) */
     defaultChatEndpoint: text().$type<EndpointType>(),
