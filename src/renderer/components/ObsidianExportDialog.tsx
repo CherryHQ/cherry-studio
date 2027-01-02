@@ -1,3 +1,4 @@
+import dayjs from 'dayjs'
 import { XIcon } from 'lucide-react'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { parse, stringify } from 'yaml'
@@ -210,7 +211,7 @@ const PopupContainer: React.FC<PopupContainerProps> = ({
   const [defaultObsidianVault] = usePreference('data.integration.obsidian.default_vault')
   const [properties, setProperties] = useState({
     tags: obsidianTags || '',
-    createdAt: new Date().toISOString().split('T')[0],
+    createdAt: dayjs().format('YYYY-MM-DD'),
     source: 'Cherry Studio'
   })
   const [newNote, setNewNote] = useState<NoteDraft>({ title, processingMethod })
