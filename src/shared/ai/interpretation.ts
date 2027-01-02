@@ -117,6 +117,13 @@ export type InterpretationSessionEvent = { readonly sequence: number; readonly s
   | { readonly type: 'gap'; readonly gap: InterpretationGap }
 )
 
+/** Where the main process put the caption window. Sizes are in the window's CSS pixels. */
+export interface CaptionWindowPlacement {
+  /** Side of the captions that holds the strip for the toolbar and notices. */
+  readonly stripSide: 'above' | 'below'
+  readonly maxCaptionHeight: number
+}
+
 /** Everything published up to `sequence`. Apply only events with a higher sequence on top of it. */
 export interface InterpretationSnapshot {
   readonly sequence: number

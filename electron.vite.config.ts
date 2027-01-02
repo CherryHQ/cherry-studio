@@ -303,7 +303,8 @@ const RENDERER_AUX_INPUTS = {
   databaseUpgrade: resolve(__dirname, 'src/renderer/windows/databaseUpgrade/index.html'),
   legacyUpgrade: resolve(__dirname, 'src/renderer/windows/legacyUpgrade/index.html'),
   userDataRelocation: resolve(__dirname, 'src/renderer/windows/userDataRelocation/index.html'),
-  screenshot: resolve(__dirname, 'src/renderer/windows/screenshot/index.html')
+  screenshot: resolve(__dirname, 'src/renderer/windows/screenshot/index.html'),
+  interpretationCaption: resolve(__dirname, 'src/renderer/windows/interpretationCaption/index.html')
 }
 const rendererGroup = process.env.CHERRY_RENDERER_GROUP?.trim()
 if (rendererGroup && rendererGroup !== 'main' && rendererGroup !== 'aux') {

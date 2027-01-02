@@ -1,6 +1,7 @@
 import * as z from 'zod'
 
 import type {
+  CaptionWindowPlacement,
   InterpretationEngineInfo,
   InterpretationSessionEvent,
   InterpretationSessionState,
@@ -19,6 +20,7 @@ const directions = z
   .max(2)
 const session = z.strictObject({ sessionId: z.uuid() })
 const sessionState = z.custom<InterpretationSessionState>()
+const cssPixels = z.number().finite().nonnegative()
 
 export const interpretationRequestSchemas = {
   'ai.interpretation.engine.list': defineRoute({
@@ -45,9 +47,35 @@ export const interpretationRequestSchemas = {
   'ai.interpretation.session.get_snapshot': defineRoute({
     input: z.void(),
     output: z.custom<InterpretationSnapshot>()
+  }),
+  // The routes below act on the calling window and do nothing for any other window than the caption window.
+  /** Sizes the window around what it shows. The captions stay where they are on the screen. */
+  'ai.interpretation.caption_window.set_layout': defineRoute({
+    input: z.strictObject({
+      /** Absent for the usual width of the captions. */
+      width: cssPixels.optional(),
+      height: cssPixels,
+      /** Room beside the captions, on the side the main process chooses. */
+      stripHeight: cssPixels
+    }),
+    output: z.custom<CaptionWindowPlacement | null>()
+  }),
+  /**
+   * The main process reads the pointer's position itself, so `move` only says that it changed. `start` comes with
+   * every press, and `cancel` ends one that was no drag.
+   */
+  'ai.interpretation.caption_window.drag': defineRoute({
+    input: z.enum(['start', 'move', 'end', 'cancel']),
+    output: z.void()
+  }),
+  'ai.interpretation.caption_window.move_by': defineRoute({
+    input: z.strictObject({ x: z.number().int().min(-100).max(100), y: z.number().int().min(-100).max(100) }),
+    output: z.void()
   })
 }
 
 export type InterpretationEventSchemas = {
   'ai.interpretation.session_event': InterpretationSessionEvent
+  /** Sent to the caption window after it moved or a display changed. */
+  'ai.interpretation.caption_window.placed': CaptionWindowPlacement
 }

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="initial-scale=1, width=device-width" />
+    <meta name="logger-window-source" content="InterpretationCaption" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; connect-src blob: *; script-src 'self' 'unsafe-eval' *; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' *; font-src 'self' data: *; img-src 'self' data: file: * blob:; frame-src * file:" />
+    <title>Cherry Studio Captions</title>
+  </head>
+
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/windows/interpretationCaption/entryPoint.tsx"></script>
+    <style>
+      html,
+      body {
+        margin: 0 !important;
+        overflow: hidden !important;
+        background-color: transparent !important;
+        background-image: none !important;
+        user-select: none;
+      }
+    </style>
+  </body>
+</html>

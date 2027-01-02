@@ -36,6 +36,21 @@ receive another `final` revision later; whether to redraw it is the window's cho
 two people overlap: a translation is often still running when the next person starts. After a
 failure or a stop that timed out, the last segment may not be `final`.
 
+## The caption window
+
+`InterpretationCaptionWindowService` opens the window when a session starts, so whoever starts one does not open
+anything. It ties the two together: closing the window or losing its page stops the session, and hiding it pauses
+the session. Nothing else may close it to tidy up while a session is active.
+
+The service owns where the window is; the page only says how high its captions are and how much room it needs
+beside them (`caption_window.set_layout`). The answer, and the `caption_window.placed` event after a move, say on
+which side that room is. Captions keep their place on the screen when the room grows, so ask for more before
+opening something in it. `captionWindowBounds.ts` holds the arithmetic.
+
+The page is in [`src/renderer/windows/interpretationCaption`](../../../renderer/windows/interpretationCaption):
+`captionSession.ts` follows the events, `captionStage.ts` decides which utterances are on the screen and for how
+long, and `captionNotice.ts` what is said about the state.
+
 ## Supply audio
 
 Call `writeAudio(sessionId, chunk)` with mono 16 kHz `SpeechPcmChunk` values and

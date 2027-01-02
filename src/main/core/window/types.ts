@@ -16,7 +16,8 @@ export enum WindowType {
   SelectionAgent = 'selectionAgent',
   SelectionCapsule = 'selectionCapsule',
   McpBrowser = 'mcpBrowser',
-  Screenshot = 'screenshot'
+  Screenshot = 'screenshot',
+  InterpretationCaption = 'interpretationCaption'
 }
 
 /** Window lifecycle mode — determines how WindowManager handles creation, reuse, and destruction */
