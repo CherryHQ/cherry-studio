@@ -1,4 +1,4 @@
-import { readChangelog } from '@cherrystudio/agent-plugin-format'
+import { readChangelog } from '@cherrystudio/agent-plugin-format/listing'
 
 const encode = (text: string) => new TextEncoder().encode(text)
 
