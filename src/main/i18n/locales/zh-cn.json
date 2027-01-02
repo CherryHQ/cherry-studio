@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI 登录已过期",
   "notification.cherry_cloud.signed_out_message": "登录状态已失效，请重新登录。如果无法登录，账号可能已被停用，请联系我们。",
   "notification.cherry_cloud.signed_out_title": "Cherry AI 已退出登录",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "此数据档案已绑定其他账号。请在「数据同步」设置中切换或新建档案，再登录。",
   "notification.completion.agent": "智能体任务已完成",
   "notification.completion.assistant": "助手回复已完成",
   "notification.result.cancelled": "任务已取消",

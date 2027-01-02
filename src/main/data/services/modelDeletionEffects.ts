@@ -3,10 +3,14 @@ import { and, inArray, isNotNull, sql } from 'drizzle-orm'
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import type { DbType } from '@data/db/types'
 import { agentProviderService } from '@data/services/AgentProviderService'
 import { getDataService } from '@data/services/dataServiceRegistry'
+import { pinService } from '@data/services/PinService'
 import { loggerService } from '@logger'
+import { DataApiErrorFactory } from '@shared/data/api/errors'
+import type { RedactionPreferences } from '@shared/data/types/redaction'
 
 const logger = loggerService.withContext('modelDeletionEffects')
 const SQLITE_INARRAY_CHUNK = 500
@@ -138,4 +142,63 @@ export function notifyModelsDeleted(
   ])
   notifyDataApiDataChange([{ endpoint: '/agents', kind: 'projection' }, { endpoint: '/agents/:agentId' }])
   getDataService('AssistantService').notifyReadModelChange(referenceChanges.assistantIds, 'projection')
+}
+
+export interface LifecycleDeletionEffects {
+  pinsPurged: boolean
+  purgedModelIds: string[]
+  affectedSessionIds: string[]
+  referenceChanges: ModelDeletionReferenceChanges
+  redactionSettings?: RedactionPreferences
+}
+
+export function createLifecycleDeletionEffects(): LifecycleDeletionEffects {
+  return {
+    pinsPurged: false,
+    purgedModelIds: [],
+    affectedSessionIds: [],
+    referenceChanges: createModelDeletionReferenceChanges()
+  }
+}
+
+export function notifyLifecycleDeletionEffects(effects: LifecycleDeletionEffects): void {
+  if (effects.redactionSettings) {
+    void application
+      .get('PreferenceService')
+      .syncCommittedValue('feature.redaction.settings', effects.redactionSettings)
+      .catch(() => logger.warn('Failed to sync redaction exemptions after provider deletion'))
+  }
+  if (effects.pinsPurged) pinService.notifyPurged()
+  if (effects.purgedModelIds.length > 0) {
+    notifyModelsDeleted(effects.purgedModelIds, effects.affectedSessionIds, effects.referenceChanges)
+  }
+}
+
+/** Embedding models referenced by a knowledge base cannot be removed or trashed. */
+export function findModelsUsedByKnowledgeBasesTx(
+  tx: Pick<DbType, 'select'>,
+  uniqueModelIds: readonly string[]
+): string[] {
+  const used: string[] = []
+  for (let i = 0; i < uniqueModelIds.length; i += SQLITE_INARRAY_CHUNK) {
+    const chunk = uniqueModelIds.slice(i, i + SQLITE_INARRAY_CHUNK)
+    for (const row of tx
+      .select({ id: knowledgeBaseTable.embeddingModelId })
+      .from(knowledgeBaseTable)
+      .where(inArray(knowledgeBaseTable.embeddingModelId, chunk))
+      .all()) {
+      if (row.id) used.push(row.id)
+    }
+  }
+  return [...new Set(used)]
+}
+
+export function assertModelsNotUsedByKnowledgeBasesTx(
+  tx: Pick<DbType, 'select'>,
+  uniqueModelIds: readonly string[],
+  operation: string
+): void {
+  if (findModelsUsedByKnowledgeBasesTx(tx, uniqueModelIds).length > 0) {
+    throw DataApiErrorFactory.invalidOperation(operation, 'model is in use by a knowledge base')
+  }
 }

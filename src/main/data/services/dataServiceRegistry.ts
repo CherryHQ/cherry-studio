@@ -31,6 +31,7 @@ import type { agentTaskService } from './AgentTaskService'
 import type { assistantDataService } from './AssistantService'
 import type { knowledgeBaseService } from './KnowledgeBaseService'
 import type { messageService } from './MessageService'
+import type { modelService } from './ModelService'
 import type { providerRegistryService } from './ProviderRegistryService'
 import type { providerService } from './ProviderService'
 import type { topicService } from './TopicService'
@@ -44,6 +45,7 @@ interface DataServiceMap {
   MessageService: typeof messageService
   TopicService: typeof topicService
   ProviderService: typeof providerService
+  ModelService: typeof modelService
   ProviderRegistryService: typeof providerRegistryService
 }
 

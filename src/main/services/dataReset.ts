@@ -33,6 +33,7 @@ export const USER_DATA_WIPE = [
   'Data',
   'Data.restore',
   'Credentials',
+  'SyncRecovery',
   'IndexedDB.restore',
   'Local Storage.restore',
   'cache.json',

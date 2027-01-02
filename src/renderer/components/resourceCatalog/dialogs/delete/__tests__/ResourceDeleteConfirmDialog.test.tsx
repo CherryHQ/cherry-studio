@@ -54,8 +54,7 @@ vi.mock('react-i18next', () => ({
           'recycle_bin.move.confirm_title': 'Archive',
           'conversation_owner.archive.related_sessions': 'Also archive related sessions',
           'conversation_owner.archive.related_topics': 'Also archive related topics',
-          'settings.prompts.delete': 'Delete prompt',
-          'settings.prompts.deleteConfirm': 'Delete prompt content'
+          'settings.prompts.archiveConfirm': 'Restore this prompt from the archive.'
         }) satisfies Record<string, string>
       )[key] ?? key
   })
@@ -413,8 +412,8 @@ describe('ResourceDeleteConfirmDialog', () => {
 
   it.each([
     ['skill', 'Uninstall skill', 'Uninstall', mocks.uninstallSkill],
-    ['prompt', 'Delete prompt', 'Delete', mocks.deletePrompt]
-  ] as const)('preserves the existing %s removal contract', async (type, title, confirmText, mutation) => {
+    ['prompt', 'Archive', 'Archive', mocks.deletePrompt]
+  ] as const)('uses the %s-specific removal confirmation', async (type, title, confirmText, mutation) => {
     const user = userEvent.setup()
 
     render(<ResourceDeleteConfirmDialog resource={createResource(type)} onClose={vi.fn()} />)

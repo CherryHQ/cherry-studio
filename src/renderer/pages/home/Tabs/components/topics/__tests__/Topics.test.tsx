@@ -2,6 +2,7 @@ import { installDndDomStubs } from '@test-mocks/dndDomStubs'
 import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { isEqual } from 'es-toolkit/compat'
 import type { ComponentProps, ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 
@@ -983,6 +984,13 @@ describe('Topics', () => {
     topicDataMocks.clearTopicMessagesTrigger.mockResolvedValue({ deletedIds: ['message-c'] })
     topicDataMocks.deleteTopicsByAssistantId.mockResolvedValue({ deletedIds: [], deletedCount: 0 })
     ipcMocks.request.mockImplementation((route: string, input: unknown) => {
+      if (route === 'preference_sync.sidebar_shortcuts.compare_and_set') {
+        const { expected, next } = input as { expected: unknown; next: unknown }
+        const current = MockUsePreferenceUtils.getPreferenceValue('ui.sidebar_shortcut')
+        if (!isEqual(current, expected)) return Promise.resolve({ applied: false, current })
+        MockUsePreferenceUtils.setPreferenceValue('ui.sidebar_shortcut', next)
+        return Promise.resolve({ applied: true })
+      }
       if (route === 'trash.assistant.archive' || route === 'trash.assistant.delete_permanently') {
         return assistantMutationMocks.deleteAssistant(input)
       }

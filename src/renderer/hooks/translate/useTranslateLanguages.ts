@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { useMutation, useQuery } from '@data/hooks/useDataApi'
+import { useDataChange } from '@data/hooks/useDataChange'
 import { loggerService } from '@logger'
 import { toast } from '@renderer/services/toast'
 import type { CreateTranslateLanguageDto, UpdateTranslateLanguageDto } from '@shared/data/api/schemas/translate'
@@ -21,6 +22,7 @@ export const useTranslateLanguages = (options?: {
   remove?: MutationFeedbackOptions
 }) => {
   const { data, error, refetch } = useQuery('/translate/languages', { enabled: options?.enabled })
+  useDataChange(options?.enabled === false ? [] : '/translate/languages', () => void refetch())
   const { t } = useTranslation()
 
   const toastedRef = useRef(false)

@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI oturumunun süresi doldu",
   "notification.cherry_cloud.signed_out_message": "Oturumunuz artık geçerli değil. Lütfen yeniden oturum açın. Açamıyorsanız hesabınız askıya alınmış olabilir; bizimle iletişime geçin.",
   "notification.cherry_cloud.signed_out_title": "Cherry AI oturumu kapatıldı",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Bu veri profili başka bir hesaba bağlı. Oturum açmadan önce Veri Eşitleme ayarlarını açıp başka bir profile geçin veya yeni bir profil oluşturun.",
   "notification.completion.agent": "Ajan görevi tamamlandı",
   "notification.completion.assistant": "Asistan yanıtı tamamlandı",
   "notification.result.cancelled": "Görev iptal edildi",

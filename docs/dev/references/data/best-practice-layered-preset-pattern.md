@@ -40,7 +40,7 @@ Web search is the concrete implementation:
 - Presets: `src/shared/data/presets/webSearchProviders.ts`
 - Persisted deltas: `chat.web_search.provider_overrides`
 - Renderer merge and writes: `src/renderer/hooks/useWebSearch.ts`
-- Main-process merge: `src/main/services/webSearch/utils/config.ts`
+- Main-process configuration: `src/main/services/webSearch/utils/config.ts` uses the preset resolver in `src/shared/utils/webSearch.ts`.
 
 Both processes merge the same preset fields with the same delta contract because
 both consume the effective configuration. Tests in the renderer hook and main

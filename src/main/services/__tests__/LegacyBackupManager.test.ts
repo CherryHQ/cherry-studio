@@ -9,6 +9,7 @@ import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as AppliedChain from '@main/data/db/restore/appliedChain'
+import { preparePreferenceSyncDatabaseRestore } from '@main/data/db/restore/preferenceSyncRestore'
 import type * as FileUtils from '@main/utils/file'
 import {
   BACKUP_ACTIVE_WRITERS_ERROR_CODE,
@@ -191,6 +192,10 @@ vi.mock('@main/data/db/restore/restoreJournal', () => ({
 
 vi.mock('@main/data/db/restore/checkpoint', () => ({
   checkpointTruncateAssert: mockCheckpointTruncateAssert
+}))
+
+vi.mock('@main/data/db/restore/preferenceSyncRestore', () => ({
+  preparePreferenceSyncDatabaseRestore: vi.fn(async () => false)
 }))
 
 vi.mock('@main/data/db/restore/appliedChain', async (importOriginal) => ({
@@ -1687,6 +1692,18 @@ describe('BackupManager direct v2 data compatibility', () => {
 
     await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow('journal fsync failed')
 
+    expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
+    expect(mockJobHold.dispose).toHaveBeenCalledOnce()
+    expect(mockRelaunch).not.toHaveBeenCalled()
+  })
+
+  it('cancels restore when the live sync database cannot be preserved', async () => {
+    arrangeDirectRestore()
+    vi.mocked(preparePreferenceSyncDatabaseRestore).mockRejectedValueOnce(new Error('pre-restore copy fsync failed'))
+
+    await expect((backupManager as any).restoreDirect('/extract')).rejects.toThrow('pre-restore copy fsync failed')
+
+    expect(mockWriteRestoreJournal).not.toHaveBeenCalled()
     expect(fs.remove).toHaveBeenCalledWith('/mock/userData/restore-staging/operation-id')
     expect(mockJobHold.dispose).toHaveBeenCalledOnce()
     expect(mockRelaunch).not.toHaveBeenCalled()

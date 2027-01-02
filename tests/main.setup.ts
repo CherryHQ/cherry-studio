@@ -211,6 +211,13 @@ vi.mock('electron', async () => {
       getAllDisplays: vi.fn()
     },
     Notification: vi.fn(),
+    safeStorage: {
+      isAsyncEncryptionAvailable: vi.fn().mockResolvedValue(false),
+      isEncryptionAvailable: vi.fn(() => false),
+      getSelectedStorageBackend: vi.fn(() => 'basic_text'),
+      encryptStringAsync: vi.fn().mockRejectedValue(new Error('Test key store is unavailable')),
+      decryptStringAsync: vi.fn().mockRejectedValue(new Error('Test key store is unavailable'))
+    },
     net: {
       fetch: vi.fn(),
       isOnline: vi.fn(() => true),

@@ -1156,7 +1156,7 @@ describe('ModelService.create', () => {
 describe('ModelService.delete', () => {
   const dbh = setupTestDatabase()
 
-  it('purges model pins when deleting the model row', async () => {
+  it('keeps model pins while trashed and purges them only on permanent deletion', async () => {
     const modelId = createUniqueModelId('openai', 'gpt-4o')
 
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
@@ -1168,7 +1168,12 @@ describe('ModelService.delete', () => {
     })
 
     modelService.delete('openai', 'gpt-4o')
+    expect(await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, modelId))).toHaveLength(1)
+    expect((await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, modelId)))[0]?.deletedAt).toEqual(
+      expect.any(Number)
+    )
 
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
     const pins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityId, modelId))
     expect(pins).toHaveLength(0)
   })
@@ -2351,21 +2356,74 @@ describe('ModelService — transaction-scoped reads never re-enter DbService', (
 describe('ModelService.delete', () => {
   const dbh = setupTestDatabase()
 
-  it('removes the model row from the database', async () => {
+  it('keeps the row in trash on ordinary deletion and removes it on permanent deletion', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { name: 'GPT-4o' }))
 
     modelService.delete('openai', 'gpt-4o')
-
     const rows = await dbh.db
       .select()
       .from(userModelTable)
       .where(and(eq(userModelTable.providerId, 'openai'), eq(userModelTable.modelId, 'gpt-4o')))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.deletedAt).toEqual(expect.any(Number))
 
-    expect(rows).toHaveLength(0)
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
+    const purged = await dbh.db
+      .select()
+      .from(userModelTable)
+      .where(and(eq(userModelTable.providerId, 'openai'), eq(userModelTable.modelId, 'gpt-4o')))
+    expect(purged).toHaveLength(0)
   })
 
-  it('purges pins that target the deleted model id', async () => {
+  it('requires a trashed model before permanent deletion and preserves its configuration through trash and restore', async () => {
+    const targetModelId = createUniqueModelId('openai', 'gpt-4o')
+    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
+    await dbh.db.insert(userModelTable).values(
+      modelRow('openai', 'gpt-4o', {
+        id: targetModelId,
+        name: 'GPT-4o',
+        group: 'Local group',
+        notes: 'Local note',
+        capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+        supportsStreaming: true,
+        contextWindow: 128000,
+        maxOutputTokens: 8192,
+        isEnabled: true
+      })
+    )
+    const row = () => dbh.db.select().from(userModelTable).where(eq(userModelTable.id, targetModelId)).get()
+
+    expect(() => modelService.delete('openai', 'gpt-4o', { permanent: true })).toThrow(/Recycle Bin/)
+    expect(row()).toMatchObject({ deletedAt: null, name: 'GPT-4o', group: 'Local group', isEnabled: true })
+
+    modelService.delete('openai', 'gpt-4o')
+    expect(row()).toMatchObject({
+      deletedAt: expect.any(Number),
+      name: 'GPT-4o',
+      group: 'Local group',
+      notes: 'Local note',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      contextWindow: 128000,
+      maxOutputTokens: 8192,
+      isEnabled: false
+    })
+    expect(() => modelService.delete('openai', 'gpt-4o')).toThrow(/already in the Recycle Bin/)
+
+    modelService.restore('openai', 'gpt-4o')
+    expect(row()).toMatchObject({
+      deletedAt: null,
+      name: 'GPT-4o',
+      group: 'Local group',
+      notes: 'Local note',
+      capabilities: [MODEL_CAPABILITY.IMAGE_RECOGNITION],
+      contextWindow: 128000,
+      maxOutputTokens: 8192,
+      isEnabled: false
+    })
+  })
+
+  it('preserves pins while trashed and purges only the permanent target', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     const targetModelId = createUniqueModelId('openai', 'gpt-4o')
     const siblingModelId = createUniqueModelId('openai', 'gpt-4o-mini')
@@ -2380,6 +2438,11 @@ describe('ModelService.delete', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     modelService.delete('openai', 'gpt-4o')
+    expect(await dbh.db.select().from(pinTable)).toHaveLength(2)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
+
+    notifyDataApiDataChangeMock.mockClear()
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
 
     const pins = await dbh.db.select().from(pinTable)
     expect(pins.find((pin) => pin.id === targetPin.id)).toBeUndefined()
@@ -2387,7 +2450,7 @@ describe('ModelService.delete', () => {
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
   })
 
-  it('publishes model membership and affected session effects when a session override model is deleted', async () => {
+  it('preserves session overrides on trash and clears them only on permanent model deletion', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     const targetModelId = createUniqueModelId('openai', 'gpt-4o')
     const siblingModelId = createUniqueModelId('openai', 'gpt-4o-mini')
@@ -2407,7 +2470,18 @@ describe('ModelService.delete', () => {
     notifyDataApiDataChangeMock.mockClear()
 
     modelService.delete('openai', 'gpt-4o')
+    const [trashedSession] = await dbh.db
+      .select()
+      .from(agentSessionTable)
+      .where(eq(agentSessionTable.id, 'session-target'))
+    expect(trashedSession.model).toBe(targetModelId)
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] },
+      { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-target'] }
+    ])
 
+    notifyDataApiDataChangeMock.mockClear()
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
     expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
       { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] },
       { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-target'] }
@@ -2531,100 +2605,134 @@ describe('ModelService.delete', () => {
 describe('ModelService — deleting a model an agent runs on', () => {
   const dbh = setupTestDatabase()
   const modelId = createUniqueModelId('openai', 'gpt-4o')
-
-  it.each([
-    ['delete', () => modelService.delete('openai', 'gpt-4o')],
-    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
+  const deletions: Array<[string, () => void, (() => void)?]> = [
+    [
+      'delete',
+      () => modelService.delete('openai', 'gpt-4o'),
+      () => modelService.delete('openai', 'gpt-4o', { permanent: true })
+    ],
+    [
+      'bulkDelete',
+      () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }]),
+      () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }], { permanent: true })
+    ],
     ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s clears Local Agent defaults and session overrides for the removed model', async (_, deleteModel) => {
-    const otherModelId = createUniqueModelId('openai', 'gpt-5')
-    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
-    await dbh.db
-      .insert(userModelTable)
-      .values([
-        modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o', name: 'GPT-4o' }),
-        modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+  ]
+  const cases = deletions.slice(0, 3).map(([label, soft, permanent]) => [label, soft, permanent ?? null]) as Array<
+    [string, () => void, (() => void) | null]
+  >
+
+  it.each(cases)(
+    '%s preserves local session Cherry models on trash and clears on permanent delete',
+    (_, deleteModel, permanentDelete) => {
+      const otherModelId = createUniqueModelId('openai', 'gpt-5')
+      dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+      dbh.db
+        .insert(userModelTable)
+        .values([
+          modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o', name: 'GPT-4o' }),
+          modelRow('openai', 'gpt-5', { id: otherModelId, name: 'GPT-5' })
+        ])
+        .run()
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
+        .run()
+      agentProviderService.setBindingTx(dbh.db, 'agent-local', {
+        presetId: 'codex',
+        enabled: true,
+        sourceModelViaGateway: true,
+        sourceModelId: modelId
+      })
+      dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' }).run()
+      dbh.db
+        .insert(agentSessionTable)
+        .values([
+          {
+            id: 'session-cherry-target',
+            name: 'Target Cherry',
+            agentId: 'agent-local',
+            workspaceId: 'ws-local',
+            orderKey: 'a0',
+            lastActivityAt: 1,
+            localModel: { kind: 'cherry', modelId }
+          },
+          {
+            id: 'session-cherry-other',
+            name: 'Other Cherry',
+            agentId: 'agent-local',
+            workspaceId: 'ws-local',
+            orderKey: 'a1',
+            lastActivityAt: 1,
+            localModel: { kind: 'cherry', modelId: otherModelId }
+          },
+          {
+            id: 'session-native',
+            name: 'Native',
+            agentId: 'agent-local',
+            workspaceId: 'ws-local',
+            orderKey: 'a2',
+            lastActivityAt: 1,
+            localModel: { kind: 'native', modelId: 'gpt-4o' }
+          }
+        ])
+        .run()
+      notifyDataApiDataChangeMock.mockClear()
+
+      deleteModel()
+      expect(agentProviderService.getProjection('agent-local')?.sourceModelId).toBe(modelId)
+      let sessions = dbh.db.select().from(agentSessionTable).all()
+      let byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+      expect(byId.get('session-cherry-target')).toEqual({ kind: 'cherry', modelId })
+      expect(byId.get('session-cherry-other')).toEqual({ kind: 'cherry', modelId: otherModelId })
+      expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+      expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith(
+        expect.arrayContaining([expect.objectContaining({ endpoint: '/agent-sessions/:sessionId' })])
+      )
+
+      if (!permanentDelete) return
+      notifyDataApiDataChangeMock.mockClear()
+      permanentDelete()
+      expect(agentProviderService.getProjection('agent-local')?.sourceModelId).toBeUndefined()
+      sessions = dbh.db.select().from(agentSessionTable).all()
+      byId = new Map(sessions.map((row) => [row.id, row.localModel]))
+      expect(byId.get('session-cherry-target')).toBeNull()
+      expect(byId.get('session-cherry-other')).toEqual({ kind: 'cherry', modelId: otherModelId })
+      expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
+        expect.arrayContaining([{ endpoint: '/agent-sessions/:sessionId', entityIds: ['session-cherry-target'] }])
+      )
+    }
+  )
+
+  it.each(cases)(
+    '%s preserves agent model on trash and notifies on permanent delete',
+    (_, deleteModel, permanentDelete) => {
+      dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI')).run()
+      // Preset-backed, so reconcile removes it instead of keeping it as a custom model.
+      dbh.db
+        .insert(userModelTable)
+        .values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
+        .run()
+      dbh.db
+        .insert(agentTable)
+        .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: '', model: modelId, orderKey: 'a0' })
+        .run()
+      notifyDataApiDataChangeMock.mockClear()
+
+      deleteModel()
+      expect(dbh.db.select().from(agentTable).all()[0]?.model).toBe(modelId)
+
+      if (!permanentDelete) return
+      notifyDataApiDataChangeMock.mockClear()
+      permanentDelete()
+      expect(dbh.db.select().from(agentTable).all()[0]?.model).toBeNull()
+      expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+        { endpoint: '/agents', kind: 'projection' },
+        { endpoint: '/agents/:agentId' }
       ])
-    await dbh.db
-      .insert(agentTable)
-      .values({ id: 'agent-local', type: 'local', name: 'Local', instructions: '', model: null, orderKey: 'a0' })
-    agentProviderService.setBindingTx(dbh.db, 'agent-local', {
-      presetId: 'codex',
-      enabled: true,
-      sourceModelViaGateway: true,
-      sourceModelId: modelId
-    })
-    await dbh.db.insert(agentWorkspaceTable).values({ id: 'ws-local', name: 'WS', path: '/ws-local', orderKey: 'a0' })
-    await dbh.db.insert(agentSessionTable).values([
-      {
-        id: 'session-cherry-target',
-        name: 'Target Cherry',
-        agentId: 'agent-local',
-        workspaceId: 'ws-local',
-        orderKey: 'a0',
-        lastActivityAt: 1,
-        localModel: { kind: 'cherry', modelId }
-      },
-      {
-        id: 'session-cherry-other',
-        name: 'Other Cherry',
-        agentId: 'agent-local',
-        workspaceId: 'ws-local',
-        orderKey: 'a1',
-        lastActivityAt: 1,
-        localModel: { kind: 'cherry', modelId: otherModelId }
-      },
-      {
-        id: 'session-native',
-        name: 'Native',
-        agentId: 'agent-local',
-        workspaceId: 'ws-local',
-        orderKey: 'a2',
-        lastActivityAt: 1,
-        localModel: { kind: 'native', modelId: 'gpt-4o' }
-      }
-    ])
-    notifyDataApiDataChangeMock.mockClear()
-
-    deleteModel()
-
-    expect(agentProviderService.getProjection('agent-local')).toMatchObject({
-      enabled: true,
-      sourceModelViaGateway: undefined,
-      sourceModelId: undefined
-    })
-    const sessions = await dbh.db.select().from(agentSessionTable)
-    const byId = new Map(sessions.map((row) => [row.id, row.localModel]))
-    expect(byId.get('session-cherry-target')).toBeNull()
-    expect(byId.get('session-cherry-other')).toEqual({ kind: 'cherry', modelId: otherModelId })
-    expect(byId.get('session-native')).toEqual({ kind: 'native', modelId: 'gpt-4o' })
-    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith(
-      expect.arrayContaining([{ endpoint: '/agent-sessions/:sessionId', entityIds: ['session-cherry-target'] }])
-    )
-  })
-
-  it.each([
-    ['delete', () => modelService.delete('openai', 'gpt-4o')],
-    ['bulkDelete', () => modelService.bulkDelete([{ providerId: 'openai', modelId: 'gpt-4o' }])],
-    ['reconcileForProvider', () => modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [modelId] })]
-  ])('%s notifies live agent reads', async (_, deleteModel) => {
-    await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
-    // Preset-backed, so reconcile removes it instead of keeping it as a custom model.
-    await dbh.db.insert(userModelTable).values(modelRow('openai', 'gpt-4o', { id: modelId, presetModelId: 'gpt-4o' }))
-    await dbh.db
-      .insert(agentTable)
-      .values({ id: 'agent-1', type: 'claude-code', name: 'Agent', instructions: '', model: modelId, orderKey: 'a0' })
-    notifyDataApiDataChangeMock.mockClear()
-
-    deleteModel()
-
-    const [agent] = await dbh.db.select().from(agentTable)
-    expect(agent.model).toBeNull()
-    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
-      { endpoint: '/agents', kind: 'projection' },
-      { endpoint: '/agents/:agentId' }
-    ])
-  })
+    }
+  )
 })
 
 describe('ModelService — deleting the saved compression model', () => {
@@ -2651,6 +2759,7 @@ describe('ModelService — deleting the saved compression model', () => {
       })
 
       deleteModel()
+      modelService.delete('openai', 'gpt-4o', { permanent: true })
 
       expect(assistantDataService.getById(assistant.id).settings.contextSettings?.compress).toEqual({
         enabled: true,
@@ -2682,6 +2791,7 @@ describe('ModelService — deleting the saved compression model', () => {
     await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: otherModelId })
 
     modelService.delete('openai', 'gpt-4o')
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
 
     const row = dbh.db
       .select({ value: preferenceTable.value })
@@ -2703,6 +2813,7 @@ describe('ModelService — deleting the saved compression model', () => {
     await dbh.db.insert(preferenceTable).values({ scope: 'default', key: compressModelPrefKey, value: paddedModelId })
 
     modelService.delete('openai', 'gpt-4o')
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
 
     const afterUnpaddedDelete = dbh.db
       .select({ value: preferenceTable.value })
@@ -2712,6 +2823,7 @@ describe('ModelService — deleting the saved compression model', () => {
     expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
 
     modelService.delete('openai', 'gpt-4o ')
+    modelService.delete('openai', 'gpt-4o ', { permanent: true })
 
     const afterPaddedDelete = dbh.db
       .select({ value: preferenceTable.value })
@@ -2746,6 +2858,7 @@ describe('ModelService — deleting the default painting model', () => {
       .mockResolvedValue(undefined)
 
     deleteModel()
+    modelService.delete('dashscope', 'qwen-image-3.0-pro', { permanent: true })
 
     const row = dbh.db
       .select({ value: preferenceTable.value })
@@ -2772,6 +2885,7 @@ describe('ModelService — deleting the default painting model', () => {
       .mockResolvedValue(undefined)
 
     modelService.delete('dashscope', 'qwen-image-3.0-pro')
+    modelService.delete('dashscope', 'qwen-image-3.0-pro', { permanent: true })
 
     const row = dbh.db
       .select({ value: preferenceTable.value })
@@ -2794,6 +2908,7 @@ describe('ModelService — deleting the default painting model', () => {
     await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: paddedModelId })
 
     modelService.delete('dashscope', 'qwen-image-3.0-pro')
+    modelService.delete('dashscope', 'qwen-image-3.0-pro', { permanent: true })
 
     const afterUnpaddedDelete = dbh.db
       .select({ value: preferenceTable.value })
@@ -2803,6 +2918,7 @@ describe('ModelService — deleting the default painting model', () => {
     expect(afterUnpaddedDelete?.value).toBe(paddedModelId)
 
     modelService.delete('dashscope', 'qwen-image-3.0-pro ')
+    modelService.delete('dashscope', 'qwen-image-3.0-pro ', { permanent: true })
 
     const afterPaddedDelete = dbh.db
       .select({ value: preferenceTable.value })
@@ -2829,10 +2945,12 @@ describe('ModelService — deleting the default painting model', () => {
       .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
       .mockResolvedValue(undefined)
 
-    modelService.bulkDelete([
+    const models = [
       { providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' },
       { providerId: 'dashscope', modelId: 'qwen-max' }
-    ])
+    ]
+    modelService.bulkDelete(models)
+    modelService.bulkDelete(models, { permanent: true })
 
     const rows = dbh.db
       .select({ key: preferenceTable.key, value: preferenceTable.value })
@@ -2867,31 +2985,26 @@ describe('ModelService — deleting the default painting model', () => {
     for (let i = 0; i < allRows.length; i += 25) {
       await dbh.db.insert(userModelTable).values(allRows.slice(i, i + 25))
     }
-    await dbh.db.insert(knowledgeBaseTable).values({
-      orderKey: 'a0',
-      name: 'Docs',
-      dimensions: 1536,
-      embeddingModelId,
-      status: 'completed',
-      error: null,
-      chunkSize: 1024,
-      chunkOverlap: 200
-    })
     await dbh.db.insert(preferenceTable).values({ scope: 'default', key: paintingModelPrefKey, value: paintingModelId })
     const clearMatchingDefaultValuesTx = vi.spyOn(application.get('PreferenceService'), 'clearMatchingDefaultValuesTx')
     const syncCommittedValue = vi
       .spyOn(application.get('PreferenceService'), 'syncCommittedValue')
       .mockResolvedValue(undefined)
 
-    // Chunk 1 (500 models) deletes the painting model and executes preference cleanup;
-    // chunk 2 hits the knowledge-base foreign-key constraint and rolls back the whole tx.
-    expect(() =>
-      modelService.bulkDelete([
-        { providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' },
-        ...fillerModels.map((modelId) => ({ providerId: 'dashscope', modelId })),
-        { providerId: 'dashscope', modelId: 'text-embedding-v3' }
-      ])
-    ).toThrow()
+    const models = [
+      { providerId: 'dashscope', modelId: 'qwen-image-3.0-pro' },
+      ...fillerModels.map((modelId) => ({ providerId: 'dashscope', modelId })),
+      { providerId: 'dashscope', modelId: 'text-embedding-v3' }
+    ]
+    modelService.bulkDelete(models)
+    dbh.sqlite.exec(`CREATE TEMP TRIGGER fail_model_purge
+      BEFORE DELETE ON user_model WHEN OLD.id = '${embeddingModelId}'
+      BEGIN SELECT RAISE(ABORT, 'test purge rejected'); END`)
+    try {
+      expect(() => modelService.bulkDelete(models, { permanent: true })).toThrow('test purge rejected')
+    } finally {
+      dbh.sqlite.exec('DROP TRIGGER fail_model_purge')
+    }
 
     expect(clearMatchingDefaultValuesTx).toHaveBeenCalledTimes(1)
     expect(clearMatchingDefaultValuesTx).toHaveReturnedWith([paintingModelPrefKey])
@@ -2910,7 +3023,7 @@ describe('ModelService — deleting the default painting model', () => {
 describe('ModelService.bulkDelete', () => {
   const dbh = setupTestDatabase()
 
-  it('removes all requested model rows and purges their pins', async () => {
+  it('moves requested models to trash with pins intact and purges them only on permanent bulk delete', async () => {
     const targetModelId = createUniqueModelId('openai', 'gpt-4o')
     const secondTargetModelId = createUniqueModelId('openai', 'gpt-4o-mini')
     const siblingModelId = createUniqueModelId('openai', 'o3')
@@ -2932,9 +3045,23 @@ describe('ModelService.bulkDelete', () => {
       { providerId: 'openai', modelId: 'gpt-4o-mini' }
     ])
 
-    const rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
-    const pins = await dbh.db.select().from(pinTable)
+    let rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    let pins = await dbh.db.select().from(pinTable)
+    expect(rows).toHaveLength(3)
+    expect(rows.find((row) => row.id === targetModelId)?.deletedAt).toEqual(expect.any(Number))
+    expect(rows.find((row) => row.id === secondTargetModelId)?.deletedAt).toEqual(expect.any(Number))
+    expect(rows.find((row) => row.id === siblingModelId)?.deletedAt).toBeNull()
+    expect(pins).toHaveLength(3)
 
+    modelService.bulkDelete(
+      [
+        { providerId: 'openai', modelId: 'gpt-4o' },
+        { providerId: 'openai', modelId: 'gpt-4o-mini' }
+      ],
+      { permanent: true }
+    )
+    rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    pins = await dbh.db.select().from(pinTable)
     expect(rows.map((row) => row.id).sort()).toEqual([siblingModelId].sort())
     expect(pins.find((pin) => pin.id === targetPin.id)).toBeUndefined()
     expect(pins.find((pin) => pin.id === secondTargetPin.id)).toBeUndefined()
@@ -2951,9 +3078,18 @@ describe('ModelService.bulkDelete', () => {
       { providerId: 'openai', modelId: 'gpt-4o' },
       { providerId: 'openai', modelId: 'gpt-4o' }
     ])
+    let rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, targetModelId))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.deletedAt).toEqual(expect.any(Number))
 
-    const rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, targetModelId))
-
+    modelService.bulkDelete(
+      [
+        { providerId: 'openai', modelId: 'gpt-4o' },
+        { providerId: 'openai', modelId: 'gpt-4o' }
+      ],
+      { permanent: true }
+    )
+    rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, targetModelId))
     expect(rows).toHaveLength(0)
   })
 
@@ -2972,11 +3108,20 @@ describe('ModelService.bulkDelete', () => {
     const lastPin = pinService.pin({ entityType: 'model', entityId: rows[rows.length - 1].id })
 
     modelService.bulkDelete(modelIds.map((modelId) => ({ providerId: 'openai', modelId })))
+    let rowsAfter = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    let pins = await dbh.db.select().from(pinTable)
+    expect(rowsAfter).toHaveLength(rows.length)
+    expect(rowsAfter.every((row) => row.deletedAt != null)).toBe(true)
+    expect(pins).toHaveLength(2)
 
-    const remainingRows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
-    const pins = await dbh.db.select().from(pinTable)
+    modelService.bulkDelete(
+      modelIds.map((modelId) => ({ providerId: 'openai', modelId })),
+      { permanent: true }
+    )
+    rowsAfter = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    pins = await dbh.db.select().from(pinTable)
 
-    expect(remainingRows).toHaveLength(0)
+    expect(rowsAfter).toHaveLength(0)
     expect(pins.find((pin) => pin.id === firstPin.id)).toBeUndefined()
     expect(pins.find((pin) => pin.id === lastPin.id)).toBeUndefined()
   })
@@ -3331,7 +3476,8 @@ describe('ModelService.reconcileForProvider', () => {
       toRemove: [legacy.id, pinned.id, router.id, custom.id]
     })
     modelService.reconcileForProvider('compatible', { toAdd: [], toRemove: [compatible.id] })
-    expect(stored()).toEqual(before.filter((row) => row.id !== legacy.id))
+    expect(stored().filter((row) => row.deletedAt == null)).toEqual(before.filter((row) => row.id !== legacy.id))
+    expect(stored().find((row) => row.id === legacy.id)?.deletedAt).toEqual(expect.any(Number))
     expect(remaining.map((m) => m.id).sort()).toEqual([pinned.id, router.id, custom.id].sort())
   })
 
@@ -3347,11 +3493,13 @@ describe('ModelService.reconcileForProvider', () => {
       const remaining = modelService.reconcileForProvider(providerId, { toAdd: [], toRemove: [id] })
       expect(remaining.map((model) => model.id)).toEqual([id])
       modelService.delete(providerId, 'saved-model')
+      expect(dbh.db.select().from(userModelTable).all()).toMatchObject([{ id, deletedAt: expect.any(Number) }])
+      modelService.delete(providerId, 'saved-model', { permanent: true })
       expect(dbh.db.select().from(userModelTable).all()).toEqual([])
     }
   )
 
-  it('publishes model membership and affected session effects when reconcile deletes a session override model', async () => {
+  it('keeps session overrides and publishes model membership when reconcile moves a model to trash', async () => {
     await dbh.db.insert(userProviderTable).values(providerRow('openai', 'OpenAI'))
     const targetModelId = createUniqueModelId('openai', 'gpt-4o')
     const siblingModelId = createUniqueModelId('openai', 'gpt-4o-mini')
@@ -3384,20 +3532,20 @@ describe('ModelService.reconcileForProvider', () => {
     ])
     notifyDataApiDataChangeMock.mockClear()
 
-    modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [targetModelId] })
+    const remaining = modelService.reconcileForProvider('openai', { toAdd: [], toRemove: [targetModelId] })
 
-    // Call 1 is the pin purge; call 2 carries the model removal and the
-    // FK-cleared session overrides so every window refetches.
-    expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(1, [{ endpoint: '/pins', kind: 'membership' }])
-    expect(notifyDataApiDataChangeMock).toHaveBeenNthCalledWith(2, [
-      { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] },
-      { endpoint: '/agent-sessions/:sessionId', entityIds: ['session-reconcile-target'] }
+    expect(remaining.map((model) => model.id)).not.toContain(targetModelId)
+    const [row] = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, targetModelId))
+    expect(row?.deletedAt).toEqual(expect.any(Number))
+    expect(notifyDataApiDataChangeMock).not.toHaveBeenCalledWith([{ endpoint: '/pins', kind: 'membership' }])
+    expect(notifyDataApiDataChangeMock).toHaveBeenCalledWith([
+      { endpoint: '/models', kind: 'membership', entityIds: [targetModelId] }
     ])
     const [session] = await dbh.db
       .select()
       .from(agentSessionTable)
       .where(eq(agentSessionTable.id, 'session-reconcile-target'))
-    expect(session.model).toBeNull()
+    expect(session.model).toBe(targetModelId)
   })
 
   it('removes only the target provider rows, purges their pins, and chunks large inserts', async () => {
@@ -3439,19 +3587,21 @@ describe('ModelService.reconcileForProvider', () => {
       toRemove: [openaiGpt4o]
     })
 
-    // openai: old gpt-4o-mini + 600 new = 601 rows; gpt-4o is gone.
+    // openai: old gpt-4o-mini + 600 new = 601 active rows; gpt-4o is in trash.
     expect(result.length).toBe(601)
     expect(result.find((m) => m.id === openaiGpt4o)).toBeUndefined()
     expect(result.find((m) => m.id === openaiGpt4oMini)).toBeDefined()
     expect(result.filter((m) => m.id.startsWith('openai::bulk-model-')).length).toBe(600)
+    const trashed = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, openaiGpt4o))
+    expect(trashed).toMatchObject([{ id: openaiGpt4o, deletedAt: expect.any(Number) }])
 
     // anthropic untouched by the openai reconcile.
     const anthropicRows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'anthropic'))
     expect(anthropicRows.map((r) => r.id)).toEqual([anthropicClaude])
 
-    // Pin for the removed openai model is gone; pin for anthropic survives.
+    // Pins survive while the model is restorable in trash.
     const remainingPins = await dbh.db.select().from(pinTable).where(eq(pinTable.entityType, 'model'))
-    expect(remainingPins.map((p) => p.entityId).sort()).toEqual([anthropicClaude].sort())
+    expect(remainingPins.map((p) => p.entityId).sort()).toEqual([anthropicClaude, openaiGpt4o].sort())
 
     // Inserted rows have strictly-increasing order keys across chunk boundaries.
     const bulkRows = result.filter((m) => m.id.startsWith('openai::bulk-model-'))
@@ -3484,10 +3634,20 @@ describe('ModelService.reconcileForProvider', () => {
       toRemove: rows.map((row) => row.id)
     })
 
-    const remainingRows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
-    const pins = await dbh.db.select().from(pinTable)
+    let remainingRows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    let pins = await dbh.db.select().from(pinTable)
 
     expect(result).toHaveLength(0)
+    expect(remainingRows).toHaveLength(rows.length)
+    expect(remainingRows.every((row) => row.deletedAt != null)).toBe(true)
+    expect(pins).toHaveLength(2)
+
+    modelService.bulkDelete(
+      rows.map((row) => ({ providerId: 'openai', modelId: row.modelId })),
+      { permanent: true }
+    )
+    remainingRows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.providerId, 'openai'))
+    pins = await dbh.db.select().from(pinTable)
     expect(remainingRows).toHaveLength(0)
     expect(pins.find((pin) => pin.id === firstPin.id)).toBeUndefined()
     expect(pins.find((pin) => pin.id === lastPin.id)).toBeUndefined()
@@ -3513,7 +3673,9 @@ describe('ModelService.reconcileForProvider', () => {
 
     expect(result.map((model) => model.id)).toEqual([])
     const rows = await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, gpt4o))
-    expect(rows).toHaveLength(0)
+    expect(rows).toMatchObject([{ id: gpt4o, deletedAt: expect.any(Number) }])
+    modelService.delete('openai', 'gpt-4o', { permanent: true })
+    expect(await dbh.db.select().from(userModelTable).where(eq(userModelTable.id, gpt4o))).toHaveLength(0)
   })
 
   it('does not remove custom models during reconcile', async () => {

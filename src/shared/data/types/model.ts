@@ -472,7 +472,13 @@ export const ModelSchema = z.object({
 
   // UI metadata
   /** User notes about this model */
-  notes: z.string().optional()
+  notes: z.string().optional(),
+  /** When this model was moved to the local Recycle Bin. */
+  deletedAt: z.string().optional(),
+  /** Revision of the last confirmed sync deletion, when present. */
+  deletedRevision: z.number().int().positive().optional(),
+  /** Restored from another device; explicit local enablement is required before use. */
+  needsRebind: z.boolean().optional()
 })
 
 export type Model = z.infer<typeof ModelSchema>

@@ -17,18 +17,39 @@
  */
 
 import { and, asc, eq } from 'drizzle-orm'
+import { isEqual } from 'es-toolkit/compat'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
 import { agentSessionTable } from '@data/db/schemas/agentSession'
+import { assistantTable } from '@data/db/schemas/assistant'
 import { groupTable } from '@data/db/schemas/group'
 import { topicTable } from '@data/db/schemas/topic'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx, DbType } from '@data/db/types'
+import {
+  discardLocalAssistantGroupReferences,
+  enqueueSyncRecord,
+  isGroupOrderSyncRecord,
+  isGroupSyncRecord,
+  isSyncEntityTracked,
+  type PreferenceSyncState,
+  readPreferenceSyncState,
+  type SyncGroup,
+  syncGroup,
+  syncGroupOrder,
+  writePreferenceSyncState
+} from '@data/preferenceSyncState'
 import { loggerService } from '@logger'
 import { DataApiErrorFactory } from '@shared/data/api/errors'
 import type { OrderRequest } from '@shared/data/api/schemas/_endpointHelpers'
-import type { CreateGroupDto, UpdateGroupDto } from '@shared/data/api/schemas/groups'
+import type {
+  CreateGroupDto,
+  GroupRecovery,
+  GroupRecoveryItem,
+  RestoreGroupDto,
+  UpdateGroupDto
+} from '@shared/data/api/schemas/groups'
 import type { DataApiDataChangeEffect } from '@shared/data/api/types'
 import type { EntityType } from '@shared/data/types/entityType'
 import type { Group } from '@shared/data/types/group'
@@ -110,6 +131,230 @@ function notifyGroupChange(
 }
 
 export class GroupService {
+  private syncBinding?: string
+
+  bindGroupSync(binding: string): () => void {
+    if (this.syncBinding) throw new Error('Group sync is already bound')
+    this.syncBinding = binding
+    return () => {
+      this.syncBinding = undefined
+    }
+  }
+
+  private createGroupTx(tx: DbOrTx, entityType: EntityType, name: string, syncId?: string): GroupRow {
+    const row = insertWithOrderKey(
+      tx,
+      groupTable,
+      { id: syncId, entityType, name },
+      {
+        pkColumn: groupTable.id,
+        scope: eq(groupTable.entityType, entityType)
+      }
+    ) as GroupRow
+    if (!syncId) this.enqueueGroupSyncTx(tx, row, false)
+    return row
+  }
+
+  private enqueueGroupSyncTx(tx: DbOrTx, row: GroupRow, updating: boolean): void {
+    if (!this.syncBinding || row.entityType !== 'assistant') return
+    const record = syncGroup.safeParse({
+      key: `group/${row.id}`,
+      value: { entityType: row.entityType, name: row.name }
+    })
+    if (!record.success) return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const { key, value } = record.data
+    const previous = state.assistantGroups[key]
+    if (
+      updating ? !isSyncEntityTracked(previous?.status) || previous?.value.name === value.name : previous !== undefined
+    )
+      return
+    state.assistantGroups[key] = { status: previous?.status ?? 'linked', value }
+    const remote = state.conflicts[key]?.remote
+    if (remote && isGroupSyncRecord(remote) && remote.value.name === value.name) {
+      delete state.conflicts[key]
+    } else {
+      enqueueSyncRecord(state, record.data)
+    }
+    writePreferenceSyncState(tx, state)
+  }
+
+  listGroupImportCandidatesTx(tx: DbOrTx, state: PreferenceSyncState): SyncGroup[] {
+    return tx
+      .select()
+      .from(groupTable)
+      .where(eq(groupTable.entityType, 'assistant'))
+      .orderBy(asc(groupTable.orderKey))
+      .all()
+      .flatMap(({ id, name }) => {
+        const key = `group/${id}` as const
+        if (state.assistantGroups[key] || state.revisions[key]) return []
+        const parsed = syncGroup.safeParse({ key, value: { entityType: 'assistant', name } })
+        return parsed.success ? [parsed.data] : []
+      })
+  }
+
+  applyGroupSyncTx(tx: DbOrTx, state: PreferenceSyncState, { key, value }: SyncGroup): string | undefined {
+    const id = key.slice('group/'.length)
+    const previous = state.assistantGroups[key]
+    const existing = this.findByIdTx(tx, id)
+    const definition = { entityType: value.entityType, name: value.name }
+    if (
+      previous?.status === 'blocked' ||
+      (existing && (previous?.status !== 'linked' || existing.entityType !== 'assistant'))
+    ) {
+      state.assistantGroups[key] = { status: 'blocked', value: definition }
+      return
+    }
+    if (value.deleted) {
+      if (existing) {
+        this.rememberGroupMembersTx(tx, state, id)
+        tx.delete(groupTable).where(eq(groupTable.id, id)).run()
+      }
+      this.removePendingGroupOrderId(state, id)
+      state.assistantGroups[key] = { status: 'removed', value: definition }
+      return id
+    }
+    if (!existing) {
+      const local = state.conflicts[key]?.local
+      const staleDelete = local && isGroupSyncRecord(local) && local.value.deleted
+      if (previous && value.restoreRevision === undefined && !staleDelete) return
+      this.createGroupTx(tx, 'assistant', value.name, id)
+    } else if (existing.name !== value.name) {
+      tx.update(groupTable).set({ name: value.name }).where(eq(groupTable.id, id)).run()
+    }
+    state.assistantGroups[key] = { status: 'linked', value: definition }
+    return id
+  }
+
+  notifySyncedGroupsChanged(ids: readonly string[], removed: boolean): void {
+    notifyGroupChange('assistant', ids, 'membership', removed)
+    if (ids.length) this.notifyGroupRecoveryChange(ids)
+  }
+
+  getGroupRecovery(id: string): GroupRecovery {
+    if (!this.syncBinding) throw DataApiErrorFactory.notFound('Group recovery', id)
+    return this.requireGroupRecovery(this.db, readPreferenceSyncState(this.db, this.syncBinding), id)
+  }
+
+  listGroupRecoveries(): GroupRecoveryItem[] {
+    if (!this.syncBinding) return []
+    const db = this.db
+    const state = readPreferenceSyncState(db, this.syncBinding)
+    const keys = Object.keys(state.deletedAssistantGroups) as SyncGroup['key'][]
+    if (keys.length === 0) return []
+    const occupiedIds = new Set(
+      db
+        .select({ id: groupTable.id })
+        .from(groupTable)
+        .all()
+        .map(({ id }) => id)
+    )
+    return keys.flatMap((key) => {
+      const id = key.slice('group/'.length)
+      const recovery = this.getRecoveryFromState(state, key)
+      if (!recovery || occupiedIds.has(id)) return []
+      const queued = this.getQueuedGroupRestore(state, key)
+      return [{ ...recovery, id, pending: queued?.value.restoreRevision === recovery.deletedRevision }]
+    })
+  }
+
+  private getRecoveryFromState(state: PreferenceSyncState, key: SyncGroup['key']): GroupRecovery | undefined {
+    const group = state.assistantGroups[key]
+    const deletedRevision = state.deletedAssistantGroups[key]
+    if (group?.status !== 'removed' || deletedRevision === undefined) return
+    const draft = state.conflicts[key]?.local
+    const alternateName =
+      draft && isGroupSyncRecord(draft) && !draft.value.deleted && draft.value.name !== group.value.name
+        ? draft.value.name
+        : undefined
+    return { name: group.value.name, deletedRevision, ...(alternateName === undefined ? {} : { alternateName }) }
+  }
+
+  private requireGroupRecovery(tx: DbOrTx, state: PreferenceSyncState, id: string): GroupRecovery {
+    const recovery = this.getRecoveryFromState(state, `group/${id}`)
+    if (!recovery || this.findByIdTx(tx, id)) throw DataApiErrorFactory.notFound('Group recovery', id)
+    return recovery
+  }
+
+  private getQueuedGroupRestore(state: PreferenceSyncState, key: SyncGroup['key']): SyncGroup | undefined {
+    const frozen = state.frozen?.preference
+    const record = frozen?.key === key ? frozen : state.pending[key]?.preference
+    return record && isGroupSyncRecord(record) && record.value.restoreRevision !== undefined ? record : undefined
+  }
+
+  private notifyGroupRecoveryChange(ids: readonly string[]): void {
+    const entityIds = [...new Set(ids)]
+    notifyDataApiDataChange([
+      { endpoint: '/groups/recovery', kind: 'membership', entityIds },
+      { endpoint: '/groups/:id/recovery', entityIds }
+    ])
+  }
+
+  restoreGroup(id: string, dto: RestoreGroupDto): void {
+    const binding = this.syncBinding
+    if (!binding) throw DataApiErrorFactory.notFound('Group recovery', id)
+    application.get('DbService').withWriteTx((tx) => {
+      const state = readPreferenceSyncState(tx, binding)
+      const recovery = this.requireGroupRecovery(tx, state, id)
+      if (recovery.deletedRevision !== dto.deletedRevision)
+        throw DataApiErrorFactory.conflict('The group deletion has changed', 'Group')
+      const key = `group/${id}` as const
+      const record = syncGroup.parse({
+        key,
+        value: { entityType: 'assistant', name: dto.name ?? recovery.name, restoreRevision: dto.deletedRevision }
+      })
+      const queued = this.getQueuedGroupRestore(state, key)
+      if (queued) {
+        if (isEqual(queued, record)) return
+        throw DataApiErrorFactory.conflict('Another restore request is awaiting confirmation', 'Group')
+      }
+      // Keep the group hidden until the server confirms this exact deletion was restored.
+      state.pending[key] = { baseRevision: dto.deletedRevision, preference: record }
+      writePreferenceSyncState(tx, state)
+    })
+    this.notifyGroupRecoveryChange([id])
+  }
+
+  private rememberGroupMembersTx(tx: DbOrTx, state: PreferenceSyncState, id: string): void {
+    const members = tx
+      .select({ id: assistantTable.id })
+      .from(assistantTable)
+      .where(eq(assistantTable.groupId, id))
+      .all()
+    for (const member of members) {
+      const key = `assistant/${member.id}` as const
+      if (!Object.hasOwn(state.deferredAssistantGroups, key)) state.deferredAssistantGroups[key] = id
+    }
+  }
+
+  private removePendingGroupOrderId(state: PreferenceSyncState, id: string): void {
+    const key = 'group_order/assistant'
+    const order = state.pending[key]
+    if (!order || !isGroupOrderSyncRecord(order.preference)) return
+    const remaining = order.preference.value.filter((groupId) => groupId !== id)
+    if (remaining.length < 2) delete state.pending[key]
+    else order.preference.value = remaining
+  }
+
+  applySyncedGroupOrderTx(tx: DbOrTx, state: PreferenceSyncState): string[] {
+    if (state.assistantGroupOrder.length < 2) return []
+    const ids = new Set(state.assistantGroupOrder)
+    const slots = this.listGroupRows(tx, 'assistant').filter(
+      ({ id }) => ids.has(id) && state.assistantGroups[`group/${id}`]?.status === 'linked'
+    )
+    const rowsById = new Map(slots.map((row) => [row.id, row]))
+    const ordered = state.assistantGroupOrder.flatMap((id) => rowsById.get(id) ?? [])
+    const changed: string[] = []
+    for (const [index, row] of ordered.entries()) {
+      const orderKey = slots[index].orderKey
+      if (row.orderKey === orderKey) continue
+      tx.update(groupTable).set({ orderKey }).where(eq(groupTable.id, row.id)).run()
+      changed.push(row.id)
+    }
+    return changed
+  }
+
   private get db() {
     return application.get('DbService').getDb()
   }
@@ -118,13 +363,16 @@ export class GroupService {
    * List groups for a given entityType, ordered by orderKey ASC.
    */
   listByEntityType(entityType: EntityType): Group[] {
-    const rows = this.db
+    return this.listGroupRows(this.db, entityType).map(rowToGroup)
+  }
+
+  private listGroupRows(tx: DbOrTx, entityType: EntityType): GroupRow[] {
+    return tx
       .select()
       .from(groupTable)
       .where(eq(groupTable.entityType, entityType))
-      .orderBy(asc(groupTable.orderKey))
+      .orderBy(asc(groupTable.orderKey), asc(groupTable.id))
       .all()
-    return rows.map(rowToGroup)
   }
 
   /**
@@ -171,17 +419,7 @@ export class GroupService {
       return rowToGroup(existing)
     }
 
-    const inserted = insertWithOrderKey(
-      tx,
-      groupTable,
-      { entityType, name },
-      {
-        pkColumn: groupTable.id,
-        scope: eq(groupTable.entityType, entityType)
-      }
-    )
-
-    return rowToGroup(inserted as GroupRow)
+    return rowToGroup(this.createGroupTx(tx, entityType, name))
   }
 
   /**
@@ -190,22 +428,11 @@ export class GroupService {
    */
   create(dto: CreateGroupDto): Group {
     const row = withSqliteErrors(
-      () =>
-        this.db.transaction((tx) =>
-          insertWithOrderKey(
-            tx,
-            groupTable,
-            { entityType: dto.entityType, name: dto.name },
-            {
-              pkColumn: groupTable.id,
-              scope: eq(groupTable.entityType, dto.entityType)
-            }
-          )
-        ),
+      () => application.get('DbService').withWriteTx((tx) => this.createGroupTx(tx, dto.entityType, dto.name)),
       defaultHandlersFor('Group', dto.name)
     )
 
-    const mapped = rowToGroup(row as GroupRow)
+    const mapped = rowToGroup(row)
     notifyGroupChange(mapped.entityType, [mapped.id], 'membership')
     logger.info('Created group', { id: mapped.id, entityType: mapped.entityType })
     return mapped
@@ -248,8 +475,13 @@ export class GroupService {
       return this.getById(id)
     }
 
-    const [row] = withSqliteErrors(
-      () => this.db.update(groupTable).set(updates).where(eq(groupTable.id, id)).returning().all(),
+    const row = withSqliteErrors(
+      () =>
+        application.get('DbService').withWriteTx((tx) => {
+          const [updated] = tx.update(groupTable).set(updates).where(eq(groupTable.id, id)).returning().all()
+          if (updated) this.enqueueGroupSyncTx(tx, updated, true)
+          return updated
+        }),
       defaultHandlersFor('Group', dto.name ?? id)
     )
 
@@ -291,6 +523,26 @@ export class GroupService {
           .all()
           .map((row) => row.id)
       }
+      if (this.syncBinding && existing.entityType === 'assistant') {
+        const state = readPreferenceSyncState(tx, this.syncBinding)
+        const key = `group/${id}` as const
+        const group = state.assistantGroups[key]
+        if (group && isSyncEntityTracked(group.status)) {
+          const revision = state.revisions[key] ?? 0
+          state.assistantGroups[key] = { ...group, status: 'removed' }
+          if (revision || state.frozen?.preference.key === key) {
+            const record = syncGroup.parse({ key, value: { ...group.value, deleted: true } })
+            state.pending[key] = { baseRevision: revision, preference: record }
+            this.rememberGroupMembersTx(tx, state, id)
+          } else {
+            delete state.pending[key]
+            discardLocalAssistantGroupReferences(state, id)
+            state.assistantGroupOrder = state.assistantGroupOrder.filter((groupId) => groupId !== id)
+          }
+          this.removePendingGroupOrderId(state, id)
+          writePreferenceSyncState(tx, state)
+        }
+      }
       tx.delete(groupTable).where(eq(groupTable.id, id)).run()
       return { group: existing, affectedMemberIds: memberIds }
     })
@@ -304,14 +556,7 @@ export class GroupService {
    * from the target row — callers do not pass scope.
    */
   reorder(id: string, anchor: OrderRequest): void {
-    const entityType = this.db.transaction((tx) => {
-      applyScopedMoves(tx, groupTable, [{ id, anchor }], {
-        pkColumn: groupTable.id,
-        scopeColumn: groupTable.entityType
-      })
-      return this.findByIdTx(tx, id)?.entityType
-    })
-    notifyGroupChange(entityType, [id], 'order')
+    this.reorderBatch([{ id, anchor }])
   }
 
   /**
@@ -320,18 +565,37 @@ export class GroupService {
    */
   reorderBatch(moves: Array<{ id: string; anchor: OrderRequest }>): void {
     if (moves.length === 0) return
-    const entityType = this.db.transaction((tx) => {
+    const entityType = application.get('DbService').withWriteTx((tx) => {
+      const type = this.findByIdTx(tx, moves[0].id)?.entityType
+      const state = type === 'assistant' && this.syncBinding ? readPreferenceSyncState(tx, this.syncBinding) : undefined
+      const before = state ? this.linkedGroupIds(tx, state) : []
       applyScopedMoves(tx, groupTable, moves, {
         pkColumn: groupTable.id,
         scopeColumn: groupTable.entityType
       })
-      return this.findByIdTx(tx, moves[0].id)?.entityType
+      if (state) {
+        const after = this.linkedGroupIds(tx, state)
+        const record = syncGroupOrder.safeParse({ key: 'group_order/assistant', value: after })
+        if (record.success && !isEqual(before, after)) {
+          state.assistantGroupOrder = record.data.value
+          delete state.conflicts[record.data.key]
+          enqueueSyncRecord(state, record.data)
+          writePreferenceSyncState(tx, state)
+        }
+      }
+      return type
     })
     notifyGroupChange(
       entityType,
       moves.map((move) => move.id),
       'order'
     )
+  }
+
+  private linkedGroupIds(tx: DbOrTx, state: PreferenceSyncState): string[] {
+    return this.listGroupRows(tx, 'assistant')
+      .filter(({ id }) => state.assistantGroups[`group/${id}`]?.status === 'linked')
+      .map(({ id }) => id)
   }
 }
 

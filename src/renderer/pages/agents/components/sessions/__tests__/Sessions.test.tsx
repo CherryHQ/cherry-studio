@@ -3,6 +3,7 @@ import { dragRow, dropRow, hoverRow, startRowDrag } from '@test-mocks/dndDriver'
 import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { isEqual } from 'es-toolkit/compat'
 import { Activity, type ComponentProps, type HTMLAttributes, type ReactNode } from 'react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 
@@ -629,6 +630,14 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
 vi.mock('@renderer/ipc', () => ({
   ipcApi: {
     request: (route: string, input: unknown) => {
+      if (route === 'preference_sync.sidebar_shortcuts.compare_and_set') {
+        const { expected, next } = input as { expected: unknown; next: unknown }
+        const current = preferenceMocks.values.get('ui.sidebar_shortcut')
+        if (!isEqual(current, expected)) return Promise.resolve({ applied: false, current })
+        preferenceMocks.values.set('ui.sidebar_shortcut', next)
+        preferenceMocks.setPreference('ui.sidebar_shortcut', next)
+        return Promise.resolve({ applied: true })
+      }
       if (route === 'agent.workspace.environment.list_provisioners') return Promise.resolve([])
       if (route === 'agent.workspace.environment.list_by_workspace')
         return Promise.resolve({ workspacePath: '/project', environments: [] })

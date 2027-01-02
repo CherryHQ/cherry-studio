@@ -37,7 +37,7 @@ import {
 } from '@renderer/pages/settings/settingsStyles'
 import { toast } from '@renderer/services/toast'
 import { cn } from '@renderer/utils/style'
-import { ARCHIVE_DOMAINS, type ArchiveDomain } from '@shared/data/api/schemas/archives'
+import { type ArchiveDomain, RETENTION_ARCHIVE_DOMAINS } from '@shared/data/api/schemas/archives'
 import { type FileEntryRefCount, REF_COUNTS_MAX_ENTRY_IDS } from '@shared/data/api/schemas/files'
 import type { FileRef } from '@shared/data/types/file'
 
@@ -55,7 +55,7 @@ import type { PendingPermanentDelete } from './ArchiveSection'
 
 const logger = loggerService.withContext('ArchiveSettings')
 
-type ArchiveCategory = 'all' | 'topics' | 'agents' | 'sessions' | 'assistants' | 'paintings' | 'files'
+type ArchiveCategory = 'all' | ArchiveDomain
 
 const categoryLabelKeys: Record<ArchiveCategory, string> = {
   all: 'common.all',
@@ -64,10 +64,22 @@ const categoryLabelKeys: Record<ArchiveCategory, string> = {
   topics: 'settings.data.trash.domain.topics',
   sessions: 'settings.data.trash.domain.sessions',
   paintings: 'settings.data.trash.domain.paintings',
-  files: 'settings.data.trash.domain.files'
+  files: 'settings.data.trash.domain.files',
+  providers: 'settings.provider.title',
+  models: 'settings.models.list_title'
 }
 
-const CATEGORIES: ArchiveCategory[] = ['all', 'assistants', 'agents', 'topics', 'sessions', 'paintings', 'files']
+const CATEGORIES: ArchiveCategory[] = [
+  'all',
+  'assistants',
+  'agents',
+  'topics',
+  'sessions',
+  'paintings',
+  'files',
+  'providers',
+  'models'
+]
 
 const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
   topics: 'settings.data.trash.permanent_delete.scope.topics',
@@ -75,7 +87,9 @@ const DELETE_SCOPE_KEYS: Record<ArchiveDomain, string> = {
   assistants: 'settings.data.trash.permanent_delete.scope.assistants',
   agents: 'settings.data.trash.permanent_delete.scope.agents',
   paintings: 'settings.data.trash.permanent_delete.scope.paintings',
-  files: 'settings.data.trash.permanent_delete.scope.files'
+  files: 'settings.data.trash.permanent_delete.scope.files',
+  providers: 'settings.data.trash.permanent_delete.scope.providers',
+  models: 'settings.data.trash.permanent_delete.scope.models'
 }
 
 const archiveConfirmContentClassName = 'max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto]'
@@ -110,7 +124,9 @@ const SECTION_BY_CATEGORY: Record<ArchiveCategory, FC<ArchiveDomainSectionProps>
   sessions: SessionArchiveSection,
   assistants: AssistantArchiveSection,
   paintings: PaintingArchiveSection,
-  files: FileArchiveSection
+  files: FileArchiveSection,
+  providers: (props) => <AllArchiveSection {...props} domain="providers" />,
+  models: (props) => <AllArchiveSection {...props} domain="models" />
 }
 
 const PURGE_INVALIDATE_PATHS = [
@@ -503,7 +519,8 @@ const ArchiveSettings: FC = () => {
         contentClassName={archiveConfirmContentClassName}
         content={
           <ArchiveDeleteWarning>
-            <DeleteScope domains={ARCHIVE_DOMAINS} />
+            <DeleteScope domains={RETENTION_ARCHIVE_DOMAINS} />
+            <p className="text-xs leading-5 text-muted-foreground">{t('settings.data.trash.manual_model_cleanup')}</p>
           </ArchiveDeleteWarning>
         }
         confirmText={t('settings.data.trash.empty_trash.button')}

@@ -101,6 +101,23 @@ export const AssistantSettingsSchema = z.object({
 })
 export type AssistantSettings = z.infer<typeof AssistantSettingsSchema>
 
+const assistantSettings = AssistantSettingsSchema.shape
+export const AssistantGenerationFieldsSchema = z
+  .strictObject({
+    temperature: assistantSettings.temperature,
+    enableTemperature: assistantSettings.enableTemperature,
+    topP: assistantSettings.topP,
+    enableTopP: assistantSettings.enableTopP,
+    maxTokens: assistantSettings.maxTokens,
+    enableMaxTokens: assistantSettings.enableMaxTokens,
+    streamOutput: assistantSettings.streamOutput,
+    reasoning_effort: assistantSettings.reasoning_effort,
+    reasoning_summary: assistantSettings.reasoning_summary.nullable(),
+    service_tier: assistantSettings.service_tier.nullable(),
+    replyLanguage: assistantSettings.replyLanguage.nullable()
+  })
+  .partial()
+
 /** Pre-computed default settings object — avoids runtime parse() on every row conversion */
 export const DEFAULT_ASSISTANT_SETTINGS: AssistantSettings = {
   temperature: 1.0,

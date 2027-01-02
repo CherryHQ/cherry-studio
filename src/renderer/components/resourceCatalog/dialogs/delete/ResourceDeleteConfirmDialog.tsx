@@ -230,9 +230,9 @@ const DeleteDialogContent: FC<{
     }
   }, [onDelete, t])
 
-  const title = t(resource.type === 'skill' ? 'library.delete.skill.title' : 'settings.prompts.delete')
-  const description = t(resource.type === 'skill' ? 'library.delete.skill.content' : 'settings.prompts.deleteConfirm')
-  const confirmText = t(resource.type === 'skill' ? 'library.action.uninstall' : 'common.delete')
+  const title = t(resource.type === 'skill' ? 'library.delete.skill.title' : 'common.archive')
+  const description = t(resource.type === 'skill' ? 'library.delete.skill.content' : 'settings.prompts.archiveConfirm')
+  const confirmText = t(resource.type === 'skill' ? 'library.action.uninstall' : 'common.archive')
 
   return (
     <ConfirmDialog
@@ -244,7 +244,7 @@ const DeleteDialogContent: FC<{
       description={description}
       confirmText={confirmText}
       cancelText={t('common.cancel')}
-      destructive
+      destructive={resource.type === 'skill'}
       confirmLoading={pending}
       onConfirm={handleConfirm}
     />

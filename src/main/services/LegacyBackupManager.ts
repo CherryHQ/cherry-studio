@@ -41,6 +41,7 @@ import { WindowType } from '@main/core/window/types'
 import { isMigrationChainPrefix, readAppliedChain } from '@main/data/db/restore/appliedChain'
 import { checkpointTruncateAssert } from '@main/data/db/restore/checkpoint'
 import { hashDbFile } from '@main/data/db/restore/hashDbFile'
+import { preparePreferenceSyncDatabaseRestore } from '@main/data/db/restore/preferenceSyncRestore'
 import { readRestoreJournal, type RestoreJournal, writeRestoreJournal } from '@main/data/db/restore/restoreJournal'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 import { classifyFileFailure } from '@main/services/file'
@@ -1029,6 +1030,7 @@ class BackupManager {
         const dbService = application.get('DbService')
         dbService.checkpointTruncate()
         const fingerprint = await hashDbFile(application.getPath('app.database.file'))
+        if (await preparePreferenceSyncDatabaseRestore(workDatabase, restoreId)) await this.fsyncTree(workDatabase)
 
         const journal: Extract<RestoreJournal, { state: 'staged' }> = {
           version: 1,

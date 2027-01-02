@@ -1,4 +1,4 @@
-import { GripVertical, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
+import { Archive, GripVertical, MoreHorizontal, Plus } from 'lucide-react'
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -7,6 +7,10 @@ import {
   Badge,
   Button,
   ConfirmDialog,
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -15,9 +19,10 @@ import {
   EmptyState,
   ReorderableList,
   Skeleton,
-  type SortableDragHandleProps
+  type SortableDragHandleProps,
+  ScrollArea
 } from '@cherrystudio/ui'
-import { useDataChange, useQuery } from '@data/hooks/useDataApi'
+import { useDataChange, useMutation, useQuery } from '@data/hooks/useDataApi'
 import { useReorder } from '@data/hooks/useReorder'
 import { AvatarGlyph } from '@renderer/components/Avatar/AssistantAvatarImage'
 import CollapsibleSearchBar from '@renderer/components/CollapsibleSearchBar'
@@ -41,6 +46,7 @@ import { getAgentAvatarFromConfiguration } from '@renderer/utils/agent'
 import { formatErrorMessageWithPrefix } from '@renderer/utils/error'
 import { cn } from '@renderer/utils/style'
 import { DataApiError, ErrorCode } from '@shared/data/api/errors'
+import type { ArchivedPromptSummary } from '@shared/data/api/schemas/prompts'
 import type { Prompt, PromptBindingRelation, PromptBindingTarget, PromptVisibility } from '@shared/data/types/prompt'
 
 import { type PromptTargetOption, PromptTargetPopover } from './PromptTargetPopover'
@@ -61,6 +67,7 @@ export function PromptSettings() {
   const [search, setSearch] = useState('')
   const [promptDialog, setPromptDialog] = useState<PromptDialogState>(null)
   const [deleteTarget, setDeleteTarget] = useState<Prompt | null>(null)
+  const [archiveOpen, setArchiveOpen] = useState(false)
   const [pendingVisibilityChange, setPendingVisibilityChange] = useState<PendingVisibilityChange | null>(null)
   const [savingPrompt, setSavingPrompt] = useState(false)
   const [deletingPrompt, setDeletingPrompt] = useState(false)
@@ -269,6 +276,10 @@ export function PromptSettings() {
                 clearLabel={t('common.clear')}
                 variant="settings"
               />
+              <Button size="sm" variant="outline" className="h-8" onClick={() => setArchiveOpen(true)}>
+                <Archive className="size-3.5" />
+                {t('settings.prompts.archiveTitle')}
+              </Button>
               <Button
                 size="sm"
                 className="h-8"
@@ -377,25 +388,115 @@ export function PromptSettings() {
         onOpenChange={(open) => {
           if (!open && !deletingPrompt) setDeleteTarget(null)
         }}
-        title={t('settings.prompts.delete')}
+        title={t('common.archive')}
         description={
-          deleteTarget?.visibility === 'restricted'
-            ? isLoadingBindings || activeBindingCount === undefined
-              ? t('settings.prompts.deleteRestrictedConfirm')
-              : activeBindingCount > 0
-                ? t('settings.prompts.deleteSharedConfirm', { count: activeBindingCount })
-                : t('settings.prompts.deleteConfirm')
-            : deleteTarget?.visibility === 'global'
-              ? t('settings.prompts.deleteGlobalConfirm')
-              : t('settings.prompts.deleteConfirm')
+          deleteTarget?.visibility === 'restricted' && !isLoadingBindings && activeBindingCount
+            ? t('settings.prompts.archiveSharedConfirm', { count: activeBindingCount })
+            : t('settings.prompts.archiveConfirm')
         }
-        confirmText={t('common.delete')}
+        confirmText={t('common.archive')}
         cancelText={t('common.cancel')}
-        destructive
         confirmLoading={deletingPrompt}
         onConfirm={handleConfirmDelete}
       />
+      {archiveOpen && <PromptArchiveDialog onClose={() => setArchiveOpen(false)} />}
     </div>
+  )
+}
+
+function PromptArchiveDialog({ onClose }: { onClose: () => void }) {
+  const { t } = useTranslation()
+  const [purgeTarget, setPurgeTarget] = useState<ArchivedPromptSummary | null>(null)
+  const { data, error, isLoading, refetch } = useQuery('/prompts/archived', {})
+  const { trigger: restore, isLoading: isRestoring } = useMutation('POST', '/prompts/:id/restore', {
+    refresh: ['/prompts', '/prompts/archived']
+  })
+  const { trigger: purge, isLoading: isPurging } = useMutation('POST', '/prompts/:id/purge', {
+    refresh: ['/prompts/archived']
+  })
+  useDataChange('/prompts/archived', () => void refetch())
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent aria-describedby={undefined}>
+        <DialogHeader>
+          <DialogTitle>{t('settings.prompts.archiveTitle')}</DialogTitle>
+        </DialogHeader>
+        {error ? (
+          <Alert
+            type="error"
+            message={error.message}
+            action={
+              <Button variant="outline" onClick={() => void refetch()}>
+                {t('common.retry')}
+              </Button>
+            }
+          />
+        ) : isLoading ? (
+          <Skeleton className="h-8 w-full" />
+        ) : data?.length ? (
+          <ScrollArea className="max-h-[50vh]">
+            {data.map((archived) => (
+              <SettingRow key={archived.id} className="gap-2">
+                <span className="min-w-0 truncate" title={archived.title}>
+                  {archived.title}
+                </span>
+                {archived.purgePending ? (
+                  <span className="text-sm text-muted-foreground">{t('settings.data.sync.pending_confirmation')}</span>
+                ) : (
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isRestoring || isPurging}
+                      onClick={async () => {
+                        try {
+                          await restore({ params: { id: archived.id }, body: { archiveId: archived.archiveId } })
+                        } catch (error) {
+                          toast.error(formatErrorMessageWithPrefix(error, t('settings.data.trash.restore.error')))
+                        }
+                      }}>
+                      {t('settings.data.trash.restore.label')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={isRestoring || isPurging}
+                      onClick={() => setPurgeTarget(archived)}>
+                      {t('settings.data.trash.permanent_delete.label')}
+                    </Button>
+                  </div>
+                )}
+              </SettingRow>
+            ))}
+          </ScrollArea>
+        ) : (
+          <EmptyState compact title={t('settings.data.trash.empty.section')} />
+        )}
+        <ConfirmDialog
+          open={purgeTarget !== null}
+          onOpenChange={(open) => {
+            if (!open && !isPurging) setPurgeTarget(null)
+          }}
+          title={t('settings.data.trash.permanent_delete.confirm_title', { name: purgeTarget?.title })}
+          description={t('settings.data.trash.permanent_delete.confirm_content')}
+          confirmText={t('settings.data.trash.permanent_delete.label')}
+          cancelText={t('common.cancel')}
+          destructive
+          confirmLoading={isPurging}
+          onConfirm={async () => {
+            if (!purgeTarget) return
+            try {
+              await purge({ params: { id: purgeTarget.id }, body: { archiveId: purgeTarget.archiveId } })
+              setPurgeTarget(null)
+            } catch (error) {
+              toast.error(formatErrorMessageWithPrefix(error, t('common.delete_failed')))
+              throw error
+            }
+          }}
+        />
+      </DialogContent>
+    </Dialog>
   )
 }
 
@@ -500,12 +601,9 @@ function PromptRow({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuGroup>
-            <DropdownMenuItem
-              variant="destructive"
-              aria-label={`${t('common.delete')} ${prompt.title}`}
-              onSelect={onDelete}>
-              <Trash2 />
-              {t('common.delete')}
+            <DropdownMenuItem aria-label={`${t('common.archive')} ${prompt.title}`} onSelect={onDelete}>
+              <Archive />
+              {t('common.archive')}
             </DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>

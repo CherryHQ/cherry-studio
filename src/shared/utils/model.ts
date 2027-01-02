@@ -14,7 +14,7 @@
 import { endpointImpliedCapability, MODALITY, VENDOR_PATTERNS } from '@cherrystudio/provider-registry'
 import { CHERRYAI_PROVIDER_ID, isManagedCherryAiDefaultModel } from '@shared/data/presets/cherryai'
 import type { Model, ParameterSupport, RuntimeParameterSupport } from '@shared/data/types/model'
-import { MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
+import { ENDPOINT_TYPE, MODEL_CAPABILITY, parseUniqueModelId } from '@shared/data/types/model'
 import type { Provider } from '@shared/data/types/provider'
 
 /** Check if model has reasoning capability */
@@ -45,6 +45,18 @@ export const isFunctionCallingModel = (model: Model): boolean =>
 /** Check if model supports image generation */
 export const isGenerateImageModel = (model: Model): boolean =>
   model.capabilities.includes(MODEL_CAPABILITY.IMAGE_GENERATION)
+
+export function supportsImageGenerationEndpoint(model: Model): boolean {
+  const hasImageEndpoint = model.endpointTypes?.some(
+    (type) => type === ENDPOINT_TYPE.OPENAI_IMAGE_GENERATION || type === ENDPOINT_TYPE.OPENAI_IMAGE_EDIT
+  )
+  const canOutputImage = !model.outputModalities?.length || model.outputModalities.includes(MODALITY.IMAGE)
+  return Boolean(hasImageEndpoint) || (isGenerateImageModel(model) && canOutputImage)
+}
+
+export function isAvailablePaintingModel(model: Model): boolean {
+  return model.isEnabled && !model.isHidden && supportsImageGenerationEndpoint(model)
+}
 
 export const isFreeModel = (model: Pick<Model, 'id' | 'name' | 'providerId'>): boolean => {
   if (model.providerId === CHERRYAI_PROVIDER_ID) {

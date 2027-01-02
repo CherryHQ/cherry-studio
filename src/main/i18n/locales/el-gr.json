@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Η σύνδεση στο Cherry AI έληξε",
   "notification.cherry_cloud.signed_out_message": "Η σύνδεσή σας δεν είναι πλέον έγκυρη. Συνδεθείτε ξανά. Αν δεν μπορείτε, ο λογαριασμός σας μπορεί να έχει ανασταλεί· επικοινωνήστε μαζί μας.",
   "notification.cherry_cloud.signed_out_title": "Αποσυνδεθήκατε από το Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Αυτό το προφίλ δεδομένων είναι συνδεδεμένο με άλλον λογαριασμό. Ανοίξτε τις ρυθμίσεις συγχρονισμού δεδομένων και αλλάξτε ή δημιουργήστε προφίλ πριν συνδεθείτε.",
   "notification.completion.agent": "Η εργασία του Agent ολοκληρώθηκε",
   "notification.completion.assistant": "Η απάντηση του βοηθού ολοκληρώθηκε",
   "notification.result.cancelled": "Η εργασία ακυρώθηκε",

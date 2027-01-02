@@ -124,13 +124,13 @@ export function useModelMutations() {
     trigger: updateTrigger,
     isLoading: isUpdating,
     error: updateError
-  } = useMutation('PATCH', '/models/:uniqueModelId*', { refresh: MODEL_REFRESH_PATHS })
+  } = useMutation('PATCH', '/models/:uniqueModelId*', { refresh: [...MODEL_REFRESH_PATHS, '/model-sync-conflicts/*'] })
 
   const {
     trigger: bulkUpdateTrigger,
     isLoading: isBulkUpdating,
     error: bulkUpdateError
-  } = useMutation('PATCH', '/models', { refresh: MODEL_REFRESH_PATHS })
+  } = useMutation('PATCH', '/models', { refresh: [...MODEL_REFRESH_PATHS, '/model-sync-conflicts/*'] })
 
   const createModel = useCallback(
     async (dto: CreateModelDto) => {

@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Сеанс Cherry AI истёк",
   "notification.cherry_cloud.signed_out_message": "Вход больше не действителен. Войдите снова. Если не получается, возможно, аккаунт заблокирован — свяжитесь с нами.",
   "notification.cherry_cloud.signed_out_title": "Выполнен выход из Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Этот профиль данных привязан к другой учётной записи. Перед входом откройте настройки синхронизации данных и переключитесь на другой профиль или создайте новый.",
   "notification.completion.agent": "Задача агента выполнена",
   "notification.completion.assistant": "Ответ ассистента готов",
   "notification.result.cancelled": "Задача отменена",

@@ -14,6 +14,7 @@ import {
   PromptBindingTargetParamsSchema,
   PromptIdSchema,
   type PromptSchemas,
+  RestorePromptSchema,
   UpdatePromptSchema
 } from '@shared/data/api/schemas/prompts'
 import type { HandlersFor } from '@shared/data/api/types'
@@ -32,6 +33,26 @@ export const promptHandlers: HandlersFor<PromptSchemas> = {
     POST: async ({ body }) => {
       const parsed = CreatePromptSchema.parse(body)
       return promptService.create(parsed)
+    }
+  },
+
+  '/prompts/archived': {
+    GET: async () => promptService.listArchived()
+  },
+
+  '/prompts/:id/restore': {
+    POST: async ({ params, body }) => {
+      const id = PromptIdSchema.parse(params.id)
+      const { archiveId } = RestorePromptSchema.parse(body)
+      return promptService.restore(id, archiveId)
+    }
+  },
+
+  '/prompts/:id/purge': {
+    POST: async ({ params, body }) => {
+      const id = PromptIdSchema.parse(params.id)
+      const { archiveId } = RestorePromptSchema.parse(body)
+      promptService.permanentlyDelete(id, archiveId)
     }
   },
 

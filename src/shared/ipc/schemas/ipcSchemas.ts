@@ -40,6 +40,7 @@ import { openclawRequestSchemas } from './openclaw'
 import { ovmsRequestSchemas } from './ovms'
 import { pdfjsRequestSchemas } from './pdfjs'
 import { type PluginEventSchemas, pluginRequestSchemas } from './plugin'
+import { preferenceSyncRequestSchemas } from './preferenceSync'
 import { printRequestSchemas } from './print'
 import { profileRequestSchemas } from './profile'
 import { providerRequestSchemas } from './provider'
@@ -87,6 +88,7 @@ export const ipcRequestSchemas = {
   ...channelRequestSchemas,
   ...cherryinRequestSchemas,
   ...cherryCloudRequestSchemas,
+  ...preferenceSyncRequestSchemas,
   ...citationRequestSchemas,
   ...codeCliRequestSchemas,
   ...commandRequestSchemas,

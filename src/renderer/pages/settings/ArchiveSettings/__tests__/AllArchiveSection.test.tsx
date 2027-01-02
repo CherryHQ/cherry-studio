@@ -126,6 +126,25 @@ describe('All Archive entry reads', () => {
     expect(screen.queryByText(EMPTY)).not.toBeInTheDocument()
   })
 
+  it('restores an archived model using its raw ID and the displayed deletion timestamp', async () => {
+    const modelEntry = {
+      id: 'models:local::vendor/model',
+      entityId: 'local::vendor/model',
+      domain: 'models',
+      name: 'Archived synced model',
+      parentName: 'Local Provider',
+      deletedAt: Date.UTC(2026, 9, 28)
+    } satisfies ArchiveEntry
+    MockDataApiUtils.setCustomResponse('/archives', 'GET', page([modelEntry]))
+    mount()
+    await flush()
+    expect(screen.getByText(modelEntry.name)).toBeVisible()
+    await userEvent.setup({ delay: null }).click(screen.getByRole('button', { name: 'Restore' }))
+    expect(dataApiService.post).toHaveBeenCalledWith('/models/local::vendor/model/restore', {
+      body: { archivedAt: modelEntry.deletedAt }
+    })
+  })
+
   it('cancels entry work when immediately unmounted', async () => {
     const view = mount()
     view.show(false)

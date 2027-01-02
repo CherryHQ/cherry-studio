@@ -388,6 +388,20 @@ describe('/models', () => {
     expect(result).toBeUndefined()
   })
 
+  it('forwards permanent bulk DELETE separately from ordinary deletion', async () => {
+    await modelHandlers['/models'].DELETE({
+      query: { ids: ['openai::gpt-4o'], permanent: true }
+    } as never)
+    await modelHandlers['/models'].DELETE({
+      query: { ids: ['openai::gpt-4o'] }
+    } as never)
+
+    expect(bulkDeleteMock).toHaveBeenNthCalledWith(1, [{ providerId: 'openai', modelId: 'gpt-4o' }], {
+      permanent: true
+    })
+    expect(bulkDeleteMock).toHaveBeenNthCalledWith(2, [{ providerId: 'openai', modelId: 'gpt-4o' }])
+  })
+
   it('accepts a single DELETE query id and delegates to modelService.bulkDelete', async () => {
     await modelHandlers['/models'].DELETE({
       query: { ids: 'openai::gpt-4o' }
@@ -468,6 +482,20 @@ describe('/models/:uniqueModelId*', () => {
 
     expect(deleteMock).toHaveBeenCalledWith('fireworks', 'accounts/fireworks/models/deepseek-v3p2')
     expect(result).toBeUndefined()
+  })
+
+  it('forwards permanent single DELETE separately from ordinary deletion', async () => {
+    await modelHandlers['/models/:uniqueModelId*'].DELETE({
+      params: { uniqueModelId: 'openai::gpt-4o' },
+      query: { permanent: true }
+    } as never)
+    await modelHandlers['/models/:uniqueModelId*'].DELETE({
+      params: { uniqueModelId: 'openai::gpt-4o' },
+      query: {}
+    } as never)
+
+    expect(deleteMock).toHaveBeenNthCalledWith(1, 'openai', 'gpt-4o', { permanent: true })
+    expect(deleteMock).toHaveBeenNthCalledWith(2, 'openai', 'gpt-4o')
   })
 
   it('splits on the FIRST :: when the modelId itself contains ::', async () => {

@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import { check, index, integer, primaryKey, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 import {
   type PromptBindingTargetType,
@@ -54,5 +54,37 @@ export const promptBindingTable = sqliteTable(
     index('prompt_binding_target_idx').on(t.targetType, t.targetId, t.promptId),
     index('prompt_binding_target_order_key_idx').on(t.targetType, t.targetId, t.orderKey),
     check('prompt_binding_target_type_check', sql`${t.targetType} IN (${sql.raw(promptBindingTargetTypeCheckValues)})`)
+  ]
+)
+
+export const archivedPromptTable = sqliteTable('archived_prompt', {
+  id: text().primaryKey(),
+  archiveId: text().notNull(),
+  archivedAt: integer().notNull(),
+  title: text().notNull(),
+  content: text().notNull(),
+  visibility: text().$type<PromptVisibility>().notNull(),
+  ...orderKeyColumns,
+  ...createUpdateTimestamps
+})
+
+export const archivedPromptBindingTable = sqliteTable(
+  'archived_prompt_binding',
+  {
+    promptId: text()
+      .notNull()
+      .references(() => archivedPromptTable.id, { onDelete: 'cascade' }),
+    targetType: text().$type<PromptBindingTargetType>().notNull(),
+    targetId: text().notNull(),
+    ...orderKeyColumns,
+    ...createUpdateTimestamps
+  },
+  (t) => [
+    primaryKey({ columns: [t.promptId, t.targetType, t.targetId] }),
+    index('archived_prompt_binding_target_idx').on(t.targetType, t.targetId),
+    check(
+      'archived_prompt_binding_target_type_check',
+      sql`${t.targetType} IN (${sql.raw(promptBindingTargetTypeCheckValues)})`
+    )
   ]
 )

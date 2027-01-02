@@ -83,4 +83,13 @@ describe('usePaintingDraftDefaults', () => {
 
     expect(result.current).toEqual({ providerId: 'openai', modelId: undefined })
   })
+
+  it('uses a local fallback for a blank preference without recording a provider choice', () => {
+    mocks.defaultProvider = ''
+
+    const { result } = renderHook(() => usePaintingDraftDefaults(['openai']))
+
+    expect(result.current).toEqual({ providerId: 'openai', modelId: undefined })
+    expect(mocks.setDefaultProvider).not.toHaveBeenCalled()
+  })
 })

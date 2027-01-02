@@ -42,6 +42,7 @@ import { openclawHandlers } from './openclaw'
 import { ovmsHandlers } from './ovms'
 import { pdfjsHandlers } from './pdfjs'
 import { pluginHandlers } from './plugin'
+import { preferenceSyncHandlers } from './preferenceSync'
 import { printHandlers } from './print'
 import { profileHandlers } from './profile'
 import { providerHandlers } from './provider'
@@ -90,6 +91,7 @@ export const ipcHandlers: IpcHandlersFor<IpcRequestSchemas> = {
   ...channelHandlers,
   ...cherryinHandlers,
   ...cherryCloudHandlers,
+  ...preferenceSyncHandlers,
   ...citationHandlers,
   ...codeCliHandlers,
   ...commandHandlers,

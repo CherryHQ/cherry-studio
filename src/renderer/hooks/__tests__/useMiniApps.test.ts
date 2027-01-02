@@ -3,6 +3,7 @@ import { MockUseCacheUtils } from '@test-mocks/renderer/useCache'
 import { MockUseDataApi, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
 import { act, renderHook, waitFor } from '@testing-library/react'
+import { isEqual } from 'es-toolkit/compat'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { dataApiService } from '@data/DataApiService'
@@ -44,9 +45,16 @@ const sidebarShortcut = (providerId: string, resourceId: string) => {
 
 /** Control the `system.get_ip_country` route on the ipcApi facade for region-detection tests. */
 const mockIpCountry = (result: string | Error) => {
-  mocks.request.mockImplementation((route: string) => {
+  mocks.request.mockImplementation((route: string, input?: unknown) => {
     if (route === 'system.get_ip_country') {
       return result instanceof Error ? Promise.reject(result) : Promise.resolve(result)
+    }
+    if (route === 'preference_sync.sidebar_shortcuts.compare_and_set') {
+      const { expected, next } = input as { expected: unknown; next: unknown }
+      const current = MockUsePreferenceUtils.getPreferenceValue('ui.sidebar_shortcut')
+      if (!isEqual(current, expected)) return Promise.resolve({ applied: false, current })
+      MockUsePreferenceUtils.setPreferenceValue('ui.sidebar_shortcut', next)
+      return Promise.resolve({ applied: true })
     }
     return Promise.resolve(undefined)
   })

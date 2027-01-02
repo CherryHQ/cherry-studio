@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Accesso a Cherry AI scaduto",
   "notification.cherry_cloud.signed_out_message": "Il tuo accesso non è più valido. Accedi di nuovo. Se non riesci, il tuo account potrebbe essere stato sospeso; contattaci.",
   "notification.cherry_cloud.signed_out_title": "Disconnesso da Cherry AI",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Questo profilo dati è collegato a un altro account. Prima di accedere, apri le impostazioni di sincronizzazione dei dati e cambia profilo o creane uno nuovo.",
   "notification.completion.agent": "Attività dell'agente completata",
   "notification.completion.assistant": "Risposta dell'assistente completata",
   "notification.result.cancelled": "Attività annullata",

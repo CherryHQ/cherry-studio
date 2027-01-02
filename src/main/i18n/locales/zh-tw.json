@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "Cherry AI 登入已過期",
   "notification.cherry_cloud.signed_out_message": "登入狀態已失效，請重新登入。如果無法登入，帳號可能已被停用，請聯絡我們。",
   "notification.cherry_cloud.signed_out_title": "Cherry AI 已登出",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "此資料設定檔已繫結其他帳號。請在「資料同步」設定中切換或建立設定檔，再登入。",
   "notification.completion.agent": "智能體任務已完成",
   "notification.completion.assistant": "助手回覆已完成",
   "notification.result.cancelled": "任務已取消",

@@ -7,6 +7,8 @@ import { assistantTable } from '@data/db/schemas/assistant'
 import { fileEntryTable } from '@data/db/schemas/file'
 import { paintingTable } from '@data/db/schemas/painting'
 import { topicTable } from '@data/db/schemas/topic'
+import { userModelTable } from '@data/db/schemas/userModel'
+import { userProviderTable } from '@data/db/schemas/userProvider'
 import type { ArchiveDomain, ArchiveEntry } from '@shared/data/api/schemas/archives'
 import type { CursorPaginationResponse } from '@shared/data/api/types'
 
@@ -46,6 +48,16 @@ export function listArchives(query: {
     files: sql`
       SELECT 'files:' || id AS id, id AS entityId, 'files' AS domain, CASE WHEN ext IS NOT NULL AND ext != '' THEN name || '.' || ext ELSE name END AS name, deleted_at AS deletedAt
       FROM ${fileEntryTable} WHERE deleted_at IS NOT NULL AND origin = 'internal'
+    `,
+    providers: sql`
+      SELECT 'providers:' || provider_id AS id, provider_id AS entityId, 'providers' AS domain, name, deleted_at AS deletedAt
+      FROM ${userProviderTable} WHERE deleted_at IS NOT NULL
+    `,
+    models: sql`
+      SELECT 'models:' || m.id AS id, m.id AS entityId, 'models' AS domain, m.name, m.deleted_at AS deletedAt
+      FROM ${userModelTable} AS m
+      JOIN ${userProviderTable} AS p ON p.provider_id = m.provider_id AND p.deleted_at IS NULL
+      WHERE m.deleted_at IS NOT NULL
     `
   }
   const sourceQuery = query.domain ? arms[query.domain] : sql.join(Object.values(arms), sql` UNION ALL `)
@@ -65,12 +77,26 @@ export function listArchives(query: {
   }
 }
 
-/** Resolve owning assistant/agent names for a page of entries; a purged owner yields null. */
+/** Resolve owning assistant, agent and Provider names for a page of entries; a purged owner yields null. */
 function fetchParentNames(rows: ArchiveRow[]): Map<string, string | null> {
   const db = application.get('DbService').getDb()
   const parentNames = new Map<string, string | null>()
   const sessionIds = rows.filter((row) => row.domain === 'sessions').map((row) => row.entityId)
   const topicIds = rows.filter((row) => row.domain === 'topics').map((row) => row.entityId)
+
+  const modelIds = rows.filter((row) => row.domain === 'models').map((row) => row.entityId)
+
+  if (modelIds.length > 0) {
+    const modelRows = db
+      .select({ id: userModelTable.id, parentName: userProviderTable.name })
+      .from(userModelTable)
+      .innerJoin(userProviderTable, eq(userModelTable.providerId, userProviderTable.providerId))
+      .where(inArray(userModelTable.id, modelIds))
+      .all()
+    for (const row of modelRows) {
+      parentNames.set(`models:${row.id}`, row.parentName)
+    }
+  }
 
   if (sessionIds.length > 0) {
     const sessionRows = db

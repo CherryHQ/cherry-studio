@@ -3,6 +3,7 @@ import type { FileMetadata } from '@renderer/types/file'
 import { getFileMetadataByPath } from '@renderer/utils/file'
 import { isMac, isWin } from '@renderer/utils/platform'
 import type { ComposerShortcut } from '@shared/data/preference/preferenceTypes'
+import { PORTABLE_COMPOSER_SHORTCUTS } from '@shared/utils/composerShortcuts'
 import {
   canonicalTriggerToken,
   formatKeyDisplay,
@@ -86,10 +87,7 @@ export const composerShortcutId = (shortcut: ComposerShortcut): string => shortc
  * Control elsewhere, so plain Control is only a separate combination on macOS.
  */
 export const COMPOSER_SHORTCUTS: readonly ComposerShortcut[] = [
-  ['Enter'],
-  ['Shift', 'Enter'],
-  ['CommandOrControl', 'Enter'],
-  ['Alt', 'Enter'],
+  ...PORTABLE_COMPOSER_SHORTCUTS,
   ...(isMac ? [['Ctrl', 'Enter'] as ComposerShortcut] : [])
 ]
 

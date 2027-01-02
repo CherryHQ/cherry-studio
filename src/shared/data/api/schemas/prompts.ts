@@ -20,6 +20,17 @@ import type { OrderBatchRequest, OrderEndpoints, OrderRequest } from './_endpoin
 
 export const PromptIdSchema = SharedPromptIdSchema
 
+export const RestorePromptSchema = z.strictObject({ archiveId: z.uuid() })
+export type RestorePromptDto = z.infer<typeof RestorePromptSchema>
+
+export interface ArchivedPromptSummary {
+  id: string
+  archiveId: string
+  title: string
+  archivedAt: number
+  purgePending?: boolean
+}
+
 // ============================================================================
 // DTOs
 // ============================================================================
@@ -137,11 +148,23 @@ export type PromptSchemas = {
       body: UpdatePromptDto
       response: Prompt
     }
-    /** Delete a prompt */
+    /** Move a prompt out of the active library into its archive. */
     DELETE: {
       params: { id: string }
       response: void
     }
+  }
+
+  '/prompts/archived': {
+    GET: { response: ArchivedPromptSummary[] }
+  }
+
+  '/prompts/:id/restore': {
+    POST: { params: { id: string }; body: RestorePromptDto; response: Prompt }
+  }
+
+  '/prompts/:id/purge': {
+    POST: { params: { id: string }; body: RestorePromptDto; response: void }
   }
 
   '/prompts/:id/bindings': {

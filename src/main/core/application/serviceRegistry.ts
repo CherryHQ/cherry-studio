@@ -97,6 +97,7 @@ import { OvmsManager } from '@main/services/OvmsManager'
 import { PdfTranslationService } from '@main/services/PdfTranslationService'
 import { PluginPageService } from '@main/services/plugins/PluginPageService'
 import { PluginRegistryService } from '@main/services/plugins/PluginRegistryService'
+import { PreferenceSyncService } from '@main/services/PreferenceSyncService'
 import { ProcessManager } from '@main/services/process'
 import { ProtocolService } from '@main/services/protocol/ProtocolService'
 import { ProviderRegistryUpdaterService } from '@main/services/ProviderRegistryUpdaterService'
@@ -160,6 +161,7 @@ export const services = {
   IpcApiService,
   SubWindowService,
   PreferenceService,
+  PreferenceSyncService,
   ErrorReportingService,
   TesseractRuntimeService,
   AnalyticsService,

@@ -1,6 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 
 import { ENDPOINT_TYPE } from '@cherrystudio/provider-registry'
+import { appStateTable } from '@data/db/schemas/appState'
 import { preferenceTable } from '@data/db/schemas/preference'
 import type { InsertUserModelRow } from '@data/db/schemas/userModel'
 import { userModelTable } from '@data/db/schemas/userModel'
@@ -24,11 +25,14 @@ import type { ModelCapability } from '@shared/data/types/model'
 
 import type { DbOrTx, DbType, ISeeder } from '../../types'
 import { hashObject } from '../hashObject'
+import { SEED_KEY_PREFIX } from '../SeedRunner'
 
 const logger = loggerService.withContext('CherryAiDefaultModelSeeder')
 
 // Bump when the repair logic changes so existing installs re-run it once.
-const SEEDER_REVISION = 1
+const SEEDER_REVISION = 2
+const SEEDER_NAME = 'cherryaiDefaultModel'
+const MODEL_PREFERENCE_ORIGIN_PREFIX = `${SEED_KEY_PREFIX}${SEEDER_NAME}.preference.`
 const MANAGED_CHERRY_PROVIDER_IDS = [CHERRYAI_PROVIDER_ID, CHERRY_CLOUD_PROVIDER_ID]
 
 const DEFAULT_MODEL_PREFERENCE_SCOPE = 'default' as const
@@ -178,15 +182,59 @@ function ensureDefaultModelPreferencesTx(tx: TxLike): void {
 
     if (!existing) {
       logger.warn('Self-healed missing default model preference', { key, value })
+      const seededAt = Date.now()
       tx.insert(preferenceTable)
         .values({
           scope,
           key,
-          value
+          value,
+          createdAt: seededAt,
+          updatedAt: seededAt
         })
+        .run()
+      // oxlint-disable-next-line syntax/no-restricted-syntax -- Replace only the origin of the row just inserted.
+      tx.insert(appStateTable)
+        .values({ key: MODEL_PREFERENCE_ORIGIN_PREFIX + key, value: seededAt })
+        .onConflictDoUpdate({ target: appStateTable.key, set: { value: seededAt } })
         .run()
     }
   }
+}
+
+export function readSeededCherryAiDefaultModelKeys(tx: TxLike) {
+  const defaults = tx
+    .select()
+    .from(preferenceTable)
+    .where(
+      and(
+        eq(preferenceTable.scope, DEFAULT_MODEL_PREFERENCE_SCOPE),
+        inArray(preferenceTable.key, DEFAULT_MODEL_PREFERENCE_KEYS)
+      )
+    )
+    .all()
+  const legacyKey = SEED_KEY_PREFIX + SEEDER_NAME
+  const origins = new Map(
+    tx
+      .select({ key: appStateTable.key, value: appStateTable.value, createdAt: appStateTable.createdAt })
+      .from(appStateTable)
+      .where(
+        inArray(appStateTable.key, [
+          legacyKey,
+          ...DEFAULT_MODEL_PREFERENCE_KEYS.map((key) => MODEL_PREFERENCE_ORIGIN_PREFIX + key)
+        ])
+      )
+      .all()
+      .map((row) => [row.key, row])
+  )
+  // For older profiles, recognize only a row that matches the original seed journal timestamp.
+  return new Set(
+    defaults.flatMap(({ key, value, createdAt, updatedAt }) => {
+      if (value !== CHERRYAI_DEFAULT_UNIQUE_MODEL_ID || createdAt !== updatedAt) return []
+      const origin = origins.get(MODEL_PREFERENCE_ORIGIN_PREFIX + key)
+      const seededAt = origin ? origin.value : origins.get(legacyKey)?.createdAt
+      return updatedAt === seededAt ? [key] : []
+    })
+  )
 }
 
 function ensureCherryAiDefaultModelSetupTx(tx: DbOrTx): void {
@@ -195,7 +243,7 @@ function ensureCherryAiDefaultModelSetupTx(tx: DbOrTx): void {
 }
 
 export class CherryAiDefaultModelSeeder implements ISeeder {
-  readonly name = 'cherryaiDefaultModel'
+  readonly name = SEEDER_NAME
   readonly description = 'Ensure CherryAI providers, default model, and default model preferences'
   readonly version: string
 

@@ -8,6 +8,7 @@ import type { infer as Infer, ZodType } from 'zod'
 
 import { application } from '@application'
 import { notifyDataApiDataChange } from '@data/dataApiDataChange'
+import { readPreferenceSyncCaptureBinding } from '@data/preferenceSyncState'
 import { modelService } from '@data/services/ModelService'
 import { providerRegistryService } from '@data/services/ProviderRegistryService'
 import { loggerService } from '@logger'
@@ -206,9 +207,8 @@ function accessExpiresAt(expiresIn: number): number {
   return Date.now() + expiresIn * 1000
 }
 
-/** The server refused a browser sign-in: expired, already used, or the account cannot sign in. */
 class CherryCloudAuthorizationRejectedError extends Error {
-  constructor() {
+  constructor(readonly reason: 'login_rejected' | 'sync_profile_mismatch' = 'login_rejected') {
     super('Cherry Cloud rejected the desktop authorization')
     this.name = 'CherryCloudAuthorizationRejectedError'
   }
@@ -728,6 +728,11 @@ export class CherryCloudService extends BaseService {
         accountId: exchanged.account.account.id,
         displayName: exchanged.account.account.display_name ?? null
       }
+      const profile = readPreferenceSyncCaptureBinding(application.get('DbService').getDb())
+      if (profile?.officialCaptureAccountId && profile.officialCaptureAccountId !== session.accountId) {
+        this.revokeRemoteSession(session)
+        throw new CherryCloudAuthorizationRejectedError('sync_profile_mismatch')
+      }
       this.persistSession(device, session)
       this.applyAccountRegion(session.apiOrigin)
       this.clearPendingExpiryTimer()
@@ -780,7 +785,7 @@ export class CherryCloudService extends BaseService {
         ? { outcome: 'rejected', status: this.currentStatus() }
         : { outcome: 'failed', error }
     )
-    if (error instanceof CherryCloudAuthorizationRejectedError) this.reportSignOut('login_rejected')
+    if (error instanceof CherryCloudAuthorizationRejectedError) this.reportSignOut(error.reason)
     throw error
   }
 
@@ -878,6 +883,14 @@ export class CherryCloudService extends BaseService {
 
   public isCurrentScope(scopeId: string): boolean {
     return scopeId === this.getCurrentScopeId()
+  }
+
+  public getAuthenticatedDeviceId(scopeId: string): string | undefined {
+    return this.isCurrentScope(scopeId) ? this.cloudState.session?.deviceId : undefined
+  }
+
+  public getAuthenticatedSessionId(scopeId: string): string | undefined {
+    return this.isCurrentScope(scopeId) ? this.cloudState.session?.sessionId : undefined
   }
 
   private currentStatus(): CherryCloudStatus {
@@ -1640,7 +1653,7 @@ export class CherryCloudService extends BaseService {
   }
 
   /** Tells the user why they were signed out, or why a browser sign-in did not finish. */
-  private reportSignOut(reason: SignOutReason | 'login_rejected'): void {
+  private reportSignOut(reason: SignOutReason | CherryCloudAuthorizationRejectedError['reason']): void {
     const notices = {
       expired: [
         t('notification.cherry_cloud.session_expired_title'),
@@ -1654,6 +1667,10 @@ export class CherryCloudService extends BaseService {
       login_rejected: [
         t('notification.cherry_cloud.login_rejected_title'),
         t('notification.cherry_cloud.login_rejected_message')
+      ],
+      sync_profile_mismatch: [
+        t('notification.cherry_cloud.login_rejected_title'),
+        t('notification.cherry_cloud.sync_profile_mismatch_message')
       ]
     }
     logger.warn('Cherry Cloud sign-in ended', { reason })
@@ -1670,7 +1687,7 @@ export class CherryCloudService extends BaseService {
           kind: 'cherry-cloud-account',
           title,
           message,
-          target: { kind: 'settings', tab: 'profile' }
+          target: { kind: 'settings', tab: reason === 'sync_profile_mismatch' ? 'data' : 'profile' }
         })
         .catch((error) => logger.warn('Failed to report a Cherry Cloud sign-out', error as Error))
     } catch (error) {
@@ -2015,7 +2032,11 @@ export class CherryCloudService extends BaseService {
     const session = this.cloudState.session
     if (!session) return this.currentStatus()
     await this.clearSession(session)
+    this.revokeRemoteSession(session)
+    return this.currentStatus()
+  }
 
+  private revokeRemoteSession(session: ProductSession): void {
     const url = this.resolveRequestUrl('/api/v1/product-sessions/current', session.apiOrigin)
     void this.signedFetch(
       url,
@@ -2028,17 +2049,15 @@ export class CherryCloudService extends BaseService {
     )
       .then((response) => {
         if (response.ok || response.status === 401) return
-        logger.warn('Cherry Cloud remote Session revocation failed after local logout', {
+        logger.warn('Cherry Cloud remote session revocation failed', {
           reason: `Cherry Cloud logout failed (${response.status})`
         })
       })
       .catch((error) => {
-        logger.warn('Cherry Cloud remote Session revocation failed after local logout', {
+        logger.warn('Cherry Cloud remote session revocation failed', {
           reason: error instanceof Error ? error.message : String(error)
         })
       })
-
-    return this.currentStatus()
   }
 
   private async getAuthenticatedJson<T>(

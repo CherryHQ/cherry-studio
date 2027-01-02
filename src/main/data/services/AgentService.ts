@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, type SQL, sql } from 'drizzle-orm'
+import { isEqual } from 'es-toolkit/compat'
 import { v4 as uuidv4 } from 'uuid'
 
 import { application } from '@application'
@@ -14,6 +15,22 @@ import { knowledgeBaseTable } from '@data/db/schemas/knowledge'
 import { pinTable } from '@data/db/schemas/pin'
 import { defaultHandlersFor, withSqliteErrors } from '@data/db/sqliteErrors'
 import type { DbOrTx } from '@data/db/types'
+import {
+  cancelPendingDefinitionImport,
+  discardPendingPromptBindingImports,
+  definitionCollisionToken,
+  enqueueSyncRecord,
+  getSyncDefinitionLocalId,
+  getSyncDefinitionWireId,
+  getSyncModelLocalId,
+  getSyncModelWireId,
+  isSyncEntityTracked,
+  type PreferenceSyncState,
+  readPreferenceSyncState,
+  type SyncAgent,
+  syncAgent,
+  writePreferenceSyncState
+} from '@data/preferenceSyncState'
 import { agentChannelService } from '@data/services/AgentChannelService'
 import {
   agentProviderService,
@@ -35,6 +52,7 @@ import { clearSingleFileRefTx, insertSingleFileRefTx } from '@data/services/util
 import { loggerService } from '@logger'
 import { Emitter, type Event } from '@main/core/lifecycle'
 import { t } from '@main/i18n'
+import { isAgentModelSelectable } from '@shared/ai/agentRuntimeCapabilities'
 import { BUILTIN_AGENT_ROLE, type BuiltinAgentRole, CHERRY_SUPPORT_AGENT_ID } from '@shared/ai/builtinAgent'
 import { type LocalAgentLaunchSettings, type LocalAgentRuntime } from '@shared/ai/localAgent'
 import { supportsManagedDeepSeekHarnessGateway } from '@shared/ai/localAgentModel'
@@ -59,6 +77,11 @@ import type { AgentType } from '@shared/data/types/agent'
 import { supportsHistoryImport } from '@shared/data/types/conversationImport'
 import type { FileEntryId } from '@shared/data/types/file'
 import type { UniqueModelId } from '@shared/data/types/model'
+import type {
+  DefinitionSyncReview,
+  DefinitionSyncReviewChanges,
+  DefinitionSyncReviewVersion
+} from '@shared/ipc/schemas/definitionSyncReview'
 import { isGatewayRoutableModel } from '@shared/utils/model'
 
 const logger = loggerService.withContext('AgentService')
@@ -325,6 +348,197 @@ export class AgentService {
   readonly onAgentUpdated: Event<AgentUpdatedEvent> = this._onAgentUpdated.event
   private readonly _onCatalogChanged = new Emitter<AgentCatalogChangedEvent>()
   readonly onCatalogChanged: Event<AgentCatalogChangedEvent> = this._onCatalogChanged.event
+  private syncBinding?: string
+
+  bindAgentSync(binding: string): () => void {
+    if (this.syncBinding) throw new Error('Agent sync is already bound')
+    this.syncBinding = binding
+    return () => {
+      this.syncBinding = undefined
+    }
+  }
+
+  getAgentSyncReview(id: string): DefinitionSyncReview | null {
+    if (!this.syncBinding) return null
+    const db = application.get('DbService').getDb()
+    const agent = db.select().from(agentsTable).where(eq(agentsTable.id, id)).get()
+    return agent ? this.getAgentSyncReviewTx(db, agent) : null
+  }
+
+  private getAgentSyncReviewTx(tx: DbOrTx, agent: AgentRow): DefinitionSyncReview | null {
+    if (!this.syncBinding || agent.deletedAt !== null || getBuiltinRole(agent.configuration) !== undefined) return null
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncDefinitionWireId(state, 'agent', agent.id)
+    if (!wireId) return null
+    const key = `agent/${wireId}` as const
+    const definition = state.agentDefinitions[key]
+    const revision = state.revisions[key]
+    if (!definition || !revision) return null
+    if (definition.status === 'blocked')
+      return {
+        revision,
+        updatedAt: agent.updatedAt,
+        identityConflict: {
+          local: { name: agent.name, instructions: agent.instructions },
+          remote: { name: definition.value.name, instructions: definition.value.instructions },
+          keepBothToken: definitionCollisionToken(state, key, agent.updatedAt)
+        }
+      }
+    if (definition.status !== 'linked' || state.conflicts[key] || definition.value.type !== agent.type) return null
+
+    const { instructions, model, type } = definition.value
+    let reviewModel: { id: NonNullable<typeof model>; available: boolean } | undefined
+    const localModelId = model ? getSyncModelLocalId(state, model) : null
+    if (model && localModelId && localModelId !== agent.model) {
+      const configured = modelService.getConfiguredSyncModelTx(tx, model, state)
+      reviewModel = {
+        id: localModelId,
+        available: Boolean(configured && isAgentModelSelectable(type, configured.model, configured.provider))
+      }
+    }
+    if (instructions === agent.instructions && !reviewModel) return null
+    return {
+      revision,
+      updatedAt: agent.updatedAt,
+      instructions: instructions !== agent.instructions ? instructions : undefined,
+      model: reviewModel
+    }
+  }
+
+  keepBothAgentDefinitionsTx(tx: DbOrTx, state: PreferenceSyncState, id: string, token: string): string {
+    const key = `agent/${id}` as const
+    const definition = state.agentDefinitions[key]
+    const row = tx
+      .select()
+      .from(agentsTable)
+      .where(and(eq(agentsTable.id, id), isNull(agentsTable.deletedAt)))
+      .get()
+    const currentToken = row && definitionCollisionToken(state, key, row.updatedAt)
+    if (
+      !row ||
+      !currentToken ||
+      currentToken !== token ||
+      definition?.status !== 'blocked' ||
+      id === CHERRY_SUPPORT_AGENT_ID ||
+      getBuiltinRole(row.configuration) !== undefined
+    )
+      throw DataApiErrorFactory.conflict('The reviewed agent definition has changed', 'Agent')
+
+    const { name, description, type } = definition.value
+    const localId = uuidv4()
+    this.createAgentTx(tx, localId, { id: localId, type, name, description, instructions: '' }, 'first')
+    state.definitionAliases[key] = localId
+    definition.status = 'linked'
+    return localId
+  }
+
+  applyAgentSyncReview(
+    id: string,
+    version: DefinitionSyncReviewVersion,
+    changes: DefinitionSyncReviewChanges
+  ): AgentEntity | null {
+    return this.updateAgent(id, changes, { expectedSyncReview: version })
+  }
+
+  private enqueueAgentSyncTx(tx: DbOrTx, row: AgentRow, updates?: Partial<AgentRow>): void {
+    if (
+      !this.syncBinding ||
+      (row.type !== 'claude-code' && row.type !== 'pi-durable') ||
+      row.id === CHERRY_SUPPORT_AGENT_ID ||
+      getBuiltinRole(row.configuration) !== undefined
+    )
+      return
+    const state = readPreferenceSyncState(tx, this.syncBinding)
+    const wireId = getSyncDefinitionWireId(state, 'agent', row.id)
+    if (!wireId) return
+    const key = `agent/${wireId}` as const
+    const previous = state.agentDefinitions[key]
+    if (updates ? !isSyncEntityTracked(previous?.status) : previous !== undefined) return
+
+    // A local edit to the title must not replace a definition waiting for local review.
+    const base = previous?.value ?? row
+    const selectedModel = updates ? updates.model : row.model
+    const model = selectedModel
+      ? (getSyncModelWireId(state, selectedModel) ?? previous?.value.model ?? null)
+      : selectedModel
+    const parsed = syncAgent.safeParse({
+      key,
+      value: {
+        type: base.type,
+        name: updates?.name ?? base.name,
+        description: updates?.description ?? base.description,
+        instructions: updates?.instructions ?? base.instructions,
+        model: model === undefined ? base.model : model
+      }
+    })
+    if (!parsed.success || (previous && isEqual(parsed.data.value, previous.value))) return
+    state.agentDefinitions[key] = { status: previous?.status ?? 'linked', value: parsed.data.value }
+    enqueueSyncRecord(state, parsed.data)
+    writePreferenceSyncState(tx, state)
+  }
+
+  listAgentImportCandidatesTx(tx: DbOrTx, state: PreferenceSyncState): SyncAgent[] {
+    return tx
+      .select()
+      .from(agentsTable)
+      .where(and(isNull(agentsTable.deletedAt), inArray(agentsTable.type, ['claude-code', 'pi-durable'])))
+      .all()
+      .flatMap(({ id, type, name, description, instructions, model, configuration }) => {
+        const wireId = getSyncDefinitionWireId(state, 'agent', id)
+        if (!wireId || wireId !== id) return []
+        const key = `agent/${id}` as const
+        if (
+          id === CHERRY_SUPPORT_AGENT_ID ||
+          state.agentDefinitions[key] ||
+          state.revisions[key] ||
+          getBuiltinRole(configuration) !== undefined
+        )
+          return []
+        const parsed = syncAgent.safeParse({
+          key,
+          value: {
+            type,
+            name,
+            description,
+            instructions,
+            model: model ? (getSyncModelWireId(state, model) ?? null) : null
+          }
+        })
+        return parsed.success ? [parsed.data] : []
+      })
+  }
+
+  applyAgentSyncTx(tx: DbOrTx, state: PreferenceSyncState, { key, value }: SyncAgent): string | undefined {
+    const wireId = key.slice('agent/'.length)
+    const id = getSyncDefinitionLocalId(state, 'agent', wireId)
+    const existing = tx.select().from(agentsTable).where(eq(agentsTable.id, id)).get()
+    const previous = state.agentDefinitions[key]
+    if (
+      id === CHERRY_SUPPORT_AGENT_ID ||
+      wireId === CHERRY_SUPPORT_AGENT_ID ||
+      (existing &&
+        (previous?.status !== 'linked' ||
+          getSyncDefinitionWireId(state, 'agent', id) !== wireId ||
+          existing.type !== value.type ||
+          getBuiltinRole(existing.configuration) !== undefined))
+    ) {
+      state.agentDefinitions[key] = { status: 'blocked', value }
+      return
+    }
+    state.agentDefinitions[key] = { status: previous?.status ?? 'linked', value }
+    const { name, description, type } = value
+    // A synced definition cannot change the live prompt or grant local execution resources.
+    if (!existing) {
+      if (previous) return
+      this.createAgentTx(tx, id, { id, type, name, description, instructions: '' }, 'first')
+    } else {
+      if (existing.deletedAt !== null) return
+      if (existing.name !== name || existing.description !== description) {
+        this.updateAgentTx(tx, id, { name, description, updatedAt: Math.max(Date.now(), existing.updatedAt + 1) })
+      }
+    }
+    return id
+  }
 
   getActiveTypeTx(tx: DbOrTx, agentId: string): AgentType {
     const row = tx
@@ -522,6 +736,7 @@ export class AgentService {
                 isActive: isQrLoginChannel(channel) ? false : channel.isActive
               }).id
           )
+          this.enqueueAgentSyncTx(tx, result.agent)
           return { ...result, channelIds, localRuntime: binding?.runtime, cascadedAgentIds, taskScheduleIds }
         }),
       defaultHandlersFor('Agent', id)
@@ -961,12 +1176,14 @@ export class AgentService {
     {
       replaceAvatarImage = false,
       expected,
+      expectedSyncReview,
       localAccount,
       encryptedLocalEnv,
       expectedLocalProvider
     }: {
       replaceAvatarImage?: boolean
       expected?: AgentUpdatePrecondition
+      expectedSyncReview?: DefinitionSyncReviewVersion
       localAccount?: LocalAgentBindingPatch['account']
       encryptedLocalEnv?: string | null
       expectedLocalProvider?: LocalAgentProviderPrecondition
@@ -1008,6 +1225,22 @@ export class AgentService {
             .limit(1)
             .all()
           if (!current) throw DataApiErrorFactory.notFound('Agent', id)
+          if (expectedSyncReview) {
+            const review = this.getAgentSyncReviewTx(tx, current)
+            if (
+              !review ||
+              'identityConflict' in review ||
+              review.revision !== expectedSyncReview.revision ||
+              review.updatedAt !== expectedSyncReview.updatedAt ||
+              (updates.instructions !== undefined && updates.instructions !== review.instructions) ||
+              (updates.model !== undefined && (!review.model?.available || updates.model !== review.model.id))
+            ) {
+              throw DataApiErrorFactory.invalidOperation(
+                'apply synced agent definition',
+                'The reviewed definition or local settings changed'
+              )
+            }
+          }
           const currentIsCustomLocal = current.configuration?.local_profile === true
           if (
             updates.configuration &&
@@ -1200,6 +1433,7 @@ export class AgentService {
           if (replaceAvatarImage) this.clearAvatarSlotTx(tx, id)
           const taskScheduleIds =
             changedLocalEnabled !== undefined ? this.syncLocalSchedulesTx(tx, [id, ...cascadedLocalAgentIds]) : []
+          this.enqueueAgentSyncTx(tx, current, updateData)
           return {
             taskScheduleIds,
             clearedLocalModelSessionIds,
@@ -1363,6 +1597,19 @@ export class AgentService {
         agent.type === 'local' && agent.configuration?.local_profile !== true
           ? agentProviderService.getProjectionTx(tx, id)
           : undefined
+
+      if (this.syncBinding) {
+        const state = readPreferenceSyncState(tx, this.syncBinding)
+        const canceled = cancelPendingDefinitionImport(state, 'agent', id)
+        if (
+          discardPendingPromptBindingImports(
+            state,
+            ({ targetType, targetId }) => targetType === 'agent' && targetId === id
+          ) ||
+          canceled
+        )
+          writePreferenceSyncState(tx, state)
+      }
 
       if (permanent) {
         const now = Date.now()

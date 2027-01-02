@@ -378,6 +378,7 @@
   "notification.cherry_cloud.session_expired_title": "A sessão do Cherry AI expirou",
   "notification.cherry_cloud.signed_out_message": "A sua sessão já não é válida. Inicie sessão novamente. Se não conseguir, a sua conta pode ter sido suspensa; contacte-nos.",
   "notification.cherry_cloud.signed_out_title": "Sessão do Cherry AI terminada",
+  "notification.cherry_cloud.sync_profile_mismatch_message": "Este perfil de dados está associado a outra conta. Antes de iniciares sessão, abre as definições de sincronização de dados e muda de perfil ou cria um novo.",
   "notification.completion.agent": "Tarefa do agente concluída",
   "notification.completion.assistant": "Resposta do assistente concluída",
   "notification.result.cancelled": "Tarefa cancelada",

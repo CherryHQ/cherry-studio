@@ -15,6 +15,7 @@ export interface ArchiveItem {
   parentName?: string | null
   categoryLabel?: string
   icon?: ReactNode
+  manualCleanup?: boolean
 }
 
 export interface ArchiveBatchOutcome {

@@ -136,11 +136,28 @@ describe('providerHandlers', () => {
       deleteMock.mockReturnValueOnce(undefined)
 
       const result = await providerHandlers['/providers/:providerId'].DELETE({
-        params: { providerId: 'openai' }
+        params: { providerId: 'openai' },
+        query: {}
       })
 
-      expect(deleteMock).toHaveBeenCalledWith('openai')
+      expect(deleteMock).toHaveBeenCalledWith('openai', {})
       expect(result).toBeUndefined()
+    })
+
+    it('forwards permanent DELETE separately from ordinary deletion', async () => {
+      deleteMock.mockReturnValueOnce(undefined)
+
+      await providerHandlers['/providers/:providerId'].DELETE({
+        params: { providerId: 'openai' },
+        query: { permanent: true }
+      })
+      await providerHandlers['/providers/:providerId'].DELETE({
+        params: { providerId: 'openai' },
+        query: {}
+      })
+
+      expect(deleteMock).toHaveBeenNthCalledWith(1, 'openai', { permanent: true })
+      expect(deleteMock).toHaveBeenNthCalledWith(2, 'openai', {})
     })
   })
 

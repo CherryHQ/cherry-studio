@@ -15,6 +15,7 @@ import {
   MIN_SPEECH_SPEED,
   VOICE_SESSION_SOURCES,
   VOICE_SESSION_TRIGGERS,
+  voiceLanguageTag as languageTag,
   WINDOWS_ASR_MODEL_ID,
   WINDOWS_TTS_MODEL_ID
 } from '@shared/ai/localVoice'
@@ -36,12 +37,6 @@ const voiceModelDescriptor: z.ZodType<LocalVoiceModelDescriptor> = z
   .custom<LocalVoiceModelDescriptor>()
   .and(z.object({ voiceCapabilities }))
 
-const languageTag = z
-  .string()
-  .min(2)
-  .max(64)
-  .regex(/^[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8})*$/)
-  .refine((value) => value.toLowerCase() !== 'auto')
 const language = languageTag.optional()
 const localeTag = languageTag
 const transcriptionLanguage = z.discriminatedUnion('source', [

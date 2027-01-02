@@ -3,7 +3,13 @@ import type * as FsPromises from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 
+import { setupTestDatabase } from '@test-helpers/db'
+import Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { appStateTable } from '@data/db/schemas/appState'
+import { enqueuePreferenceSync } from '@data/preferenceSyncState'
+import { ThemeMode } from '@shared/data/preference/preferenceTypes'
 
 const {
   appSetPathMock,
@@ -13,6 +19,7 @@ const {
   bootConfigSetMock,
   electronState,
   relaunchMock,
+  shutdownMock,
   updateProgressMock,
   windowCloseMock,
   windowHasWindowMock,
@@ -26,6 +33,7 @@ const {
   bootConfigSetMock: vi.fn(),
   electronState: { isPackaged: true },
   relaunchMock: vi.fn(),
+  shutdownMock: vi.fn().mockResolvedValue(undefined),
   updateProgressMock: vi.fn(),
   windowCloseMock: vi.fn(),
   windowHasWindowMock: vi.fn(() => true),
@@ -47,7 +55,8 @@ vi.mock('@application', () => ({
       else root = path.join(String(relocationState.protectedRoot), key.replaceAll('.', '-'))
       return filename ? path.join(String(root), filename) : root
     },
-    relaunch: relaunchMock
+    relaunch: relaunchMock,
+    shutdown: shutdownMock
   }
 }))
 // userDataLocation is intentionally NOT mocked: the private commit step runs
@@ -156,6 +165,112 @@ async function usePromises(overrides: FsPromisesOverrides = {}) {
 async function loadDomain() {
   return import('../index')
 }
+
+function createProfileTestRoots() {
+  const original = fs.realpathSync(makeRoot())
+  relocationState['app.userdata'] = original
+  relocationState['feature.preference_sync.profile_registry'] = path.join(
+    relocationState.cherryHome as string,
+    'profiles'
+  )
+  relocationState['feature.preference_sync.profile_root'] = fs.realpathSync(makeRoot())
+  return original
+}
+
+describe('Switching sync data profiles', () => {
+  const db = setupTestDatabase({ wal: true })
+
+  function saveJournal(folder: string, binding: string, mode: ThemeMode) {
+    db.db.delete(appStateTable).run()
+    enqueuePreferenceSync(db.db, binding, { key: 'ui.theme_mode', value: mode })
+    const target = path.join(folder, 'Data', 'cherrystudio.sqlite')
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    db.sqlite.prepare('VACUUM INTO ?').run(target)
+    return target
+  }
+
+  function readJournal(file: string) {
+    const sqlite = new Database(file, { readonly: true, fileMustExist: true })
+    try {
+      const row = sqlite.prepare("SELECT value FROM app_state WHERE key='sync.preferences.v1'").get() as {
+        value: string
+      }
+      return JSON.parse(row.value)
+    } finally {
+      sqlite.close()
+    }
+  }
+
+  it('creates an empty profile and switches A → B → A without moving either pending queue', async () => {
+    const original = createProfileTestRoots()
+    const originalDb = saveJournal(original, 'account-a', ThemeMode.dark)
+    fs.mkdirSync(path.join(original, 'Credentials'))
+    fs.writeFileSync(path.join(original, 'Credentials', 'cherry-account.json'), 'fixture-a')
+    const { listSyncProfiles, runUserDataRelocation } = await loadDomain()
+    const { IpcRouter } = await import('@main/ipc/IpcRouter')
+    const { preferenceSyncHandlers } = await import('@main/ipc/handlers/preferenceSync')
+    const { preferenceSyncRequestSchemas } = await import('@shared/ipc/schemas/preferenceSync')
+    const { resolveUserDataLocation } = await import('@main/core/preboot/userDataLocation')
+    const router = new IpcRouter(preferenceSyncRequestSchemas, preferenceSyncHandlers)
+    const stage = (input: unknown) =>
+      router.dispatch('preference_sync.profiles.switch', input, { senderId: 'settings' })
+    await expect(stage({ mode: 'create', name: 'Work', confirmed: false })).rejects.toThrow(/Invalid input/)
+    await stage({ mode: 'create', name: 'Work', confirmed: true })
+
+    const destination = (relocationState['temp.user_data_relocation'] as { to: string }).to
+    expect(relocationState['temp.user_data_relocation']).toMatchObject({ from: original, to: destination, copy: false })
+    expect(bootConfigPersistMock.mock.invocationCallOrder[0]).toBeLessThan(shutdownMock.mock.invocationCallOrder[0])
+    expect(shutdownMock.mock.invocationCallOrder[0]).toBeLessThan(relaunchMock.mock.invocationCallOrder[0])
+    expect(fs.readdirSync(destination)).toEqual([])
+    expect(await runUserDataRelocation()).toBe('handled')
+    expect(relocationState['app.user_data_path']).toEqual({ '/mock/exe': destination })
+    resolveUserDataLocation()
+    expect(appSetPathMock).toHaveBeenLastCalledWith('userData', destination)
+    relocationState['app.userdata'] = destination
+
+    expect(fs.readdirSync(destination)).toEqual([])
+    const workDb = saveJournal(destination, 'account-b', ThemeMode.light)
+    const { profiles } = await listSyncProfiles()
+    expect(profiles).toEqual(
+      expect.arrayContaining([
+        { id: expect.any(String), current: true, name: 'Work' },
+        { id: expect.any(String), current: false, name: null }
+      ])
+    )
+    const prior = profiles.find(({ current }) => !current)!
+    await stage({ mode: 'switch', id: prior.id, confirmed: true })
+    expect(await runUserDataRelocation()).toBe('handled')
+    expect(relocationState['app.user_data_path']).toEqual({ '/mock/exe': original })
+    resolveUserDataLocation()
+    expect(appSetPathMock).toHaveBeenLastCalledWith('userData', original)
+    expect(fs.readFileSync(path.join(original, 'Credentials', 'cherry-account.json'), 'utf8')).toBe('fixture-a')
+    expect(fs.existsSync(path.join(destination, 'Credentials', 'cherry-account.json'))).toBe(false)
+    expect(readJournal(originalDb)).toMatchObject({
+      binding: 'account-a',
+      pending: { 'ui.theme_mode': { preference: { value: 'dark' } } }
+    })
+    expect(readJournal(workDb)).toMatchObject({
+      binding: 'account-b',
+      pending: { 'ui.theme_mode': { preference: { value: 'light' } } }
+    })
+    expect(fsPromisesMocks.cp).not.toHaveBeenCalled()
+  })
+
+  it('keeps the current profile open when the switch cannot be persisted', async () => {
+    const original = createProfileTestRoots()
+    const file = saveJournal(original, 'account-a', ThemeMode.dark)
+    const { switchSyncProfile } = await loadDomain()
+    bootConfigPersistMock.mockImplementationOnce(() => {
+      throw new Error('fixture disk full')
+    })
+    await expect(switchSyncProfile({ mode: 'create', name: 'Work', confirmed: true })).rejects.toThrow(/disk full/)
+    expect(relocationState['temp.user_data_relocation']).toBeNull()
+    expect(relocationState['app.userdata']).toBe(original)
+    expect(shutdownMock).not.toHaveBeenCalled()
+    expect(relaunchMock).not.toHaveBeenCalled()
+    expect(readJournal(file)).toMatchObject({ binding: 'account-a', pending: { 'ui.theme_mode': expect.any(Object) } })
+  })
+})
 
 beforeEach(async () => {
   vi.resetModules()

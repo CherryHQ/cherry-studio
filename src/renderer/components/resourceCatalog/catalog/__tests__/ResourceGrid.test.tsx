@@ -1,9 +1,10 @@
 import { MockCherrystudioUI } from '@test-mocks/renderer/CherrystudioUI'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { mockUseMutation, mockUseQuery, MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type * as ReactModule from 'react'
 import type { ComponentProps, ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type * as CherryUiModule from '@cherrystudio/ui'
 import { AssistantPresetPreviewDialog } from '@renderer/components/resourceCatalog/dialogs/detail/AssistantPresetPreviewDialog'
@@ -43,6 +44,8 @@ const { deleteGroupMock, updateGroupMock, updateAssistantMock, updateSkillGlobal
       value: createExtensionsContext()
     }
   }))
+const defaultQuery = mockUseQuery.getMockImplementation()!
+const defaultMutation = mockUseMutation.getMockImplementation()!
 
 beforeEach(() => {
   extensionsContextMock.value = createExtensionsContext()
@@ -60,6 +63,10 @@ vi.mock('react-i18next', () => ({
         ({
           'assistants.groups.delete': '删除分组',
           'assistants.groups.deleteConfirm': '确定要删除这个分组吗？',
+          'assistants.groups.recovery.title': '已删除分组',
+          'assistants.groups.recovery.pending': '等待同步',
+          'assistants.groups.recovery.changed': '删除版本已变更，请重新查看。',
+          'settings.data.trash.restore.label': '恢复',
           'common.delete': '删除',
           'common.group.create': '新建分组',
           'common.group.create_failed': '创建分组失败',
@@ -99,6 +106,10 @@ vi.mock('react-i18next', () => ({
 vi.mock('@cherrystudio/ui', async (importOriginal) => {
   const actual = await importOriginal<typeof CherryUiModule>()
   const React = await vi.importActual<typeof ReactModule>('react')
+  const DialogContext = React.createContext<{ open: boolean; onOpenChange: (open: boolean) => void }>({
+    open: true,
+    onOpenChange: () => {}
+  })
   const PopoverContext = React.createContext<{
     open: boolean
     setOpen: (open: boolean) => void
@@ -221,8 +232,21 @@ vi.mock('@cherrystudio/ui', async (importOriginal) => {
     ),
     PageHeader: ({ title }: { title?: ReactNode }) => <h2>{title}</h2>,
     FieldError: ({ children }: { children?: ReactNode }) => <div role="alert">{children}</div>,
-    Dialog: ({ children, open }: { children?: ReactNode; open?: boolean }) => (open ? <>{children}</> : null),
-    DialogContent: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
+    Dialog: ({
+      children,
+      open = false,
+      onOpenChange = () => {}
+    }: {
+      children?: ReactNode
+      open?: boolean
+      onOpenChange?: (open: boolean) => void
+    }) => <DialogContext value={{ open, onOpenChange }}>{children}</DialogContext>,
+    DialogTrigger: ({ children }: { children: ReactNode }) => {
+      const { onOpenChange } = React.use(DialogContext)
+      return <span onClick={() => onOpenChange(true)}>{children}</span>
+    },
+    DialogContent: ({ children }: { children?: ReactNode }) =>
+      React.use(DialogContext).open ? <div role="dialog">{children}</div> : null,
     DialogDescription: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
     DialogFooter: ({ children }: { children?: ReactNode }) => <footer>{children}</footer>,
     DialogHeader: ({ children }: { children?: ReactNode }) => <header>{children}</header>,
@@ -498,7 +522,11 @@ function createPromptResource(): ResourceItem {
 }
 
 function renderResourceGrid(props: Partial<ComponentProps<typeof ResourceGrid>> = {}) {
-  return render(
+  return render(resourceGrid(props))
+}
+
+function resourceGrid(props: Partial<ComponentProps<typeof ResourceGrid>> = {}) {
+  return (
     <ResourceGrid
       resources={[]}
       isLoading={false}
@@ -754,6 +782,68 @@ describe('ResourceGrid group toolbar management', () => {
   beforeEach(() => {
     deleteGroupMock.mockReset()
     updateGroupMock.mockReset()
+  })
+  afterEach(() => {
+    mockUseQuery.mockImplementation(defaultQuery)
+    mockUseMutation.mockImplementation(defaultMutation)
+  })
+
+  it('confirms the reviewed name and shows the recovery as pending until sync confirms it', async () => {
+    const user = userEvent.setup()
+    const group = {
+      id: 'group-alpha',
+      name: 'Research',
+      alternateName: 'Offline research',
+      deletedRevision: 2,
+      pending: false
+    }
+    const restore = vi.fn().mockResolvedValue(undefined)
+    MockUseDataApiUtils.mockQueryData('/groups/recovery', [group])
+    MockUseDataApiUtils.mockMutationWithTrigger('POST', '/groups/:id/recovery', restore)
+    const { rerender } = renderResourceGrid()
+
+    await user.click(screen.getByRole('button', { name: '已删除分组' }))
+    await user.click(screen.getByRole('button', { name: 'Research' }))
+    await user.click(screen.getByRole('button', { name: 'Offline research' }))
+    expect(restore).not.toHaveBeenCalled()
+    await user.click(screen.getByRole('button', { name: '恢复' }))
+    expect(restore).toHaveBeenCalledExactlyOnceWith({
+      params: { id: group.id },
+      body: { deletedRevision: 2, name: 'Offline research' }
+    })
+    MockUseDataApiUtils.mockQueryData('/groups/recovery', [{ ...group, pending: true }])
+    rerender(resourceGrid())
+    expect(screen.getByText('等待同步')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Research' })).toBeDisabled()
+
+    MockUseDataApiUtils.mockQueryData('/groups/recovery', [])
+    rerender(resourceGrid())
+    expect(screen.queryByText('等待同步')).not.toBeInTheDocument()
+  })
+
+  it('requires a new review when the deletion revision changes while the dialog is open', async () => {
+    const user = userEvent.setup()
+    const group = { id: 'group-alpha', name: 'Research', deletedRevision: 2, pending: false }
+    const restore = vi.fn().mockResolvedValue(undefined)
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    MockUseDataApiUtils.mockQueryResult('/groups/recovery', { data: [group], refetch })
+    MockUseDataApiUtils.mockMutationWithTrigger('POST', '/groups/:id/recovery', restore)
+    const { rerender } = renderResourceGrid()
+
+    await user.click(screen.getByRole('button', { name: '已删除分组' }))
+    await user.click(screen.getByRole('button', { name: 'Research' }))
+    act(() => MockUseDataApiUtils.emitDataChange([{ endpoint: '/groups/recovery', kind: 'membership' }]))
+    expect(refetch).toHaveBeenCalled()
+    MockUseDataApiUtils.mockQueryData('/groups/recovery', [{ ...group, deletedRevision: 4 }])
+    rerender(resourceGrid())
+    expect(screen.getByRole('alert')).toHaveTextContent('删除版本已变更，请重新查看。')
+    expect(screen.getByRole('button', { name: '恢复' })).toBeDisabled()
+    expect(restore).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'common.back' }))
+    await user.click(screen.getByRole('button', { name: 'Research' }))
+    await user.click(screen.getByRole('button', { name: '恢复' }))
+    expect(restore).toHaveBeenCalledExactlyOnceWith({ params: { id: group.id }, body: { deletedRevision: 4 } })
   })
 
   it('renames a group from the right-click menu', async () => {

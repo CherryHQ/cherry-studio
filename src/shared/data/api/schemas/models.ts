@@ -30,7 +30,9 @@ export const ListModelsQuerySchema = z.object({
   /** Filter by capability (ModelCapability string value) */
   capability: z.enum(objectValues(MODEL_CAPABILITY)).optional(),
   /** Filter by enabled status */
-  enabled: z.boolean().optional()
+  enabled: z.boolean().optional(),
+  /** List models in the Recycle Bin instead of active models */
+  inTrash: z.boolean().optional()
 })
 export type ListModelsQuery = z.infer<typeof ListModelsQuerySchema>
 
@@ -153,9 +155,25 @@ const DeleteModelsIdsQueryValueSchema = z.union([
 /** Query params for `DELETE /models`: one or more model IDs, deleted atomically.
  * A string value is one UniqueModelId; arrays represent repeated/structured query values. */
 export const DeleteModelsQuerySchema = z.strictObject({
-  ids: DeleteModelsIdsQueryValueSchema
+  ids: DeleteModelsIdsQueryValueSchema,
+  /** Permanently remove trashed models and their dependent data */
+  permanent: z.literal(true).optional()
 })
 export type DeleteModelsQuery = z.input<typeof DeleteModelsQuerySchema>
+
+/** Query parameters for DELETE /models/:uniqueModelId* */
+export const DeleteModelQuerySchema = z.strictObject({
+  permanent: z.literal(true).optional(),
+  archivedAt: z.number().int().nonnegative().optional()
+})
+export type DeleteModelQuery = z.infer<typeof DeleteModelQuerySchema>
+
+/** Body for POST /models/:uniqueModelId*\/restore */
+export const RestoreModelSchema = z.strictObject({
+  deletedRevision: z.number().int().positive().optional(),
+  archivedAt: z.number().int().nonnegative().optional()
+})
+export type RestoreModelDto = z.infer<typeof RestoreModelSchema>
 
 /**
  * `POST /providers/:providerId/models:reconcile` body.
@@ -187,6 +205,38 @@ export type ResolveProviderModelsQuery = z.infer<typeof ResolveProviderModelsQue
 /**
  * Model API Schema definitions
  */
+export type ModelSyncConflictField =
+  | 'name'
+  | 'capabilities'
+  | 'supportsStreaming'
+  | 'contextWindow'
+  | 'maxInputTokens'
+  | 'maxOutputTokens'
+  | 'description'
+  | 'group'
+  | 'input'
+  | 'outputModalities'
+  | 'parameters'
+  | 'isHidden'
+  | 'lifecycle'
+  | 'endpointTypes'
+  | 'isEnabled'
+
+export interface ModelSyncConflict {
+  version: string
+  canResolve: boolean
+  canUseRemote?: boolean
+  identityConflict?: true
+  savedConfiguration?: true
+  changes: Array<{ field: ModelSyncConflictField; local: string | null; remote: string | null }>
+}
+
+export const ResolveModelSyncConflictSchema = z.strictObject({
+  version: z.string().regex(/^[0-9a-f]{64}$/),
+  choice: z.enum(['local', 'remote', 'recover'])
+})
+export type ResolveModelSyncConflictDto = z.infer<typeof ResolveModelSyncConflictSchema>
+
 export type ModelSchemas = {
   /**
    * Models collection endpoint
@@ -228,6 +278,18 @@ export type ModelSchemas = {
   }
 
   /**
+   * Restore a trashed model. Registered before the greedy model endpoint so
+   * the trailing `/restore` is not captured as part of the model id.
+   */
+  '/models/:uniqueModelId*/restore': {
+    POST: {
+      params: { uniqueModelId: UniqueModelId }
+      body: RestoreModelDto
+      response: Model
+    }
+  }
+
+  /**
    * Individual model endpoint (keyed by UniqueModelId "providerId::modelId").
    * Uses a greedy tail param so modelIds containing `/` are captured verbatim.
    * @example GET /models/openai::gpt-5
@@ -246,9 +308,10 @@ export type ModelSchemas = {
       body: UpdateModelDto
       response: Model
     }
-    /** Delete a model */
+    /** Delete a model (or permanently remove a trashed model) */
     DELETE: {
       params: { uniqueModelId: UniqueModelId }
+      query: DeleteModelQuery
       response: void
     }
   }
@@ -265,6 +328,18 @@ export type ModelSchemas = {
       params: { providerId: string }
       body: ReconcileProviderModelsDto
       response: Model[]
+    }
+  }
+
+  '/model-sync-conflicts/:uniqueModelId*': {
+    GET: {
+      params: { uniqueModelId: UniqueModelId }
+      response: ModelSyncConflict | null
+    }
+    POST: {
+      params: { uniqueModelId: UniqueModelId }
+      body: ResolveModelSyncConflictDto
+      response: void
     }
   }
 

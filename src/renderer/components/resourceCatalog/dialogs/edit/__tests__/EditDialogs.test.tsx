@@ -659,11 +659,10 @@ beforeAll(() => {
 beforeEach(() => {
   promptProcessorMock.mockReset().mockImplementation(({ prompt }: { prompt: string }) => prompt)
   // IPC always answers with a promise.
-  ipcRequestMock
-    .mockReset()
-    .mockImplementation(async (route: string) =>
-      route === 'agent.system_prompt.preview' ? { blocks: [] } : { content: '' }
-    )
+  ipcRequestMock.mockReset().mockImplementation(async (route: string) => {
+    if (route === 'agent.sync.review' || route === 'assistant.sync.review') return null
+    return route === 'agent.system_prompt.preview' ? { blocks: [] } : { content: '' }
+  })
   installedSkillsState.current = {
     skills: [
       {
@@ -843,6 +842,184 @@ function createDeferred<T>() {
 }
 
 describe('edit dialogs', () => {
+  it('reviews conflicting generation parameters, reloads a superseded choice, and adopts settings without auto-saving again', async () => {
+    const user = userEvent.setup()
+    let version = 'a'.repeat(64)
+    const newer = 'b'.repeat(64)
+    let resolved = false
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'assistant.generation_sync.review') {
+        return resolved
+          ? null
+          : {
+              version,
+              local: { enableTemperature: false, temperature: 0.4 },
+              remote: { enableTemperature: true, temperature: version === newer ? 0.7 : 0.6 }
+            }
+      }
+      if (route === 'assistant.generation_sync.resolve') {
+        if (version !== newer) {
+          version = newer
+          throw new Error('Conflict advanced')
+        }
+        resolved = true
+        return { enableTemperature: true, temperature: 0.7 }
+      }
+      return null
+    })
+    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
+    const title = 'library.config.sync_review.generation_conflict'
+    await user.click(await screen.findByRole('button', { name: title }))
+    const review = screen.getByRole('dialog', { name: title })
+    expect(within(review).getByText('0.4')).toBeVisible()
+    expect(within(review).getByText('0.6')).toBeVisible()
+    const chooseRemote = within(review).getByRole('button', { name: 'settings.models.sync_conflict.use_remote' })
+    await user.click(chooseRemote)
+    const refresh = await within(review).findByRole('button', { name: 'common.refresh' })
+    expect(chooseRemote).toBeDisabled()
+    await user.click(refresh)
+    expect(within(review).getByText('0.7')).toBeVisible()
+    await user.click(chooseRemote)
+    expect(ipcRequestMock).toHaveBeenLastCalledWith('assistant.generation_sync.review', { assistantId: ASSISTANT.id })
+    expect(ipcRequestMock).toHaveBeenCalledWith('assistant.generation_sync.resolve', {
+      assistantId: ASSISTANT.id,
+      version: newer,
+      choice: 'remote'
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument())
+    expect(screen.getByRole('switch', { name: 'Temperature' })).toBeChecked()
+    expect(updateAssistantMock).not.toHaveBeenCalled()
+  })
+
+  it('uses the assistant review command and adopts the approved prompt without auto-saving it again', async () => {
+    const user = userEvent.setup()
+    const instructions = 'Prioritize accessible routes.'
+    let applied = false
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'assistant.sync.review') return applied ? null : { revision: 3, updatedAt: 10, instructions }
+      if (route === 'assistant.sync.apply') {
+        applied = true
+        return { instructions, model: ASSISTANT.modelId, modelName: ASSISTANT.modelName }
+      }
+      return null
+    })
+    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'library.config.sync_review.title' }))
+    const review = screen.getByRole('dialog', { name: 'library.config.sync_review.title' })
+    expect(within(review).getByText(instructions)).toBeVisible()
+    await user.click(within(review).getByRole('button', { name: 'library.config.sync_review.apply' }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('assistant.sync.apply', {
+      assistantId: ASSISTANT.id,
+      version: { revision: 3, updatedAt: 10 },
+      changes: { instructions }
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'library.config.sync_review.title' })).not.toBeInTheDocument()
+    )
+    await openSubPage(user, 'System Prompt')
+    expect(screen.getByLabelText('Prompt editor')).toHaveValue(instructions)
+    expect(updateAssistantMock).not.toHaveBeenCalled()
+  })
+
+  it('compares both assistant definitions sharing an ID without applying either one', async () => {
+    const user = userEvent.setup()
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route !== 'assistant.sync.review') return null
+      return {
+        revision: 3,
+        updatedAt: 10,
+        identityConflict: {
+          local: { name: 'Private planner', instructions: 'Private instructions' },
+          remote: { name: 'Shared planner', instructions: 'Shared instructions' }
+        }
+      }
+    })
+    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'library.config.sync_review.title' }))
+    const title = 'library.config.sync_review.identity_conflict'
+    const dialog = within(screen.getByRole('dialog', { name: title }))
+    expect(dialog.getByText('Private instructions')).toBeVisible()
+    expect(dialog.getByText('Shared instructions')).toBeVisible()
+    expect(dialog.queryByRole('button', { name: 'library.config.sync_review.apply' })).not.toBeInTheDocument()
+    await user.click(dialog.getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument())
+    expect(ipcRequestMock).not.toHaveBeenCalledWith('assistant.sync.apply', expect.anything())
+    expect(updateAssistantMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps both synced definitions only after confirmation in the conflict dialog', async () => {
+    const user = userEvent.setup()
+    const token = 'a'.repeat(64)
+    const route = 'preference_sync.definition_conflict.keep_both'
+    let confirmed = false
+    ipcRequestMock.mockImplementation(async (request: string) => {
+      if (request === route) {
+        confirmed = true
+        return { localId: '779d99c8-81bf-4873-b0ee-458a03bf9a8b' }
+      }
+      if (request !== 'assistant.sync.review' || confirmed) return null
+      return {
+        revision: 3,
+        updatedAt: 10,
+        identityConflict: {
+          local: { name: 'Private planner', instructions: 'Private instructions' },
+          remote: { name: 'Shared planner', instructions: 'Shared instructions' },
+          keepBothToken: token
+        }
+      }
+    })
+    render(<AssistantEditDialog open resource={ASSISTANT} onOpenChange={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'library.config.sync_review.title' }))
+    const title = 'library.config.sync_review.identity_conflict'
+    const dialog = within(screen.getByRole('dialog', { name: title }))
+    expect(dialog.getByText('Private instructions')).toBeVisible()
+    expect(dialog.getByText('Shared instructions')).toBeVisible()
+    expect(ipcRequestMock).not.toHaveBeenCalledWith(route, expect.anything())
+    await user.click(dialog.getByRole('button', { name: 'settings.prompts.conflict.keep_both' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: title })).not.toBeInTheDocument())
+    expect(ipcRequestMock).toHaveBeenCalledWith(route, { kind: 'assistant', id: ASSISTANT.id, token })
+    expect(updateAssistantMock).not.toHaveBeenCalled()
+  })
+
+  it('previews synced agent instructions before applying them and skips a model that is unavailable locally', async () => {
+    const user = userEvent.setup()
+    const instructions = 'Prefer rail travel.'
+    const model = 'test-provider::rail-model'
+    let applied = false
+    ipcRequestMock.mockImplementation(async (route: string) => {
+      if (route === 'agent.sync.review') {
+        return applied ? null : { revision: 2, updatedAt: 5, instructions, model: { id: model, available: false } }
+      }
+      if (route === 'agent.sync.apply') {
+        applied = true
+        return { ...AGENT, instructions }
+      }
+      return { blocks: [] }
+    })
+    render(<AgentEditDialog open resource={AGENT} onOpenChange={vi.fn()} />)
+    await user.click(await screen.findByRole('button', { name: 'library.config.sync_review.title' }))
+    const review = screen.getByRole('dialog', { name: 'library.config.sync_review.title' })
+    expect(within(review).getByText(instructions)).toBeVisible()
+    expect(within(review).getByText(model)).toBeVisible()
+    expect(within(review).getByText('library.config.sync_review.model_unavailable')).toBeVisible()
+    expect(ipcRequestMock.mock.calls.some(([route]) => route === 'agent.sync.apply')).toBe(false)
+    await user.click(within(review).getByRole('button', { name: 'library.config.sync_review.apply' }))
+    expect(ipcRequestMock).toHaveBeenCalledWith('agent.sync.apply', {
+      agentId: AGENT.id,
+      version: { revision: 2, updatedAt: 5 },
+      changes: { instructions }
+    })
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: 'library.config.sync_review.title' })).not.toBeInTheDocument()
+    )
+    await openSubPage(user, 'System Prompt')
+    await user.click(screen.getByRole('button', { name: 'library.config.agent.prompt.block.instructions' }))
+    expect(screen.getByRole('textbox', { name: 'library.config.agent.prompt.instructions_label' })).toHaveValue(
+      instructions
+    )
+    expect(updateAgentMock).not.toHaveBeenCalled()
+  })
+
   it.each(['agent', 'assistant'] as const)(
     'waits for a pending %s save before navigating to settings',
     async (type) => {

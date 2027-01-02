@@ -62,7 +62,9 @@ export function CodeStyleProvider({ children }: PropsWithChildren) {
     const selected = theme === ThemeMode.light ? codeEditorThemeLight : codeEditorThemeDark
     let cancelled = false
     const loading =
-      !selected || selected === 'auto' ? getCherryCmTheme(theme !== ThemeMode.light) : getCmThemeByName(selected)
+      !selected || selected === 'auto'
+        ? getCherryCmTheme(theme !== ThemeMode.light)
+        : getCmThemeByName(selected, theme === ThemeMode.light ? 'light' : 'dark')
     void loading.then((resolved) => {
       if (!cancelled) setActiveCmTheme(resolved)
     })

@@ -96,9 +96,13 @@ const CASCADE_SPECS = {
       const { modelUniqueIds } = seedCustomProviderAndModels(['target-model', 'sibling-model'])
       return { targetId: modelUniqueIds[0], siblingId: modelUniqueIds[1] }
     },
-    permanentDelete(id) {
+    softDelete(id) {
       const [providerId, modelId] = id.split('::')
       modelService.delete(providerId, modelId)
+    },
+    permanentDelete(id) {
+      const [providerId, modelId] = id.split('::')
+      modelService.delete(providerId, modelId, { permanent: true })
     }
   },
   agent: {
@@ -239,6 +243,11 @@ describe('PluginStorageService permanent-delete cascade across all EntityType ow
     pluginStorageService.setEntity(PLUGIN_ID, 'model', modelUniqueIds[0], 'meta', 'cfg', { enabled: true })
 
     providerService.delete(providerId)
+    expect(pluginStorageService.getEntity(PLUGIN_ID, 'model', modelUniqueIds[0], 'meta', 'cfg')?.value).toEqual({
+      enabled: true
+    })
+
+    providerService.delete(providerId, { permanent: true })
     expect(pluginStorageService.getEntity(PLUGIN_ID, 'model', modelUniqueIds[0], 'meta', 'cfg')).toBeUndefined()
   })
 

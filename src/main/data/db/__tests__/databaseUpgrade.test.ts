@@ -9,6 +9,48 @@ import { describe, expect, it } from 'vitest'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { hasPendingDatabaseUpgrade, readDatabaseUpgradeSnapshot, runDatabaseUpgrade } from '../databaseUpgrade'
+import { runMigrations } from '../runMigrations'
+
+describe('database migration compatibility', () => {
+  const dbh = setupTestDatabase({ wal: true })
+
+  it('preserves rows and migration history when the profile contains a divergent release migration', () => {
+    const { db, sqlite } = dbh
+    const folder = mkdtempSync(join(tmpdir(), 'divergent-upgrade-'))
+    try {
+      cpSync(resolveMigrationsPath(), folder, { recursive: true })
+      const journalPath = join(folder, 'meta/_journal.json')
+      const journal = JSON.parse(readFileSync(journalPath, 'utf8'))
+      const tip = journal.entries.at(-1)
+      const entry = { ...tip, idx: tip.idx + 1, tag: 'release_fork', when: tip.when + 1 }
+      journal.entries.push(entry)
+      writeFileSync(journalPath, JSON.stringify(journal))
+      writeFileSync(
+        join(folder, 'release_fork.sql'),
+        `INSERT INTO preference (scope, key, value, created_at, updated_at)
+          VALUES ('default', 'ui.theme_mode', '"dark"', 1, 1)`
+      )
+      runMigrations(db, folder)
+      const before = sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all()
+
+      entry.tag = 'candidate_extension'
+      entry.when += 1
+      writeFileSync(journalPath, JSON.stringify(journal))
+      writeFileSync(
+        join(folder, 'candidate_extension.sql'),
+        `UPDATE preference SET value = '"light"' WHERE key = 'ui.theme_mode'`
+      )
+
+      expect(() => runMigrations(db, folder)).toThrow(/incompatible migration history/)
+      expect(sqlite.prepare('SELECT hash, created_at FROM __drizzle_migrations ORDER BY created_at').all()).toEqual(
+        before
+      )
+      expect(readDatabaseUpgradeSnapshot(sqlite, ['ui.theme_mode'])['ui.theme_mode']).toBe('dark')
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+})
 
 describe('database upgrade at startup', () => {
   const dbh = setupTestDatabase({ wal: true })
