@@ -169,10 +169,12 @@ describe('cherry-events inverted SEP-3415 registry & provider integration', () =
     const watchDir = await realpath(await mkdtemp(path.join(tmpdir(), 'cherry-mcp-watch-')))
     cleanups.push(() => rm(watchDir, { recursive: true, force: true }))
 
+    const acquire = vi.spyOn(fileService, 'acquire')
     const watch = await connection.subscribeEvents({ name: 'workspace.file_changed', arguments: { path: watchDir } })
+    const result = acquire.mock.results[0]
+    if (result?.type !== 'return') throw new Error('Expected the subscription to acquire a directory watcher')
+    await result.value.ready
 
-    // Give watcherWorker time to boot before writing once so awaitWriteFinish is not starved.
-    await new Promise((resolve) => setTimeout(resolve, 400))
     const targetFile = path.join(watchDir, 'signal.txt')
     await writeFile(targetFile, 'hello-1')
 

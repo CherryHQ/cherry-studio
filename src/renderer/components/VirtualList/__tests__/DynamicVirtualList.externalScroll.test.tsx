@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useRef, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +35,7 @@ function Page() {
 
 describe('DynamicVirtualList with a parent viewport', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     headerHeight = 120
     resizeCallbacks.clear()
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(200)
@@ -75,6 +76,10 @@ describe('DynamicVirtualList with a parent viewport', () => {
   })
 
   afterEach(() => {
+    cleanup()
+    // The scroll-end debounce can outlive unmount.
+    vi.clearAllTimers()
+    vi.useRealTimers()
     if (originalScrollTo) Object.defineProperty(HTMLElement.prototype, 'scrollTo', originalScrollTo)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
     vi.restoreAllMocks()
@@ -96,7 +101,7 @@ describe('DynamicVirtualList with a parent viewport', () => {
   })
 
   it('keeps model navigation aligned after preceding settings change height', async () => {
-    const user = userEvent.setup()
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
     render(<Page />)
     headerHeight = 300
     await act(async () => {
