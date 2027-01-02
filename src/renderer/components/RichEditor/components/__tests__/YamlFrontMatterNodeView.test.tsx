@@ -95,7 +95,7 @@ describe('YamlFrontMatterNodeView property actions', () => {
   })
 
   it('deletes a property through the menu item', () => {
-    const { updateAttributes } = renderNodeView('title: Hello\ncount: 3\n---')
+    const { updateAttributes } = renderNodeView('title: Hello\ncount: 3 # keep\n---')
 
     const del = mocks.popupMenus[0].contributions.find((item) => 'id' in item && item.id === 'delete')
     expect(del && 'run' in del).toBe(true)
@@ -104,6 +104,6 @@ describe('YamlFrontMatterNodeView property actions', () => {
     expect(updateAttributes).toHaveBeenCalledTimes(1)
     const next = updateAttributes.mock.calls[0][0].content as string
     expect(next).not.toContain('title')
-    expect(next).toContain('count')
+    expect(next).toContain('count: 3 # keep')
   })
 })
