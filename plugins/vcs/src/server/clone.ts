@@ -129,7 +129,8 @@ function isAbortLikeError(error: unknown, signal?: AbortSignal): boolean {
 }
 
 export function normalizeCloneDirKey(targetDir: string): string {
-  return path.resolve(targetDir).toLowerCase()
+  const key = path.resolve(targetDir)
+  return process.platform === 'linux' ? key : key.toLowerCase()
 }
 
 export function getCloneLockPath(targetDir: string): string {
