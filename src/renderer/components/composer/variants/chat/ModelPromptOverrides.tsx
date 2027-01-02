@@ -20,7 +20,9 @@ export function ModelPromptOverrides({
   const { t } = useTranslation()
   const id = useId()
   return (
-    <details className="mx-3 mb-2 rounded-md border border-border bg-background p-2 text-sm">
+    // pointer-events-auto: the composer dock stack above is click-through, so the editor
+    // has to restore pointer input for itself or every click passes through it.
+    <details className="pointer-events-auto mx-3 mb-2 rounded-md border border-border bg-background p-2 text-sm">
       <summary className="cursor-pointer text-muted-foreground">{t('chat.model_prompt.title')}</summary>
       <p className="my-2 text-xs text-muted-foreground">{t('chat.model_prompt.hint')}</p>
       <ScrollArea className="max-h-72" contentProps={{ className: 'space-y-3' }}>

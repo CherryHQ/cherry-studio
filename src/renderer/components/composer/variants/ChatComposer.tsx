@@ -255,10 +255,8 @@ export interface ChatComposerProps {
 interface InputHistoryToolSnapshot {
   files: ComposerAttachment[]
   mentionedModels: Model[]
-  mentionedModelSelectorValue: Model[]
-  mentionedModelMultiSelectMode: boolean
+  /** Per-model prompt overrides survive a history-preview round trip. */
   modelPrompts?: ModelPromptPair[]
-  mentionedModelSelectionWasPending: boolean
   selectedKnowledgeBases: KnowledgeBase[]
 }
 
@@ -683,6 +681,7 @@ const ChatComposerInner = ({
           inputHistoryToolsRef.current ??= {
             files: filesRef.current,
             mentionedModels: mentionedModelsRef.current,
+            modelPrompts: modelPromptsRef.current,
             selectedKnowledgeBases: selectedKnowledgeBasesRef.current
           }
         setFiles([])
@@ -695,6 +694,7 @@ const ChatComposerInner = ({
       if (!savedTools) return
       setFiles(savedTools.files)
       setMentionedModels(savedTools.mentionedModels)
+      setModelPrompts(savedTools.modelPrompts ?? [])
       setSelectedKnowledgeBases(savedTools.selectedKnowledgeBases)
     },
     [
