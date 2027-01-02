@@ -8,7 +8,7 @@
  * very short delays.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BaseService } from '@main/core/lifecycle/BaseService'
 import { SchedulerService } from '@main/core/scheduler/SchedulerService'
@@ -142,6 +142,53 @@ describe('once trigger', () => {
     })
     await tick(10)
     expect(fired).toBe(true)
+  })
+})
+
+describe('far-future once trigger', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-24T12:02:00Z'))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('accepts a one-time task for the end of the following month', () => {
+    expect(() => scheduler.validateTrigger({ kind: 'once', at: Date.parse('2027-01-30T16:00:00Z') })).not.toThrow()
+  })
+
+  it('waits through multiple timer limits and fires exactly once at the requested date', async () => {
+    const at = Date.now() + 60 * 24 * 60 * 60 * 1000
+    let fires = 0
+    scheduler.registerSchedule('far-future', { kind: 'once', at }, () => {
+      fires++
+    })
+
+    await vi.advanceTimersByTimeAsync(at - Date.now() - 1)
+    expect(fires).toBe(0)
+    expect(scheduler.getNextRun('far-future')?.getTime()).toBe(at)
+
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fires).toBe(1)
+    expect(scheduler.has('far-future')).toBe(false)
+    await vi.advanceTimersByTimeAsync(24 * 60 * 60 * 1000)
+    expect(fires).toBe(1)
+  })
+
+  it('can cancel a far-future task after an intermediate timer wakes', async () => {
+    let fires = 0
+    scheduler.registerSchedule('cancel-future', { kind: 'once', at: Date.now() + 60 * 24 * 60 * 60 * 1000 }, () => {
+      fires++
+    })
+
+    await vi.advanceTimersByTimeAsync(30 * 24 * 60 * 60 * 1000)
+    scheduler.unregister('cancel-future')
+    await vi.advanceTimersByTimeAsync(40 * 24 * 60 * 60 * 1000)
+
+    expect(fires).toBe(0)
+    expect(scheduler.getNextRun('cancel-future')).toBeNull()
   })
 })
 

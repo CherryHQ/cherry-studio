@@ -725,17 +725,26 @@ describe('JobManager schedule control APIs', () => {
       ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
     })
 
-    it('registerJobScheduleTx rejects a once trigger beyond the setTimeout delay limit', () => {
-      expect(() =>
-        dbh.db.transaction((tx) =>
-          jobManager.registerJobScheduleTx(tx, {
-            ...baseInput,
-            name: 'once-overflow',
-            trigger: { kind: 'once', at: Date.now() + 2 ** 31 + 60_000 }
-          })
-        )
-      ).toThrow(JOB_ERROR_CODES.SCHEDULE_TRIGGER_INVALID)
-      expect(jobScheduleService.listAll({ type: DUMMY_TYPE })).toHaveLength(0)
+    it('persists and re-arms a one-time task beyond the native timer delay limit', () => {
+      const at = Date.now() + 60 * 24 * 60 * 60 * 1000
+      const schedule = dbh.db.transaction((tx) =>
+        jobManager.registerJobScheduleTx(tx, {
+          ...baseInput,
+          name: 'far-future-once',
+          trigger: { kind: 'once', at }
+        })
+      )
+      jobManager.syncJobScheduleTimerById(schedule.id)
+
+      expect(jobScheduleService.getById(schedule.id)).toMatchObject({
+        trigger: { kind: 'once', at },
+        nextRun: new Date(at).toISOString()
+      })
+      scheduler.unregister(`schedule:${schedule.id}`)
+      jobManager.syncJobScheduleTimerById(schedule.id)
+
+      expect(scheduler.getNextRun(`schedule:${schedule.id}`)?.getTime()).toBe(at)
+      expect(jobService.list({ scheduleId: schedule.id })).toHaveLength(0)
     })
 
     it('updateJobScheduleTx rejects an invalid trigger and leaves row, subscriptions and timer untouched', () => {
