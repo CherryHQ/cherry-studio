@@ -695,4 +695,101 @@ describe('Pi goal verifier budget', () => {
     ).rejects.toThrow(/exceeds model context budget/)
     expect(calls).toBe(0)
   })
+
+  function verifyWith(host: Awaited<ReturnType<typeof createVerifierHost>>['host']) {
+    return host.verifier.verify(
+      { thread: root, objective: 'Ship the change', claim: { evidence: 'tests passed' }, context: [] },
+      new AbortController().signal
+    )
+  }
+
+  it('finds the verdict after an earlier non-JSON brace span', async () => {
+    const { host } = await createVerifierHost(() =>
+      assistantReply('Preamble {not json} and then {"verdict":"not_met","reason":"missing evidence"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'missing evidence' })
+  })
+
+  it('parses a verdict wrapped in a markdown fence and prose', async () => {
+    const { host } = await createVerifierHost(() =>
+      assistantReply('Here is my verdict:\n```json\n{"verdict":"met","reason":"tests passed"}\n```')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'tests passed' })
+  })
+
+  it('does not read a verdict from the thinking block alone; it retries for a text verdict', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1
+        ? assistantReply([
+            { type: 'thinking', thinking: 'Checks passed: {"verdict":"met","reason":"all good"}' },
+            { type: 'text', text: '' }
+          ])
+        : assistantReply('{"verdict":"met","reason":"all good"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'all good' })
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('treats disagreeing verdict objects as no verdict and retries', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1
+        ? assistantReply(
+            '{"verdict":"not_met","reason":"Integration tests failed."} The unsupported claim was {"verdict":"met","reason":"All tests passed."}'
+          )
+        : assistantReply('{"verdict":"not_met","reason":"integration tests failed"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration tests failed' })
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('treats a scan cut short by the start budget as no verdict and retries', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1
+        ? assistantReply(
+            '{"verdict":"met","reason":"Passed"}' +
+              ' {}'.repeat(63) +
+              ' Correction: {"verdict":"not_met","reason":"Failed"}'
+          )
+        : assistantReply('{"verdict":"not_met","reason":"failed"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'failed' })
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('does not let a thinking-block verdict override an explicit rejection in the text', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1
+        ? assistantReply([
+            {
+              type: 'thinking',
+              thinking: 'I considered {"verdict":"met","reason":"checks passed"}, but an integration test is missing.'
+            },
+            { type: 'text', text: 'The objective is not met because the integration test is missing.' }
+          ])
+        : assistantReply('{"verdict":"not_met","reason":"integration test missing"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'not_met', reason: 'integration test missing' })
+    expect(script.calls).toHaveLength(2)
+  })
+
+  it('retries once when the reply has no JSON and returns the retry verdict', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1
+        ? assistantReply('prologue with no braces at all')
+        : assistantReply('{"verdict":"met","reason":"checked"}')
+    )
+    expect(await verifyWith(host)).toEqual({ verdict: 'met', reason: 'checked' })
+    expect(script.calls).toHaveLength(2)
+    const retryRequest = JSON.stringify(script.calls[1].messages)
+    expect(retryRequest).toContain('[previous reply was not valid JSON]')
+    expect(retryRequest).toContain('prologue with no braces at all')
+  })
+
+  it('fails with the reply excerpt when both attempts have no JSON', async () => {
+    const { host, script } = await createVerifierHost((_call, index) =>
+      index === 1 ? assistantReply('first non-json') : assistantReply('second non-json')
+    )
+    await expect(verifyWith(host)).rejects.toThrow(/not a JSON verdict/i)
+    expect(script.calls).toHaveLength(2)
+  })
 })
