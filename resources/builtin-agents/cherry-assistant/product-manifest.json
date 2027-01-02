@@ -998,8 +998,8 @@
     }
   ],
   "providers": {
-    "version": "7dc81364b9218131",
-    "count": 71,
+    "version": "70cb9b2a491a2701",
+    "count": 72,
     "entries": [
       {
         "id": "cherryin",
@@ -1200,6 +1200,10 @@
       {
         "id": "nvidia",
         "name": "nvidia"
+      },
+      {
+        "id": "ionet",
+        "name": "IO Intelligence"
       },
       {
         "id": "grok",
