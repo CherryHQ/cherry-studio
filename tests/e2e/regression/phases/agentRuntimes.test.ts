@@ -33,6 +33,7 @@ import { agentPreviewPanel } from '../scenarios/agentPreviewPanel'
 import { agentPromptPrediction } from '../scenarios/agentPromptPrediction'
 import { agentRuntimeMessages } from '../scenarios/agentRuntimeMessages'
 import { agentScheduledTaskConversation } from '../scenarios/agentScheduledTaskConversation'
+import { agentSessionArchiveReplacement } from '../scenarios/agentSessionArchiveReplacement'
 import { agentSessionList } from '../scenarios/agentSessionList'
 import { agentStatusPanel } from '../scenarios/agentStatusPanel'
 import { agentStopTaskCleanup } from '../scenarios/agentStopTaskCleanup'
@@ -53,6 +54,7 @@ import { scheduledRunDayGrouping } from '../scenarios/scheduledRunDayGrouping'
 import { scheduledRunInPlaceOpen } from '../scenarios/scheduledRunInPlaceOpen'
 import { scheduledRunProcessTaskNameTooltip } from '../scenarios/scheduledRunProcessTaskNameTooltip'
 import { scheduledTaskBoundConversation } from '../scenarios/scheduledTaskBoundConversation'
+import { scheduledTaskIntervalPrecision } from '../scenarios/scheduledTaskIntervalPrecision'
 import { scheduledTasks } from '../scenarios/scheduledTasks'
 import { workspaceLifecycle } from '../scenarios/workspaceLifecycle'
 
@@ -280,4 +282,14 @@ test(...caseDefinition('MP-222'), async ({ app, mainWindow: page }, testInfo) =>
 test(...caseDefinition('MP-233'), async ({ app, mainWindow: page }, testInfo) => {
   test.setTimeout(12 * 60_000)
   await agentKnowledgeWriteDestinations(app, page, testInfo)
+})
+
+test(...caseDefinition('MP-242'), async ({ app, mainWindow }, testInfo) => {
+  test.setTimeout(5 * 60_000)
+  await scheduledTaskIntervalPrecision(app, mainWindow, testInfo)
+})
+
+test(...caseDefinition('MP-243'), async ({ app, mainWindow: page }, testInfo) => {
+  test.setTimeout(8 * 60_000)
+  await agentSessionArchiveReplacement(app, page, testInfo)
 })

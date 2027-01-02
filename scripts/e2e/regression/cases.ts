@@ -1299,6 +1299,46 @@ export const REGRESSION_CASES = [
     tasks: ['settings', 'daily-0101', 'daily-20270101'],
     phase: 'settings',
     capabilities: []
+  },
+  {
+    id: 'MP-239',
+    title:
+      'Markdown export with standardized or excluded citations keeps fenced code blocks nested in list items verbatim and four-space indented code indented, processes the list-item citations and keeps nested list indentation',
+    tasks: ['chat-core', 'daily-0102', 'daily-20270102'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-240',
+    title:
+      'Markdown export of a topic with several cited answers standardizes each answer with message-scoped footnote labels so the footnotes of one answer neither override nor borrow the other answer, while a single-answer export keeps its plain footnote label',
+    tasks: ['chat-core', 'daily-0102', 'daily-20270102'],
+    phase: 'chatCore',
+    capabilities: []
+  },
+  {
+    id: 'MP-242',
+    title:
+      'Scheduled task editor shows a saved sub-minute Custom interval with its exact minutes (1.5 for 90000 ms, 1.99998 for 119999 ms) instead of 2, keeps the stored interval when saved unchanged, and saves 120000 ms once the value is changed to 2',
+    tasks: ['agents', 'scheduled-tasks', 'daily-0102', 'daily-20270102'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-243',
+    title:
+      "Archiving or permanently deleting the active Agent task selects the same Agent's neighbouring task in Agent and Time groupings instead of another Agent's latest task, which takes over only once the Agent has no task left",
+    tasks: ['agents', 'daily-0102', 'daily-20270102'],
+    phase: 'agentRuntimes',
+    capabilities: []
+  },
+  {
+    id: 'MP-241',
+    title:
+      'Editing and saving a nested code block in a chat reply (sh block inside a blockquote, code block indented inside a list item, four-space indented block) replaces only that block: the \\(a_i\\) formula delimiters, the - [x] Checked task and the blockquote > prefixes and list indent stay byte-for-byte, and the UI renders the new code with the rest of the message intact',
+    tasks: ['chat-core', 'daily-0102', 'daily-20270102'],
+    phase: 'chatCore',
+    capabilities: []
   }
 ] as const
 
