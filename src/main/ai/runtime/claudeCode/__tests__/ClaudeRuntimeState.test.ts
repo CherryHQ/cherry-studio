@@ -96,6 +96,59 @@ describe('Claude product control mapping', () => {
     })
   })
 
+  it('maps the SDK run id onto task event data and omits it when absent', () => {
+    expect(
+      toAgentRuntimeEvent({
+        type: 'background-task-event',
+        data: {
+          status: 'in_progress',
+          message: {
+            ...identity,
+            type: 'system',
+            subtype: 'task_started',
+            task_id: 'child',
+            run_id: 'run-2',
+            tool_use_id: 'continue',
+            description: 'Resumed',
+            task_type: 'local_agent'
+          }
+        }
+      })
+    ).toMatchObject({
+      type: 'background-task-event',
+      data: {
+        event: 'started',
+        taskId: 'child',
+        toolUseId: 'continue',
+        runId: 'run-2',
+        status: 'in_progress'
+      }
+    })
+
+    const withoutRun = toAgentRuntimeEvent({
+      type: 'background-task-event',
+      data: {
+        message: {
+          ...identity,
+          type: 'system',
+          subtype: 'task_updated',
+          task_id: 'child',
+          patch: { description: 'Updated title', is_backgrounded: false }
+        }
+      }
+    })
+    expect(withoutRun).toEqual({
+      type: 'background-task-event',
+      data: {
+        event: 'updated',
+        taskId: 'child',
+        title: 'Updated title',
+        description: 'Updated title',
+        isBackgrounded: false
+      }
+    })
+  })
+
   it('uses the task summary as its title while retaining current activity and measured usage', () => {
     expect(
       toAgentRuntimeEvent({

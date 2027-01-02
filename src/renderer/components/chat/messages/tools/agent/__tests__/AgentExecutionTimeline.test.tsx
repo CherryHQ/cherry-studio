@@ -378,6 +378,58 @@ it('resolves subagent link targets across messages via SubagentLinkContext', () 
   expect(screen.getByTestId('resolved-link')).toHaveTextContent('spawn-cross:Cross-message worker')
 })
 
+it('keeps the spawn link when a later resume call targets the same subagent', () => {
+  const spawnPart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'spawn-fg',
+    toolName: 'Agent',
+    state: 'output-available',
+    input: { description: 'Foreground worker' },
+    output: 'Done',
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: { kind: 'subagent', rawName: 'Agent', description: 'Foreground worker' }
+      }
+    }
+  }
+  const startedEvent: CherryMessagePart = {
+    type: 'data-agent-task-event',
+    data: { event: 'started', toolUseId: 'spawn-fg', taskId: 'worker-fg', title: 'Foreground worker' }
+  }
+  const resumePart: CherryMessagePart = {
+    type: 'dynamic-tool',
+    toolCallId: 'resume-fg',
+    toolName: 'Agent',
+    state: 'output-available',
+    input: { resume: 'worker-fg', prompt: 'Continue' },
+    output: 'Continued',
+    callProviderMetadata: {
+      cherry: {
+        canonicalTool: { kind: 'subagent', rawName: 'Agent', sessionId: 'worker-fg' }
+      }
+    }
+  }
+
+  function LinkProbe() {
+    const link = useSubagentLink('worker-fg')
+    return <span data-testid="resolved-resume-link">{link ? `${link.toolCallId}:${link.title ?? ''}` : 'none'}</span>
+  }
+
+  render(
+    <SubagentStatusProvider
+      messageIds={['msg-spawn', 'msg-event', 'msg-resume']}
+      rows={{
+        'msg-spawn': [spawnPart],
+        'msg-event': [startedEvent],
+        'msg-resume': [resumePart]
+      }}>
+      <LinkProbe />
+    </SubagentStatusProvider>
+  )
+
+  expect(screen.getByTestId('resolved-resume-link')).toHaveTextContent('spawn-fg:Foreground worker')
+})
+
 it('merges subagent_control wait and stop states into SubagentStatusContext', () => {
   const spawnWaitPart: CherryMessagePart = {
     type: 'dynamic-tool',
