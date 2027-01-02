@@ -100,6 +100,7 @@ import { meta as lmstudioMeta } from './lmstudio/meta'
 import { meta as longcatMeta } from './longcat/meta'
 import { meta as lovableMeta } from './lovable/meta'
 import { meta as macosMeta } from './macos/meta'
+import { meta as martllmMeta } from './martllm/meta'
 import { meta as mcpMeta } from './mcp/meta'
 import { meta as mcpsoMeta } from './mcpso/meta'
 import { meta as metaMeta } from './meta/meta'
@@ -281,6 +282,7 @@ export const PROVIDER_ICON_META_CATALOG = {
   longcat: longcatMeta,
   lovable: lovableMeta,
   macos: macosMeta,
+  martllm: martllmMeta,
   mcp: mcpMeta,
   mcpso: mcpsoMeta,
   meta: metaMeta,
