@@ -60,6 +60,12 @@ describe('getProviderDisplayName', () => {
     expect(getProviderDisplayName(provider)).toBe('My Local LLM')
   })
 
+  it('keeps the user-set name for a pre-existing custom row colliding with a later preset id (REGRESSION)', () => {
+    const provider = makeProvider({ id: 'modelrush', presetProviderId: undefined, name: 'My Rush' })
+
+    expect(getProviderDisplayName(provider)).toBe('My Rush')
+  })
+
   it('returns the localized label for built-in local model providers', () => {
     const localLlm = makeProvider({ id: 'local-llm', presetProviderId: 'local-llm', name: 'Local Models' })
     const localEmbedding = makeProvider({

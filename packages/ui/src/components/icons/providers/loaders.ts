@@ -113,6 +113,7 @@ export const PROVIDER_ICON_LOADERS = {
   'minimax-agent': () => import('./minimax-agent').then(({ MinimaxAgentIcon }) => MinimaxAgentIcon),
   mistral: () => import('./mistral').then(({ MistralIcon }) => MistralIcon),
   mixedbread: () => import('./mixedbread').then(({ MixedbreadIcon }) => MixedbreadIcon),
+  modelrush: () => import('./modelrush/modelrush').then(({ ModelrushIcon }) => ModelrushIcon),
   modelscope: () => import('./modelscope').then(({ ModelscopeIcon }) => ModelscopeIcon),
   monica: () => import('./monica').then(({ MonicaIcon }) => MonicaIcon),
   moonshot: () => import('./moonshot').then(({ MoonshotIcon }) => MoonshotIcon),

@@ -117,13 +117,16 @@ export function getProviderDisplayNameById(providerId: string): string {
 /**
  * Resolve a provider's user-facing name from its runtime metadata.
  * System providers use their canonical label; custom providers keep their user-set name.
+ * A pre-existing custom row that collides with a later preset id (e.g. `modelrush`
+ * created before the preset shipped) keeps its user name: only rows with persisted
+ * preset identity resolve to the preset label.
  */
-export function getProviderDisplayName(provider: Pick<Provider, 'id' | 'name'> | undefined): string {
+export function getProviderDisplayName(
+  provider: Pick<Provider, 'id' | 'name' | 'presetProviderId'> | undefined
+): string {
   if (!provider) return ''
-  const isCanonical =
-    isSystemProviderId(provider.id) ||
-    provider.id === LOCAL_EMBEDDING_PROVIDER_ID ||
-    provider.id === LOCAL_LLM_PROVIDER_ID
+  const isLocalBuiltIn = provider.id === LOCAL_EMBEDDING_PROVIDER_ID || provider.id === LOCAL_LLM_PROVIDER_ID
+  const isCanonical = isLocalBuiltIn || (isSystemProviderId(provider.id) && provider.presetProviderId != null)
   return isCanonical ? getProviderDisplayNameById(provider.id) : provider.name
 }
 

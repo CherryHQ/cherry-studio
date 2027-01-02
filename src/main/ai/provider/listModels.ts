@@ -83,6 +83,7 @@ import {
   OllamaTagsResponseSchema,
   OmlxModelStatusResponseSchema,
   OpenAIModelsResponseSchema,
+  ModelRushModelsResponseSchema,
   OVMSConfigResponseSchema,
   PoeModelsResponseSchema,
   TogetherModelsResponseSchema,
@@ -756,6 +757,29 @@ const tokenDanceFetcher: ModelFetcher = {
           })
         })
         .filter((model): model is Partial<Model> => Boolean(model))
+    )
+  }
+}
+
+const modelRushFetcher: ModelFetcher = {
+  match: (p) => p.presetProviderId === SystemProviderIds.modelrush,
+  fetch: async (provider, signal) => {
+    const response = await getFromApi({
+      url: `${formatApiHost(getBaseUrl(provider))}/models`,
+      headers: defaultHeaders(provider),
+      responseSchema: ModelRushModelsResponseSchema,
+      abortSignal: signal
+    })
+    warnSkippedOpenAIModelEntries(provider.id, response)
+
+    return listing(
+      dedup(response.data, (m) => m.id)
+        .filter((m) => {
+          if (m.gateway_status !== 'live') return false
+          if (!m.api_types?.includes('chat-completions')) return false
+          return true
+        })
+        .map((m) => toModel(m.id, provider, { name: m.name || m.id, ownedBy: m.owned_by }))
     )
   }
 }
@@ -1447,6 +1471,7 @@ const fetchers: ModelFetcher[] = [
   togetherFetcher,
   newApiFetcher,
   tokenDanceFetcher,
+  modelRushFetcher,
   openRouterFetcher,
   ppioFetcher,
   gatewayFetcher,
