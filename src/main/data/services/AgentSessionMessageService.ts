@@ -3896,7 +3896,7 @@ export class AgentSessionMessageService {
       ...(result.hasLocalSessionCost
         ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
         : []),
-      ...(result.hasLocalTurnUsage || result.hasUsageRecord
+      ...(result.hasLocalTurnUsage || result.hasUsageRecord || result.hasCompletedTurn
         ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
         : [])
     ])
@@ -4231,7 +4231,13 @@ export class AgentSessionMessageService {
     tx: DbOrTx,
     sessionId: string,
     messageId: string
-  ): { rowsAffected: number; hasLocalTurnUsage?: boolean; hasLocalSessionCost?: boolean; hasUsageRecord?: boolean } {
+  ): {
+    rowsAffected: number
+    hasLocalTurnUsage?: boolean
+    hasLocalSessionCost?: boolean
+    hasCompletedTurn?: boolean
+    hasUsageRecord?: boolean
+  } {
     const existing = tx
       .select({
         role: sessionMessagesTable.role,
@@ -4316,6 +4322,7 @@ export class AgentSessionMessageService {
       rowsAffected: result.changes,
       hasLocalTurnUsage: existing?.localTurnUsageType === 'object',
       hasLocalSessionCost: existing?.localSessionCostType === 'object',
+      hasCompletedTurn: existing?.role === 'assistant' && existing.status === 'success',
       hasUsageRecord
     }
   }
@@ -5153,7 +5160,10 @@ export class AgentSessionMessageService {
         ...(result.entity.data.localSessionCost
           ? [{ endpoint: '/agent-sessions/:sessionId/cost' as const, routeParams: { sessionId } }]
           : []),
-        ...(result.entity.data.localTurnUsage
+        // The stats projection counts completed turns and their tool steps, so a successful assistant
+        // message changes it even when it recorded no usage at all.
+        ...(result.entity.data.localTurnUsage ||
+        (result.entity.role === 'assistant' && result.entity.status === 'success')
           ? [{ endpoint: '/agent-sessions/:sessionId/stats' as const, routeParams: { sessionId } }]
           : []),
         ...agentSessionReadModelEffects(result.activityTimestamp !== null ? [sessionId] : [], 'projection'),

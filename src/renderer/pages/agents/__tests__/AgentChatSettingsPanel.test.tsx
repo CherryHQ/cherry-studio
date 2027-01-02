@@ -68,6 +68,7 @@ const currentTab = vi.hoisted(() => ({ id: undefined as string | undefined, acti
 const agentSessionRefreshMock = vi.hoisted(() => vi.fn())
 const citationsPanelModuleLoads = vi.hoisted(() => ({ value: 0 }))
 
+vi.mock('@renderer/services/voice', () => ({ autoReadService: { sync: vi.fn(), stop: vi.fn(), cancel: vi.fn() } }))
 const pluginStateListeners = vi.hoisted(() => new Set<(summary: unknown) => void>())
 
 // Tool-approval responses now go through ipcApi.request('ai.tool.respond_approval', …).
@@ -175,7 +176,10 @@ vi.mock('@renderer/data/hooks/useDataApi', () => ({
   useMutation: () => ({
     trigger: vi.fn(),
     isLoading: false
-  })
+  }),
+  // The session metrics bar reads its aggregate through the data API; these tests do not exercise it.
+  useQuery: () => ({ data: undefined, mutate: vi.fn() }),
+  useDataChange: () => undefined
 }))
 
 vi.mock('@renderer/hooks/agent/useAgent', () => ({
@@ -288,7 +292,7 @@ vi.mock('@renderer/hooks/useTopicStreamStatus', () => ({
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof ReactI18next>()),
-  useTranslation: () => ({ t: (key: string) => key })
+  useTranslation: () => ({ t: (key: string) => key, i18n: { resolvedLanguage: 'en' } })
 }))
 
 vi.mock('../components/AgentChatNavbar', () => ({
@@ -476,6 +480,11 @@ describe('AgentChat settings panel', () => {
       configurable: true,
       value: {}
     })
+  })
+
+  it('renders exactly one composer for an ordinary Agent session', () => {
+    renderAgentChat()
+    expect(screen.getAllByTestId('agent-composer')).toHaveLength(1)
   })
 
   it('keeps the agent control out of the minimal home toolbar when the sidebar collapses', () => {

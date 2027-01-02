@@ -93,6 +93,7 @@ import {
   useOptionalAgentRightPaneActions,
   useOptionalAgentWorkbench
 } from './components/AgentRightPane'
+import { AgentSessionMetricsBar } from './components/AgentSessionMetricsBar'
 import {
   getUserWorkspaceId,
   useWorkspaceEnvironmentBarData,
@@ -1089,6 +1090,14 @@ const AgentChatSessionCenter = ({
           sessionId={sessionId}
           streaming={runtime.isPending}
           onOpenToolFlow={rightPaneActions?.canOpenAgentToolFlow ? rightPaneActions.openAgentToolFlow : undefined}
+        />
+      )}
+      {!isMultiSelectMode && (
+        <AgentSessionMetricsBar
+          sessionId={sessionId}
+          messages={runtime.uiMessages}
+          partsByMessageId={runtime.partsByMessageId}
+          partial={runtime.hasOlder}
         />
       )}
       {checkingRestore ? (

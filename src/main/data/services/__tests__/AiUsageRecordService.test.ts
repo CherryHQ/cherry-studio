@@ -1302,9 +1302,25 @@ describe('AiUsageRecordService', () => {
       ])
       .run()
 
+    // Tool steps come from the persisted part rows the writer stores, not from the usage records, so a
+    // text part has to stay out of the count.
+    const insertPart = dbh.sqlite.prepare(
+      `INSERT INTO agent_session_message_part (id, message_id, session_id, seq, type, payload, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, '{}', 0, 0)`
+    )
+    insertPart.run('part-stats-tool-1', msg1, 'session-stats-1', 0, 'dynamic-tool')
+    insertPart.run('part-stats-tool-2', msg1, 'session-stats-1', 1, 'tool-result')
+    insertPart.run('part-stats-text-1', msg1, 'session-stats-1', 2, 'text')
+
     // Empty before any invocations in session-stats-2.
     expect(aiUsageRecordService.getAgentSessionStats('session-stats-2')).toMatchObject({
       invocationCount: 0,
+      turnCount: 1,
+      usageMessageCount: 1,
+      cacheCoveredMessageCount: 0,
+      cacheReadMeasurementCount: 0,
+      cacheWriteMeasurementCount: 0,
+      cacheCoverageComplete: false,
       cacheHitRate: null,
       tokensPerSecond: null,
       avgTimeFirstTokenMs: null,
@@ -1374,9 +1390,22 @@ describe('AiUsageRecordService', () => {
     // - cacheHitRate = 2400 / 3000 = 0.8
     // - TPS = (100 + 200) / ((2000 + 2000) / 1000) = 300 / 4 = 75
     // - avgTTFT = (400 + 200) / 2 = 300ms, latestTTFT = 200ms, ttftCount = 2
+    // The gateway turn is a completed turn but reports no cache breakdown of its own (its usage is
+    // normalized elsewhere), so the rate stays a sample for this session.
     const stats1 = aiUsageRecordService.getAgentSessionStats('session-stats-1')
     expect(stats1).toEqual({
       invocationCount: 3,
+      turnCount: 3,
+      toolStepCount: 2,
+      totalInputTokens: 3_000,
+      totalOutputTokens: 500,
+      inputMeasurementCount: 3,
+      outputMeasurementCount: 3,
+      usageMessageCount: 3,
+      cacheCoveredMessageCount: 2,
+      cacheReadMeasurementCount: 3,
+      cacheWriteMeasurementCount: 3,
+      cacheCoverageComplete: false,
       cacheHitRate: 0.8,
       cacheReadTokens: 2_400,
       cacheWriteTokens: 200,
@@ -1389,10 +1418,22 @@ describe('AiUsageRecordService', () => {
       ttftInvocationCount: 2
     })
 
-    // Session 2 keeps explicit 0% cache hit rate isolated from session 1.
+    // Session 2 keeps explicit 0% cache hit rate isolated from session 1, and its one completed turn
+    // reported a breakdown, so its rate is complete.
     const stats2 = aiUsageRecordService.getAgentSessionStats('session-stats-2')
     expect(stats2).toEqual({
       invocationCount: 1,
+      turnCount: 1,
+      toolStepCount: 0,
+      totalInputTokens: 500,
+      totalOutputTokens: 50,
+      inputMeasurementCount: 1,
+      outputMeasurementCount: 1,
+      usageMessageCount: 1,
+      cacheCoveredMessageCount: 1,
+      cacheReadMeasurementCount: 1,
+      cacheWriteMeasurementCount: 1,
+      cacheCoverageComplete: true,
       cacheHitRate: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
@@ -1404,6 +1445,106 @@ describe('AiUsageRecordService', () => {
       latestTimeFirstTokenMs: 1_000,
       ttftInvocationCount: 1
     })
+  })
+
+  it('counts recorded usage from a paused turn and an unreported cache bucket as incomplete', () => {
+    dbh.db
+      .insert(agentWorkspaceTable)
+      .values({ id: 'ws-stats-3', type: 'user', name: 'Paused Workspace', path: '/tmp/ws-stats-3', orderKey: 'a0' })
+      .run()
+    dbh.db
+      .insert(agentTable)
+      .values({
+        id: 'agent-stats-3',
+        type: 'pi-durable',
+        name: 'Paused Agent',
+        instructions: '',
+        model: null,
+        orderKey: 'a0'
+      })
+      .run()
+    dbh.db
+      .insert(agentSessionTable)
+      .values({
+        id: 'session-stats-3',
+        agentId: 'agent-stats-3',
+        name: 'Paused Session',
+        workspaceId: 'ws-stats-3',
+        orderKey: 'a0'
+      })
+      .run()
+
+    const root = '33333333-3333-4333-8333-333333333330'
+    const completed = '33333333-3333-4333-8333-333333333331'
+    const paused = '33333333-3333-4333-8333-333333333332'
+    const pausedLocal = '33333333-3333-4333-8333-333333333333'
+    dbh.db
+      .insert(agentSessionMessageTable)
+      .values([
+        { id: root, sessionId: 'session-stats-3', role: 'root', parentId: null, data: {}, status: 'success' },
+        { id: completed, sessionId: 'session-stats-3', role: 'assistant', parentId: root, data: {}, status: 'success' },
+        // A cancelled turn that still recorded its usage: it feeds the aggregates, so it has to count
+        // towards coverage as well.
+        {
+          id: paused,
+          sessionId: 'session-stats-3',
+          role: 'assistant',
+          parentId: completed,
+          data: {},
+          status: 'paused'
+        },
+        {
+          id: pausedLocal,
+          sessionId: 'session-stats-3',
+          role: 'assistant',
+          parentId: paused,
+          status: 'paused',
+          // A non-gateway local turn keeps its usage in the message, with no cache breakdown at all.
+          data: {
+            localTurnUsage: {
+              nativeSessionId: 'native-paused',
+              model: 'claude-sonnet',
+              reportedAt: 3_000,
+              correlation: 'unknown',
+              usage: { inputTokens: 9_000, outputTokens: 10, totalTokens: 9_010 }
+            }
+          }
+        }
+      ])
+      .run()
+
+    aiUsageRecordService.recordInvocations([
+      // The completed turn reports both buckets, a read-only shape like a Qwen response.
+      invocation({
+        requestId: 'paused-req-1',
+        context: context({ messageRef: { kind: 'agent-session', id: completed } }),
+        usage: {
+          inputTokens: 2_200,
+          outputTokens: 45,
+          totalTokens: 2_245,
+          noCacheTokens: 1_100,
+          cacheReadTokens: 1_100
+        },
+        completedAt: 1_000
+      }),
+      // The paused turn reports input with no cache breakdown at all.
+      invocation({
+        requestId: 'paused-req-2',
+        context: context({ messageRef: { kind: 'agent-session', id: paused } }),
+        usage: { inputTokens: 9_000, outputTokens: 10, totalTokens: 9_010 },
+        completedAt: 2_000
+      })
+    ])
+
+    const stats = aiUsageRecordService.getAgentSessionStats('session-stats-3')
+    expect(stats.turnCount).toBe(1)
+    // The completed turn, the paused turn with a usage record, and the paused local turn whose usage
+    // never touches ai_usage_record.
+    expect(stats.usageMessageCount).toBe(3)
+    expect(stats.cacheCoveredMessageCount).toBe(0)
+    expect(stats.cacheReadMeasurementCount).toBe(1)
+    expect(stats.cacheWriteMeasurementCount).toBe(0)
+    expect(stats.cacheCoverageComplete).toBe(false)
   })
 
   it('scopes getAgentSessionStats queries to session indexes without scanning all agent-session usage records', () => {
@@ -1426,8 +1567,11 @@ describe('AiUsageRecordService', () => {
       spy.mockRestore()
     }
 
-    expect(plans).toHaveLength(3)
-    const [providerPlan, latestTtftPlan, localPlan] = plans
+    // The session projection prepares six statements: provider usage, latest TTFT, non-gateway local
+    // turns, the two session-scoped counts (completed turns and their tool steps), and the per-turn
+    // cache coverage probe.
+    expect(plans).toHaveLength(6)
+    const [providerPlan, latestTtftPlan, localPlan, turnPlan, toolStepPlan, coveragePlan] = plans
 
     // Both provider queries must drive from agent_session_message (session_id=?) before probing ai_usage_record.
     for (const plan of [providerPlan, latestTtftPlan]) {
@@ -1446,6 +1590,19 @@ describe('AiUsageRecordService', () => {
       )
     ).toBe(true)
     expect(localPlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+
+    // Both counts are session-scoped too: a plan that walked every session's messages or parts would
+    // make the bar's cost scale with the whole database rather than with the open session.
+    for (const plan of [turnPlan, toolStepPlan]) {
+      expect(plan.some((detail) => detail.includes('session_id=?'))).toBe(true)
+      expect(plan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
+    }
+
+    // The coverage probe walks only this session's messages and reaches usage records by message.
+    expect(coveragePlan.some((detail) => detail.includes('agent_session_message_session_id_uniq (session_id=?)'))).toBe(
+      true
+    )
+    expect(coveragePlan.some((detail) => detail.startsWith('SCAN '))).toBe(false)
   })
 
   it('reconciles historical exclusive-input ACP localTurnUsage rows across session stats and usage queries', () => {

@@ -57,6 +57,7 @@ export interface PreferenceSchemas {
     'agent.session.position': PreferenceTypes.TopicTabPosition
     // target-key-definitions/complex/complex
     'agent.session.show': PreferenceTypes.AgentSessionShowConfig
+    'agent.session.show_metrics_bar': boolean
     // target-key-definitions/complex/complex
     'agent.session.sort': PreferenceTypes.ConversationListSort
     // target-key-definitions/complex/complex
@@ -852,6 +853,7 @@ export const DefaultPreferences: PreferenceSchemas = {
     'agent.session.panel_hidden_filters': ['scheduled'],
     'agent.session.position': 'left',
     'agent.session.show': { agentAvatar: true, time: false, project: false, model: false, slots: {  } },
+    'agent.session.show_metrics_bar': true,
     'agent.session.sort': { by: 'lastActivityAt', direction: 'desc' },
     'agent.skills.external_export.enabled': false,
     'agent.workbench.config': { order: ['files', 'changes', 'browser', 'terminal', 'trace'], pinnedIds: [], hiddenIds: [], dockPosition: 'right' },
