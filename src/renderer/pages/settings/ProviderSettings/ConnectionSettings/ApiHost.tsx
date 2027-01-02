@@ -51,6 +51,12 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'github-copilot-openai-compatible' ||
       provider.id === 'copilot' ||
       provider.presetProviderId === 'copilot')
+  // AiHubMix picks `/responses` or `/chat/completions` per model id, so no static preview is exact.
+  const isAihubmixGateway =
+    provider !== undefined &&
+    (provider.endpointConfigs?.[primaryEndpoint]?.adapterFamily === 'aihubmix' ||
+      provider.id === 'aihubmix' ||
+      provider.presetProviderId === 'aihubmix')
   // Same non-derivable adapter families the preview helper suppresses, plus
   // managed Cherry Cloud (its builder ignores the configured host). Mirrored
   // here so the render gate never passes a preview the helper would hide.
@@ -76,7 +82,8 @@ export default function ApiHost({ providerId, onRequestModelPullGuide }: ApiHost
     !isAzureOpenAIProvider(provider) &&
     !isVertexProvider(provider) &&
     !isGatewayAdapter &&
-    !isCopilotAdapter
+    !isCopilotAdapter &&
+    !isAihubmixGateway
   const hostPreview = useProviderHostPreview({
     provider,
     apiHost,

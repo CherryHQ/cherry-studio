@@ -252,6 +252,33 @@ describe('GitHub Copilot preview', () => {
   })
 })
 
+describe('AiHubMix per-model gateway preview', () => {
+  // Production picks `/responses` or `/chat/completions` per model id, so the
+  // static chat/completions preview would mislead; the helper suppresses it.
+  it('shows no preview for the AiHubMix provider (wire path is chosen per model)', () => {
+    const { hostPreview } = buildHostEndpointPreviews({
+      provider: {
+        id: 'aihubmix',
+        name: 'AiHubMix',
+        authType: 'api-key',
+        apiKeys: [],
+        reportsActualCost: false,
+        isEnabled: true,
+        settings: {},
+        endpointConfigs: {
+          [ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS]: { baseUrl: 'https://aihubmix.com/v1', adapterFamily: 'aihubmix' }
+        }
+      },
+      primaryEndpoint: ENDPOINT_TYPE.OPENAI_CHAT_COMPLETIONS,
+      apiHost: 'https://aihubmix.com/v1',
+      anthropicApiHost: '',
+      providerAnthropicHost: ''
+    })
+
+    expect(hostPreview).toBe('')
+  })
+})
+
 describe('OAuth CLI raw-base providers (Codex / Grok CLI)', () => {
   // Production (`buildCodexConfig`/`buildGrokCliConfig`) matches these
   // providers by id and posts to the raw configured host with no version
