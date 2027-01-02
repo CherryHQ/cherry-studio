@@ -2125,6 +2125,102 @@
       "providerId": "302ai"
     },
     {
+      "apiModelId": "DeepSeek-V4.1-Flash",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.008
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.32
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.31
+        }
+      },
+      "providerId": "aesoteric",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "default": "none",
+                "kind": "effort",
+                "values": ["none", "low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "none",
+                "kind": "effort",
+                "values": ["none", "low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "apiModelId": "DeepSeek-V4.1-Flash-1214-aeso",
+      "endpointTypes": ["openai-chat-completions", "anthropic-messages"],
+      "limits": {
+        "contextWindow": 1048576,
+        "maxOutputTokens": 1048576
+      },
+      "modelId": "deepseek-v4-1-flash",
+      "pricing": {
+        "cacheRead": {
+          "currency": "USD",
+          "perMillionTokens": 0.008
+        },
+        "input": {
+          "currency": "USD",
+          "perMillionTokens": 0.32
+        },
+        "output": {
+          "currency": "USD",
+          "perMillionTokens": 1.31
+        }
+      },
+      "providerId": "aesoteric",
+      "reasoningContracts": {
+        "anthropic-messages": {
+          "support": {
+            "controls": [
+              {
+                "default": "none",
+                "kind": "effort",
+                "values": ["none", "low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        },
+        "openai-chat-completions": {
+          "support": {
+            "controls": [
+              {
+                "default": "none",
+                "kind": "effort",
+                "values": ["none", "low", "medium", "high", "xhigh", "max"]
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
       "apiModelId": "doubao-seedream-4-0",
       "imageGeneration": {
         "modes": {
@@ -62297,5 +62393,5 @@
       "providerId": "zhipu"
     }
   ],
-  "version": "5a932dea2c506708"
+  "version": "7e7bc745c2135c6d"
 }
