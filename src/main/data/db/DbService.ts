@@ -14,7 +14,12 @@ import { logFailure } from '@main/core/logger/logFailure'
 import { classifyDatabaseFailure } from '@main/data/failureFacts'
 
 import { applyMigrations } from './applyMigrations'
-import { hasPendingDatabaseUpgrade, runDatabaseUpgrade } from './databaseUpgrade'
+import {
+  DatabaseVersionMismatchError,
+  hasNewerDatabase,
+  hasPendingDatabaseUpgrade,
+  runDatabaseUpgrade
+} from './databaseUpgrade'
 import { checkpointTruncateAssert } from './restore/checkpoint'
 import { snapshotTo } from './restore/snapshot'
 import { seeders } from './seeding/seederRegistry'
@@ -226,6 +231,13 @@ export class DbService extends BaseService {
   private async migrateDb(): Promise<void> {
     try {
       const migrationsFolder = application.getPath('app.database.migrations')
+      if (hasNewerDatabase(this.sqlite, migrationsFolder)) {
+        const latestApplied = this.sqlite
+          .prepare('SELECT max(created_at) FROM __drizzle_migrations')
+          .pluck()
+          .get() as number
+        throw new DatabaseVersionMismatchError(latestApplied)
+      }
       if (hasPendingDatabaseUpgrade(this.sqlite, migrationsFolder)) {
         const hold = application.preventQuit('Database upgrade')
         try {
