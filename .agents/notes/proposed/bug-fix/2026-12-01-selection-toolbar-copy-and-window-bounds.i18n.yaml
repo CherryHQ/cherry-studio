@@ -1,0 +1,5 @@
+# Bilingual-pair consistency record (docs/dev/i18n/README.md).
+# After editing either side, update its counterpart and re-record with:
+#   pnpm docs:check-pairing --write .agents/notes/proposed/bug-fix/2026-12-01-selection-toolbar-copy-and-window-bounds.md
+2026-12-01-selection-toolbar-copy-and-window-bounds.md: 8c6be8f879060e043a40edbafa9e7976192dcf4d
+2026-12-01-selection-toolbar-copy-and-window-bounds.zh.md: ba5413e423706a3ca5fe8adca94701d64598288f
