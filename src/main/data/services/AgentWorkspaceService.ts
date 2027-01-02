@@ -27,7 +27,8 @@ import {
   type AgentWorkspaceReferenceList,
   type AgentWorkspaceReferences,
   AgentWorkspaceTypeSchema,
-  type UpdateAgentWorkspaceDto
+  type UpdateAgentWorkspaceDto,
+  workspaceIconForDisplay
 } from '@shared/data/api/schemas/agentWorkspaces'
 
 type AgentWorkspaceLookupOptions = { includeSystem?: boolean }
@@ -43,7 +44,7 @@ export function rowToAgentWorkspace(row: AgentWorkspaceRow): AgentWorkspaceEntit
     id: row.id,
     name: row.name,
     path: row.path,
-    icon: row.icon ?? null,
+    icon: workspaceIconForDisplay(row.icon),
     type: AgentWorkspaceTypeSchema.parse(row.type),
     orderKey: row.orderKey,
     createdAt: timestampToISO(row.createdAt),
@@ -174,9 +175,12 @@ export class AgentWorkspaceService {
   }
 
   getById(id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceEntity {
-    const db = application.get('DbService').getDb()
-    const row = this.getRowByIdTx(db, id, options)
-    return rowToAgentWorkspace(row)
+    return rowToAgentWorkspace(this.getRowById(id, options))
+  }
+
+  /** Main-process storage reads only. Renderer responses must go through rowToAgentWorkspace. */
+  getRowById(id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceRow {
+    return this.getRowByIdTx(application.get('DbService').getDb(), id, options)
   }
 
   getByIdTx(tx: DbOrTx, id: string, options: AgentWorkspaceLookupOptions = {}): AgentWorkspaceEntity {
