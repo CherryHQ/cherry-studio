@@ -1,8 +1,10 @@
 import { extensionsNavGuide } from '@renderer/components/extensions/extensionsNavGuide'
 import type { SpotlightOnboardingGuide } from '@renderer/components/onboarding'
+import { promptsNavGuide } from '@renderer/components/prompts/promptsNavGuide'
 
 export const MAIN_WINDOW_ONBOARDING_GUIDES: readonly SpotlightOnboardingGuide[] = [
   extensionsNavGuide,
+  promptsNavGuide,
   {
     id: 'agent-project-overview',
     seenKey: 'ui.agent.project_overview_guide_seen',

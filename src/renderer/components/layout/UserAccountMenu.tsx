@@ -65,6 +65,7 @@ export function useAccountTrigger(mode: 'sidebar' | 'tabs') {
       asChild
       data-notification-anchor="left"
       data-navigation-account={mode}
+      data-onboarding-target="prompts-nav"
       aria-describedby={description ? descriptionId : undefined}>
       {trigger}
     </DropdownMenuTrigger>

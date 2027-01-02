@@ -5,7 +5,7 @@ import { Button, Popover, PopoverAnchor, PopoverContent } from '@cherrystudio/ui
 import { cn } from '@renderer/utils/style'
 
 import { measureVisibleRect, ONBOARDING_GUIDE_POPOVER_ATTR, sameRect } from './dom'
-import type { SpotlightGuidePlacement } from './types'
+import type { SpotlightGuidePlacementResolver } from './types'
 
 const DEFAULT_SIDE = 'bottom'
 const DEFAULT_ALIGN = 'start'
@@ -32,7 +32,8 @@ export interface SpotlightCoachmarkProps {
   description: string
   actionLabel: string
   onDismiss: () => void
-  placement?: SpotlightGuidePlacement
+  onAction?: () => void
+  placement?: SpotlightGuidePlacementResolver
   cutoutTestId?: string
 }
 
@@ -46,15 +47,18 @@ export function SpotlightCoachmark({
   description,
   actionLabel,
   onDismiss,
+  onAction,
   placement,
   cutoutTestId
 }: SpotlightCoachmarkProps) {
-  const side = placement?.side ?? DEFAULT_SIDE
-  const align = placement?.align ?? DEFAULT_ALIGN
-  const sideOffset = placement?.sideOffset ?? DEFAULT_SIDE_OFFSET
-  const cutoutPadding = placement?.cutoutPadding ?? DEFAULT_CUTOUT_PADDING
-  const cutoutRadiusClassName = placement?.cutoutRadiusClassName ?? DEFAULT_CUTOUT_RADIUS_CLASS
-  const alignOffset = align === 'start' ? -cutoutPadding : align === 'end' ? cutoutPadding : 0
+  const resolvedPlacement = typeof placement === 'function' ? placement(target) : placement
+  const side = resolvedPlacement?.side ?? DEFAULT_SIDE
+  const align = resolvedPlacement?.align ?? DEFAULT_ALIGN
+  const sideOffset = resolvedPlacement?.sideOffset ?? DEFAULT_SIDE_OFFSET
+  const cutoutPadding = resolvedPlacement?.cutoutPadding ?? DEFAULT_CUTOUT_PADDING
+  const cutoutRadiusClassName = resolvedPlacement?.cutoutRadiusClassName ?? DEFAULT_CUTOUT_RADIUS_CLASS
+  // Floating UI negates alignmentAxis for `end`, so `-cutoutPadding` aligns the card with the cutout edge for both `start` and `end`.
+  const alignOffset = align === 'start' || align === 'end' ? -cutoutPadding : 0
 
   const [rect, setRect] = useState<DOMRect | null>(() => measureVisibleRect(target))
 
@@ -63,9 +67,22 @@ export function SpotlightCoachmark({
     onDismissRef.current = onDismiss
   }, [onDismiss])
 
+  const onActionRef = useRef(onAction)
+  useEffect(() => {
+    onActionRef.current = onAction
+  }, [onAction])
+
   const handleDismiss = useCallback(() => {
     onDismissRef.current()
   }, [])
+
+  const triggeredActionGuideIdRef = useRef<string | null>(null)
+  const handleAction = useCallback(() => {
+    if (triggeredActionGuideIdRef.current === guideId) return
+    triggeredActionGuideIdRef.current = guideId
+    handleDismiss()
+    onActionRef.current?.()
+  }, [guideId, handleDismiss])
 
   // Keep cutout and popover bounds aligned with target layout and scroll changes.
   useLayoutEffect(() => {
@@ -149,7 +166,7 @@ export function SpotlightCoachmark({
             <div className="text-sm leading-5 font-semibold">{title}</div>
             <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p>
             <div className="mt-1.5 flex items-center justify-end">
-              <Button type="button" variant="emphasis" size="sm" onClick={handleDismiss}>
+              <Button type="button" variant="emphasis" size="sm" onClick={handleAction}>
                 {actionLabel}
               </Button>
             </div>

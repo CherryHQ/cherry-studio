@@ -655,6 +655,8 @@ export type RendererPersistCacheSchema = {
   'ui.cherry_cloud.subscribe_prompt_seen': boolean
   // Set once the one-time Extensions navigation Spotlight guide is dismissed or confirmed inapplicable.
   'ui.extensions.nav_guide_seen': boolean
+  // Set once the one-time Prompts navigation Spotlight guide is dismissed or confirmed inapplicable.
+  'ui.prompts.nav_guide_seen': boolean
   'ui.agent.project_overview_guide_seen': boolean
   // Paid plan models last seen while signed in; the plans API needs a session, and the model picker
   // keeps offering them as locked rows after sign-out.
@@ -740,6 +742,7 @@ export const DefaultRendererPersistCache: RendererPersistCacheSchema = {
   'ui.screenshot.annotation_font_size': 20,
   'ui.cherry_cloud.subscribe_prompt_seen': false,
   'ui.extensions.nav_guide_seen': false,
+  'ui.prompts.nav_guide_seen': false,
   'ui.agent.project_overview_guide_seen': false,
   'ui.cherry_cloud.plan_models': [],
   'feature.cherry_cloud.pending_auto_default': null,

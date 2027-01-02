@@ -101,6 +101,7 @@ describe('MainWindowContent', () => {
       expect(onboardingGuideHostMock.lastGuides).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ id: 'extensions-nav' }),
+          expect.objectContaining({ id: 'prompts-nav' }),
           expect.objectContaining({ id: 'agent-project-overview' })
         ])
       )

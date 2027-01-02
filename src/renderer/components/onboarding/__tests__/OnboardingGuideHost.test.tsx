@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MandatoryGateProvider } from '@renderer/components/MandatoryGateProvider'
 
 import { OnboardingGuideHost } from '../OnboardingGuideHost'
+import { SpotlightCoachmark } from '../SpotlightCoachmark'
 import type { SpotlightOnboardingGuide } from '../types'
 
 vi.unmock('@cherrystudio/ui')
@@ -445,5 +446,113 @@ describe('OnboardingGuideHost', () => {
 
     expect(checkEligibility).not.toHaveBeenCalled()
     expect(screen.queryByText('guide.primary.title')).not.toBeInTheDocument()
+  })
+
+  it('runs onAction only once when parent rerenders with a new callback identity', async () => {
+    const user = userEvent.setup()
+    const target = createTarget({ uiAttr: 'test.primary', label: 'Primary' })
+    const firstAction = vi.fn()
+    const secondAction = vi.fn()
+    const onDismiss = vi.fn()
+
+    const view = render(
+      <SpotlightCoachmark
+        guideId="single-fire"
+        target={target}
+        title="Title"
+        description="Description"
+        actionLabel="Go"
+        onDismiss={onDismiss}
+        onAction={firstAction}
+      />
+    )
+
+    const button = await screen.findByRole('button', { name: 'Go' })
+    await user.click(button)
+    view.rerender(
+      <SpotlightCoachmark
+        guideId="single-fire"
+        target={target}
+        title="Title"
+        description="Description"
+        actionLabel="Go"
+        onDismiss={onDismiss}
+        onAction={secondAction}
+      />
+    )
+    await user.click(button)
+
+    expect(firstAction).toHaveBeenCalledOnce()
+    expect(secondAction).not.toHaveBeenCalled()
+    expect(onDismiss).toHaveBeenCalledOnce()
+  })
+
+  it('resolves placement function from the mounted target element', async () => {
+    const target = createTarget({ uiAttr: 'test.primary', label: 'Primary', rect: PRIMARY_RECT })
+    target.setAttribute('data-placement-variant', 'round')
+    const placementResolver = vi.fn((el: HTMLElement) => ({
+      side: 'top' as const,
+      align: 'end' as const,
+      cutoutPadding: el.getAttribute('data-placement-variant') === 'round' ? 6 : 2,
+      cutoutRadiusClassName: 'rounded-full'
+    }))
+
+    render(
+      <MandatoryGateProvider open={false}>
+        <OnboardingGuideHost guides={[makeGuide({ placement: placementResolver })]} />
+      </MandatoryGateProvider>
+    )
+
+    const cutout = await screen.findByTestId('onboarding-guide-cutout-primary')
+    expect(placementResolver).toHaveBeenCalledWith(target)
+    expect(cutout).toHaveClass('rounded-full')
+    expect(cutout).toHaveStyle({
+      left: '4px',
+      top: '234px',
+      width: '162px',
+      height: '48px'
+    })
+  })
+
+  it('does not invoke onAction when dismissed via Escape, outside click, or target click', async () => {
+    const user = userEvent.setup()
+    const target = createTarget({ uiAttr: 'test.primary', label: 'Primary' })
+    const outsideButton = document.createElement('button')
+    outsideButton.type = 'button'
+    outsideButton.textContent = 'Outside'
+    document.body.appendChild(outsideButton)
+
+    const onAction = vi.fn()
+    const guide = makeGuide({ onAction })
+
+    const escapeView = render(
+      <MandatoryGateProvider open={false}>
+        <OnboardingGuideHost guides={[guide]} />
+      </MandatoryGateProvider>
+    )
+    await screen.findByText('guide.primary.title')
+    await user.keyboard('{Escape}')
+    escapeView.unmount()
+
+    MockUseCacheUtils.setPersistCacheValue('ui.extensions.nav_guide_seen', false)
+    const outsideView = render(
+      <MandatoryGateProvider open={false}>
+        <OnboardingGuideHost guides={[guide]} />
+      </MandatoryGateProvider>
+    )
+    await screen.findByText('guide.primary.title')
+    await user.click(outsideButton)
+    outsideView.unmount()
+
+    MockUseCacheUtils.setPersistCacheValue('ui.extensions.nav_guide_seen', false)
+    render(
+      <MandatoryGateProvider open={false}>
+        <OnboardingGuideHost guides={[guide]} />
+      </MandatoryGateProvider>
+    )
+    await screen.findByText('guide.primary.title')
+    await user.click(target)
+
+    expect(onAction).not.toHaveBeenCalled()
   })
 })
