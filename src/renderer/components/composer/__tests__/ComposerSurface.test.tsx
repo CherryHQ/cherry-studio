@@ -4621,10 +4621,9 @@ describe('ComposerSurface', () => {
     ])
   })
 
-  it('drops rejected rich-clipboard file tokens before editor insertion when isClipboardFileSupported returns false', async () => {
+  it('falls back to visible filename text without inserting a file token or attachment when isClipboardFileSupported returns false', async () => {
     const setFiles = vi.fn()
     const toastInfo = vi.spyOn(toast, 'info').mockImplementation(() => '')
-    const text = 'draw it'
     render(
       <ComposerSurface
         {...baseProps}
@@ -4637,6 +4636,7 @@ describe('ComposerSurface', () => {
 
     await waitFor(() => expect(mocks.editorOptions).toBeDefined())
     const fragment = createComposerClipboardFragment([
+      { type: 'text', text: 'Use ' },
       {
         type: 'token',
         token: {
@@ -4655,14 +4655,14 @@ describe('ComposerSurface', () => {
         },
         fallbackText: 'photo.avif'
       },
-      { type: 'text', text }
+      { type: 'text', text: ' for the cover' }
     ])
     const event = {
       preventDefault: vi.fn(),
       clipboardData: {
         getData: vi.fn((type: string) => {
           if (type === COMPOSER_CLIPBOARD_FRAGMENT_MIME) return fragment
-          if (type === 'text/plain') return 'photo.avif' + text
+          if (type === 'text/plain') return 'Use photo.avif for the cover'
           return ''
         })
       }
@@ -4672,7 +4672,11 @@ describe('ComposerSurface', () => {
 
     expect(handled).toBe(true)
     expect(event.preventDefault).toHaveBeenCalled()
-    expect(mocks.insertContent).toHaveBeenCalledWith([{ type: 'text', text }])
+    expect(mocks.insertContent).toHaveBeenCalledWith([
+      { type: 'text', text: 'Use ' },
+      { type: 'text', text: 'photo.avif' },
+      { type: 'text', text: ' for the cover' }
+    ])
     expect(setFiles).not.toHaveBeenCalled()
     expect(toastInfo).toHaveBeenCalledWith('chat.input.file_not_supported_count')
     toastInfo.mockRestore()

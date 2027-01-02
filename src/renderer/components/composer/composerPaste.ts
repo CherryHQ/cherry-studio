@@ -141,13 +141,11 @@ export function getComposerClipboardPasteOverride(
     }
 
     const resolved = resolvePrivateClipboardToken(segment.token, options)
-    if (!resolved) {
+    const rejectedFile =
+      resolved?.file && options.isClipboardFileSupported ? !options.isClipboardFileSupported(resolved.file) : false
+    if (!resolved || rejectedFile) {
+      if (rejectedFile) rejectedFileCount++
       for (const node of createComposerPlainTextContent(segment.fallbackText)) content.push(node)
-      continue
-    }
-
-    if (resolved.file && options.isClipboardFileSupported && !options.isClipboardFileSupported(resolved.file)) {
-      rejectedFileCount++
       continue
     }
 
