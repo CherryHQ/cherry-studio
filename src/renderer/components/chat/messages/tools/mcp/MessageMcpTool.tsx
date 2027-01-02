@@ -38,11 +38,20 @@ import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, ResponseSec
 import { DeferredToolDetails } from '../shared/DeferredToolDetails'
 import { ToolText } from '../shared/GenericTools'
 import { ToolStatusIndicator, toolPhaseToStatus } from '../shared/GenericTools'
+import {
+  type ExtractedMcpResultMedia,
+  extractMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia,
+  shouldPreviewDeferredToolMedia
+} from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import { ToolIdentity } from '../shared/ToolIdentity'
 import { ToolResultLinkList } from '../shared/ToolResultLinkList'
 import { getToolResultLinks, type ToolResultLinkData } from '../shared/toolResultLinks'
 import { truncateOutput } from '../shared/truncateOutput'
-import { useToolOutputReference } from '../useToolCallPreview'
+import { extractProjectedToolMediaRef, useToolCallPreview } from '../useToolCallPreview'
 import { type DetachedMcpTaskRef, parseDetachedMcpTask } from './mcpTaskCard'
 
 interface Props {
@@ -150,9 +159,12 @@ const DetachedMcpTaskRow: FC<{ initial: DetachedMcpTaskRef }> = ({ initial }) =>
   )
 }
 
-const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
+const MessageMcpTool: FC<Props> = ({ view: originalView, responseText }) => {
+  const { view, deferredOutput, previewTruncated } = useToolCallPreview(
+    originalView,
+    shouldPreviewDeferredToolMedia(originalView)
+  )
   const rawOutput = getToolCallRawOutput(view)
-  const deferredOutput = useToolOutputReference(rawOutput, view.identity.toolCallId)
   const [copiedMap, setCopiedMap] = useState<Record<string, boolean>>({})
   const { t } = useTranslation()
   const { messageFont, fontSize } = useMessageRenderConfig()
@@ -204,6 +216,15 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     () => (isDone || isError ? parseDetachedMcpTask(rawOutput) : null),
     [isDone, isError, rawOutput]
   )
+  const inlineMedia = useMemo(
+    () => (isDone ? extractMcpResultMedia(rawOutput, { hasError: isError, truncated: previewTruncated }) : undefined),
+    [isDone, isError, previewTruncated, rawOutput]
+  )
+  const promotedMedia = useMemo(
+    () => (inlineMedia ? filterPromotedMcpResultMedia(inlineMedia) : undefined),
+    [inlineMedia]
+  )
+  const bodyMedia = useMemo(() => (inlineMedia ? filterRemainingMcpResultMedia(inlineMedia) : undefined), [inlineMedia])
 
   if (isWaitingApproval) {
     return null
@@ -213,9 +234,10 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
     if (!copyText) return
     try {
       let response = rawOutput
-      if (deferredOutput) {
+      const fullRef = deferredOutput?.$deferredToolResult ?? extractProjectedToolMediaRef(rawOutput)
+      if (fullRef) {
         const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
+          ...fullRef,
           purpose: 'full'
         })
         if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
@@ -233,6 +255,9 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
   }
 
   const compactPreview = use(CompactLivePreviewContext)
+  const hasAnyMedia = inlineMedia !== undefined && hasMcpResultMedia(inlineMedia)
+  const showPromotedMedia = !compactPreview && promotedMedia !== undefined && hasMcpResultMedia(promotedMedia)
+  const showBodyMedia = bodyMedia !== undefined && hasMcpResultMedia(bodyMedia)
   const deniedApproval =
     approval ??
     (execution.phase === 'denied'
@@ -247,6 +272,7 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
         chevron="always"
         disclosureKey={`mcp:${id}`}
         defaultExpanded={!compactPreview && isStreaming}
+        preview={showPromotedMedia ? <McpResultMediaPreview media={promotedMedia} /> : undefined}
         approval={deniedApproval}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
@@ -304,6 +330,9 @@ const MessageMcpTool: FC<Props> = ({ view, responseText }) => {
               isStreaming={isStreaming}
               responseText={responseText}
               response={isDone || isError ? rawOutput : undefined}
+              skipMediaBlocks={hasAnyMedia}
+              promotedMediaShown={showPromotedMedia}
+              bodyMedia={showBodyMedia ? bodyMedia : undefined}
             />
           </ToolResponseContainer>
         )}
@@ -322,19 +351,15 @@ type ExtractedContent = {
 /**
  * Extract preview content from MCP tool response using SDK schema
  */
-const extractPreviewContent = (response: unknown): ExtractedContent => {
+const extractPreviewContent = (
+  response: unknown,
+  options?: { readonly skipMediaBlocks?: boolean }
+): ExtractedContent => {
   if (!response) return { text: '', images: [], links: [] }
 
   // Agent results may already have been unwrapped by the message adapter.
-  const isUnwrapped = Array.isArray(response)
   const result = parseCallToolResult(response, { allowUnwrappedArray: true })
-  // Keep the JSON fallback for unwrapped results the image preview cannot fully display.
-  if (
-    result &&
-    (!isUnwrapped ||
-      (result.content.some((item) => item.type === 'image') &&
-        result.content.every((item) => item.type === 'image' || item.type === 'text')))
-  ) {
+  if (result) {
     const contents = result.content
     if (contents.length === 0) return { text: '', images: [], links: [] }
 
@@ -359,14 +384,17 @@ const extractPreviewContent = (response: unknown): ExtractedContent => {
           }
           break
         case 'image':
-          if (content.data) {
+          if (!options?.skipMediaBlocks && content.data) {
             images.push({ src: `data:${content.mimeType ?? 'image/png'};base64,${content.data}` })
           }
           break
         case 'resource':
-          textParts.push(`[Resource: ${content.resource?.uri ?? 'unknown'}]`)
+          if (!options?.skipMediaBlocks) {
+            textParts.push(`[Resource: ${content.resource?.uri ?? 'unknown'}]`)
+          }
           break
         case 'resource_link': {
+          if (options?.skipMediaBlocks) break
           if (content.mimeType?.startsWith('image/') && content.uri.startsWith('cherry-media://tool-result/')) {
             images.push({ src: content.uri })
             break
@@ -429,7 +457,20 @@ const ToolResponseContent: FC<{
   isStreaming: boolean
   response?: unknown
   responseText?: string
-}> = ({ isExpanded, args, isStreaming, responseText, response, deferredOutput }) => {
+  skipMediaBlocks?: boolean
+  promotedMediaShown?: boolean
+  bodyMedia?: ExtractedMcpResultMedia
+}> = ({
+  isExpanded,
+  args,
+  isStreaming,
+  responseText,
+  response,
+  deferredOutput,
+  skipMediaBlocks,
+  promotedMediaShown,
+  bodyMedia
+}) => {
   const [shouldRender, setShouldRender] = useState(false)
 
   useEffect(() => {
@@ -451,10 +492,12 @@ const ToolResponseContent: FC<{
         isStreaming={isStreaming}
         responseText={responseText}
         response={responseText !== undefined || deferredOutput ? undefined : response}
+        skipMediaBlocks={skipMediaBlocks}
+        bodyMedia={bodyMedia}
       />
       {responseText === undefined && deferredOutput && (
         <>
-          <DeferredMcpMedia resultRef={deferredOutput.$deferredToolResult} />
+          <DeferredMcpMedia resultRef={deferredOutput.$deferredToolResult} promotedMediaShown={promotedMediaShown} />
           <DeferredToolDetails resultRef={deferredOutput.$deferredToolResult} />
         </>
       )}
@@ -462,21 +505,28 @@ const ToolResponseContent: FC<{
   )
 }
 
-function DeferredMcpMedia({ resultRef }: { resultRef: DeferredToolResultRef }) {
-  const { t } = useTranslation()
-  const { output, generation } = useToolResult(resultRef, 'preview')
-  const { images, links } = useMemo(() => extractPreviewContent(output), [output])
+function DeferredMcpMedia({
+  resultRef,
+  promotedMediaShown
+}: {
+  resultRef: DeferredToolResultRef
+  promotedMediaShown?: boolean
+}) {
+  const { output, state } = useToolResult(resultRef, 'preview')
+  const truncated = state.status === 'ready' && state.purpose === 'preview' && state.truncated
+  const media = useMemo(() => extractMcpResultMedia(output, { truncated }), [output, truncated])
+  const visibleMedia = useMemo(
+    () => (promotedMediaShown ? filterRemainingMcpResultMedia(media) : media),
+    [media, promotedMediaShown]
+  )
+  const { links } = useMemo(
+    () => extractPreviewContent(output, { skipMediaBlocks: hasMcpResultMedia(media) }),
+    [output, media]
+  )
   return (
     <>
-      <ToolResultLinkList links={links} />
-      {images.map((image, index) => (
-        <img
-          key={`${generation}:${index}`}
-          src={image.src}
-          alt={t('message.tools.sections.output')}
-          style={{ maxWidth: 300, borderRadius: 4, marginTop: 8 }}
-        />
-      ))}
+      {hasMcpResultMedia(visibleMedia) && <McpResultMediaPreview media={visibleMedia} />}
+      {links.length > 0 && <ToolResultLinkList links={links} />}
     </>
   )
 }
@@ -488,7 +538,9 @@ const ExpandedToolResponseContent: FC<{
   isStreaming: boolean
   response?: unknown
   responseText?: string
-}> = ({ args, isStreaming, responseText, response }) => {
+  skipMediaBlocks?: boolean
+  bodyMedia?: ExtractedMcpResultMedia
+}> = ({ args, isStreaming, responseText, response, skipMediaBlocks, bodyMedia }) => {
   const { t } = useTranslation()
   const { highlightCode } = useCodeStyle()
   const [showArgs, setShowArgs] = useState(false)
@@ -532,7 +584,13 @@ const ExpandedToolResponseContent: FC<{
       setRenderedResponse(null)
       setResponseImages([])
       setResponseLinks([])
-      const { text: previewContent, images, links } = extractPreviewContent(response)
+      const {
+        text: previewContent,
+        images,
+        links
+      } = extractPreviewContent(response, {
+        skipMediaBlocks
+      })
       if (cancelled) return
       setResponseImages(images)
       setResponseLinks(links)
@@ -565,7 +623,7 @@ const ExpandedToolResponseContent: FC<{
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [showResponse, response, highlightCode])
+  }, [showResponse, response, highlightCode, skipMediaBlocks])
 
   // Handle both object and array args - for arrays, show as single entry
   const getEntries = (): Array<[string, unknown]> => {
@@ -614,7 +672,7 @@ const ExpandedToolResponseContent: FC<{
       )}
       {response !== undefined &&
         response !== null &&
-        (renderedResponse || responseImages.length > 0 || responseLinks.length > 0) && (
+        (renderedResponse || responseImages.length > 0 || responseLinks.length > 0 || bodyMedia) && (
           <ResponseSection>
             <ArgsSectionTitle>{t('message.tools.sections.response')}</ArgsSectionTitle>
             {renderedResponse?.kind === 'highlighted' && (
@@ -626,6 +684,7 @@ const ExpandedToolResponseContent: FC<{
               </pre>
             )}
             <ToolResultLinkList links={responseLinks} />
+            {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-1" /> : null}
             {responseImages.map((img, idx) => (
               <img
                 key={idx}

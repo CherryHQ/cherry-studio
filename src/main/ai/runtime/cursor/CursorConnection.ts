@@ -7,9 +7,10 @@ import {
   type Run,
   type SDKAgent
 } from '@cherrystudio/agent-runtime-cursor'
-import { CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
+import { cursorPreset, CURSOR_PERMISSION_MODES, resolveCursorModelId } from '@cherrystudio/agent-runtime-cursor/cli'
 import { projectCursorToolCall } from '@cherrystudio/agent-runtime-cursor/tools'
 import { stripCanonicalToolOutput } from '@cherrystudio/agent-runtime/tools'
+import { resolveGatewayCapabilityTier } from '@main/ai/mcp/gateway/metaTools'
 import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import { projectBuiltinToolCall } from '@main/utils/builtinToolAdapter'
@@ -101,7 +102,7 @@ export class CursorConnection extends LocalConnection {
       isBrowserReadOnly: () => isHostBrowserControlReadOnly(this.mode.permissionMode),
       attachedSkills: this.options.attachedSkills,
       includeSkillBridge: Boolean(this.options.useSkillBridge),
-      capabilityTier: 'on-demand'
+      capabilityTier: resolveGatewayCapabilityTier(cursorPreset)
     })
     this.abort.signal.throwIfAborted()
     const { agent, effort, lease, defaultModel } = await openCursorSession({

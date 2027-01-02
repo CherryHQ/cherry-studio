@@ -248,14 +248,26 @@ while retaining CLI installations and per-Agent skill choices.
   outer `initialize.instructions` (250 chars/section, 2,000 chars total), forwards `onProgress`
   through a unified `GatewayCallWaitTimer` (50s idle / progress reset / 10m hard ceiling), and runs
   a single unified `tools/call` approval gate (Plan, headless, live `disabledTools`, manual approval
-  using resolved display names). On-demand runtimes (Codex, ACP, Cursor, and Claude Code
-  when effective `ENABLE_TOOL_SEARCH` disables native tool search) automatically fold catalogs
-  above 10 tools behind `tool_search` and `tool_invoke` (keeping core tools flagged with
-  `_meta['anthropic/alwaysLoad']` and `_meta['antigravity/alwaysLoad']` inline) so catalog churn
-  preserves prompt prefixes and Codex `approvedTools`; `tool_invoke` re-enters the same approval
-  gate. `SessionMcpGateway` also forwards bidirectional `elicitation/create` prompts (pausing the
-  call idle wait timer while waiting for user input) and modern `input_required` continuations
-  with `[<serverName>] ` prefixes.
+  using resolved display names). Gateway exposure is driven by each runtime preset's declared
+  `mcpToolDiscovery` capability via `resolveGatewayCapabilityTier`: presets declaring
+  `nativeCodemode: true` (OpenCode) use `'flat'` so the CLI's native Code Mode sandbox wraps tools
+  directly without double-codemode nesting; presets declaring `nativeToolSearch: true` (Claude Code
+  unless effective `ENABLE_TOOL_SEARCH=false`, and Qwen Code) use `'native-ts'` so native client
+  ToolSearch indexes tools with `alwaysLoad` hints; and all remaining runtimes (Codex, Cursor,
+  other ACP presets, and Claude Code with `ENABLE_TOOL_SEARCH=false`) use `'on-demand'` and
+  automatically fold catalogs above 10 tools behind `tool_search` (powered by
+  `@earendil-works/pi-codemode` Okapi BM25 over
+  names, descriptions, and `$ref` input schemas, returning compact TypeScript signatures),
+  `tool_invoke`, and `codemode` (QuickJS WASM sandbox via `@earendil-works/pi-codemode` with
+  `api()`/`searchTools()`/`describeTool()`/`describeNamespace()` discovery globals, per-session
+  `store()`/`load()`, pause-aware `GatewayCallWaitTimer`, and `codemodeSection` namespace
+  directory in `initialize.instructions`), keeping core tools flagged with
+  `_meta['anthropic/alwaysLoad']` and `_meta['antigravity/alwaysLoad']` inline so catalog churn
+  preserves prompt prefixes and Codex `approvedTools`; both `tool_invoke` and nested `codemode`
+  calls re-enter the same approval gate (with `input_required` continuations directing scripts to
+  `tool_invoke`). `SessionMcpGateway` also forwards bidirectional `elicitation/create` prompts
+  (pausing the call idle wait timer while waiting for user input) and modern `input_required`
+  continuations with `[<serverName>] ` prefixes.
   `unwrapCherryGatewayToolName` restores canonical `mcp__<domain>__<tool>` identities (mapping
   `redaction` to `app` and supporting `mcp__`, dot, and colon variants) for stored `disabledTools`
   rules and built-in UI cards, with `projectBuiltinToolCall` falling back to
@@ -286,7 +298,7 @@ while retaining CLI installations and per-Agent skill choices.
   avatar (defaulting to `LocalAgentIcon` when untouched), unified built-in tool toggles (including
   Browser Control), and independent per-agent `model` override controls.
 - Harness-owned capabilities live in `packages/agent-runtime*`: browser-safe preset declarations
-  (`skillMount`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
+  (`skillMount`, `mcpToolDiscovery`, `supportsSessionMcp`, `supportsTurnEnvVars`, `isolateProjectConfigEnv`),
   `RuntimeMcpEndpoint` / strict wire-name matching & normalization, attached Skill prompt appendix
   and `/skill:*` expansion (`commands.ts`), `FallbackSystemPromptTracker` and
   `SkillMountHost` / `CliSkillMountAdapter` (`./stdio`), Claude's `claudeSkillMountAdapter`, and

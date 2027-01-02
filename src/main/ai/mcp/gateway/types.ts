@@ -74,6 +74,8 @@ export interface GatewayCallContext extends GatewayEvalContext {
   readonly requestState?: string
   readonly clientCapabilities?: Record<string, unknown>
   readonly callerKey?: string
+  /** Pause an outer wait timer (e.g. codemode idle timer) during interactive desktop prompts; returns a resume callback. */
+  readonly onExternalWait?: () => () => void
 }
 
 export type GatewayPreparedCall =

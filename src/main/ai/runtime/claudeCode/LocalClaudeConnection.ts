@@ -12,7 +12,7 @@ import {
   type ClaudeControl,
   type ClaudeObservation
 } from '@cherrystudio/agent-runtime-claude-code'
-import { CLAUDE_PERMISSION_MODES } from '@cherrystudio/agent-runtime-claude-code/cli'
+import { claudeCli, CLAUDE_PERMISSION_MODES } from '@cherrystudio/agent-runtime-claude-code/cli'
 import { localClaudeBuiltinCommands } from '@cherrystudio/agent-runtime-claude-code/commands'
 import { projectClaudeToolCall } from '@cherrystudio/agent-runtime-claude-code/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
@@ -25,6 +25,7 @@ import { agentSessionMessageService } from '@data/services/AgentSessionMessageSe
 import { agentSessionService } from '@data/services/AgentSessionService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
+import { resolveGatewayCapabilityTier } from '@main/ai/mcp/gateway/metaTools'
 import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
 import { toolApprovalRegistry, type DispatchDecision } from '@main/ai/toolApproval/ToolApprovalRegistry'
 import { t } from '@main/i18n'
@@ -290,7 +291,9 @@ export class LocalClaudeConnection extends ClaudeSdkConnection<LocalRuntimeConne
         : envToolSearchKey !== undefined
           ? launch.env[envToolSearchKey]
           : undefined
-    const claudeCapabilityTier = normalizeToolSearchEnvValue(rawToolSearch) === 'false' ? 'on-demand' : 'native-ts'
+    const claudeCapabilityTier = resolveGatewayCapabilityTier(claudeCli, {
+      nativeToolSearchDisabled: normalizeToolSearchEnvValue(rawToolSearch) === 'false'
+    })
     const gatewayLease = await this.capabilityHost.acquireGateway({
       sessionId,
       agentId,

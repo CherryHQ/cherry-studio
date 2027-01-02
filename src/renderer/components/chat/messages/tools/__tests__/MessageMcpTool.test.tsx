@@ -309,24 +309,78 @@ describe('MessageMcpTool', () => {
     if (!view) throw new Error('Expected ToolCallView')
 
     render(<ToolPartRenderer view={view} />)
-    await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
+    // Unannotated MCP images stay inside the drawer instead of expanding every row (the group filmstrip handles preview).
+    expect(screen.queryByRole('img')).toBeNull()
 
-    expect(await screen.findByRole('img', { name: 'message.tools.output_image_alt' })).toHaveAttribute(
-      'src',
-      `data:image/png;base64,${png}`
-    )
+    await userEvent.setup().click(screen.getByRole('button', { name: /images : generate/ }))
     expect(await screen.findByText('Image generated')).toBeVisible()
+    expect(await screen.findByRole('img')).toHaveAttribute('src', `data:image/png;base64,${png}`)
   })
 
-  it('keeps the JSON preview for unwrapped results containing audio', async () => {
-    const { container } = render(
-      <MessageMcpTool
-        view={createMcpToolView({ rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }] })}
-      />
-    )
+  it('promotes user-audience MCP audio standalone and renders unannotated MCP audio inside the expanded body', async () => {
+    const userView = createMcpToolView({
+      rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav', annotations: { audience: ['user'] } }]
+    })
+    const { container, unmount } = render(<MessageMcpTool view={userView} />)
+    await waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
+    expect(container).not.toHaveTextContent('YXVkaW8=')
+    unmount()
 
+    const defaultView = createMcpToolView({
+      rawOutput: [{ type: 'audio', data: 'YXVkaW8=', mimeType: 'audio/wav' }]
+    })
+    const { container: defaultContainer } = render(<MessageMcpTool view={defaultView} />)
+    expect(defaultContainer.querySelector('audio')).toBeNull()
     await userEvent.setup().click(screen.getByRole('button', { name: /CherryBrowser : execute/ }))
-    await waitFor(() => expect(container).toHaveTextContent('"mimeType": "audio/wav"'))
+    await waitFor(() => expect(defaultContainer.querySelector('audio')).toBeTruthy())
+    expect(defaultContainer).not.toHaveTextContent('YXVkaW8=')
+  })
+
+  it('requests full original binary MCP audio and resource payloads when copying projected cherry-media results', async () => {
+    const copyText = vi.fn()
+    mockActions.mockReturnValue({ copyText, notifyError: vi.fn() })
+    const ref = { topicId: 'topic-1', messageId: 'msg-1', toolCallId: 'call-wav-1' }
+    const fullAudio = {
+      content: [
+        { type: 'audio', data: 'QUJD'.repeat(10_000), mimeType: 'audio/wav' },
+        {
+          type: 'resource',
+          resource: { uri: 'file:///tmp/report.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
+        }
+      ]
+    }
+    const projectedOutput = {
+      content: [
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${ref.topicId}/${ref.messageId}/${ref.toolCallId}/blob/0`,
+          name: 'audio',
+          mimeType: 'audio/wav'
+        },
+        {
+          type: 'resource_link',
+          uri: `cherry-media://tool-result/${ref.topicId}/${ref.messageId}/${ref.toolCallId}/blob/1`,
+          name: 'report.pdf',
+          mimeType: 'application/pdf'
+        }
+      ]
+    }
+    vi.mocked(window.api.ipcApi.request).mockResolvedValue({
+      ok: true,
+      data: { status: 'ready', purpose: 'full', output: fullAudio }
+    })
+
+    render(<MessageMcpTool view={createMcpToolView({ rawOutput: projectedOutput })} />)
+    fireEvent.click(screen.getByRole('button', { name: 'common.copy' }))
+
+    await waitFor(() => {
+      expect(window.api.ipcApi.request).toHaveBeenCalledWith('ai.tool.get_result', { ...ref, purpose: 'full' })
+      expect(copyText).toHaveBeenCalledTimes(1)
+    })
+    const copied = JSON.parse(copyText.mock.lastCall![0]) as { response: typeof fullAudio }
+    expect(copied.response.content[0].type).toBe('audio')
+    expect((copied.response.content[0] as { data: string }).data).toHaveLength(40_000)
+    expect(copied.response.content[1].type).toBe('resource')
   })
 
   it('previews links in MCP text and resource blocks without displaying their JSON', async () => {

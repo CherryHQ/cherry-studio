@@ -110,6 +110,7 @@ import { DEEPSEEK_HARNESS_GATEWAY_ROUTE } from '@shared/types/codeCli'
 import { AbsoluteFilePathSchema } from '@shared/types/file'
 import { MB } from '@shared/utils/constants'
 
+import { resolveGatewayCapabilityTier } from '../../mcp/gateway/metaTools'
 import { CHERRY_GATEWAY_SERVER_NAME } from '../../mcp/gateway/types'
 import { redactionLeaseTools } from '../../mcp/servers/redactionServer'
 import { desktopRuntimePool } from '../desktopRuntimePool'
@@ -1094,7 +1095,7 @@ export class AcpConnection extends LocalConnection {
         attachedSkills: options?.attachedSkills,
         includeSkillBridge: Boolean(options?.useSkillBridge),
         wireServerName: plannedWireServerName,
-        capabilityTier: 'on-demand'
+        capabilityTier: resolveGatewayCapabilityTier(this.preset)
       })
     const tBrowserStart = performance.now()
     if (canShare && preset?.sessionMcp !== 'unsupported') {

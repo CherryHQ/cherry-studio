@@ -13,6 +13,7 @@ import { isGenUiResultPart } from '../tools/genUi/genUiToolParts'
 import { readCachedCherryMeta } from '../tools/model/cherryMetaCache'
 import { isGeneratedImageResultPart } from '../tools/painting/generateImageTool'
 import { isAskUserQuestionToolName } from '../tools/shared/agentToolTypes'
+import { isMcpMediaResultPart } from '../tools/shared/mcpResultMedia'
 import { getCanonicalToolName } from '../tools/toolResponse'
 import { isHiddenPart, isVisibleAgentPlan } from './messagePartPresentation'
 
@@ -152,7 +153,8 @@ export function isInlineResultToolPart(part: CherryMessagePart): boolean {
     agentInlineResultPresentationRegistry.isResultPart(part) ||
     isGeneratedImageResultPart(part) ||
     isGenUiResultPart(part) ||
-    isReadImageResultPart(part)
+    isReadImageResultPart(part) ||
+    isMcpMediaResultPart(part)
   )
 }
 

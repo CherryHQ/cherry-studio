@@ -4,12 +4,133 @@ import { protocol, session } from 'electron'
 import parseRange from 'range-parser'
 
 import { loggerService } from '@logger'
+import type { ToolResultBlobSource } from '@main/ai/messages/toolResultImageResources'
 import { BaseService, Injectable, Phase, ServicePhase } from '@main/core/lifecycle'
 import { isAppRendererUrl } from '@main/core/security/validateSender'
 
 import { CHERRY_MEDIA_SCHEME, MEDIA_KINDS, type MediaEntry, type MediaKind } from './types'
 
 const logger = loggerService.withContext('MediaProtocolService')
+
+const UNSAFE_INLINE_TOOL_MIME_TYPES = new Set([
+  'image/svg+xml',
+  'text/html',
+  'application/xhtml+xml',
+  'text/javascript',
+  'application/javascript'
+])
+
+function buildBinaryResponse(
+  request: Request,
+  rawData: Buffer,
+  rawMimeType: string,
+  options: { readonly enableRange: boolean; readonly sanitizeScriptMime?: boolean }
+): Response {
+  const normalizedMime = rawMimeType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const isUnsafe = options.sanitizeScriptMime && UNSAFE_INLINE_TOOL_MIME_TYPES.has(normalizedMime)
+  const headers = new Headers({
+    'Content-Type': isUnsafe ? 'application/octet-stream' : rawMimeType,
+    'Content-Length': String(rawData.length),
+    'Cache-Control': 'no-store'
+  })
+  if (isUnsafe) {
+    headers.set('X-Content-Type-Options', 'nosniff')
+  }
+  let data = rawData
+  let status = 200
+  if (options.enableRange) {
+    headers.set('Accept-Ranges', 'bytes')
+    const range = request.headers.get('Range')
+    if (range && request.method === 'GET') {
+      const ranges = parseRange(data.length, range, { combine: true })
+      if (ranges === -1) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${data.length}`,
+            'Cache-Control': 'no-store'
+          }
+        })
+      }
+      if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+        const { start, end } = ranges[0]
+        headers.set('Content-Range', `bytes ${start}-${end}/${data.length}`)
+        data = data.subarray(start, end + 1)
+        headers.set('Content-Length', String(data.length))
+        status = 206
+      }
+    }
+  }
+  return new Response(request.method === 'HEAD' ? null : new Uint8Array(data), { status, headers })
+}
+
+async function buildBlobSourceResponse(
+  request: Request,
+  source: ToolResultBlobSource,
+  options: { readonly enableRange: boolean; readonly sanitizeScriptMime?: boolean }
+): Promise<Response> {
+  if (source.kind === 'buffer') {
+    return buildBinaryResponse(request, source.data, source.mimeType, options)
+  }
+  const normalizedMime = source.mimeType.split(';', 1)[0]?.trim().toLowerCase() ?? ''
+  const isUnsafe = options.sanitizeScriptMime && UNSAFE_INLINE_TOOL_MIME_TYPES.has(normalizedMime)
+  const headers = new Headers({
+    'Content-Type': isUnsafe ? 'application/octet-stream' : source.mimeType,
+    'Content-Length': String(source.size),
+    'Cache-Control': 'no-store'
+  })
+  if (isUnsafe) {
+    headers.set('X-Content-Type-Options', 'nosniff')
+  }
+  if (options.enableRange) {
+    headers.set('Accept-Ranges', 'bytes')
+  }
+  if (request.method === 'HEAD') {
+    return new Response(null, { status: 200, headers })
+  }
+  if (options.enableRange) {
+    const range = request.headers.get('Range')
+    if (range) {
+      const ranges = parseRange(source.size, range, { combine: true })
+      if (ranges === -1) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            'Content-Range': `bytes */${source.size}`,
+            'Cache-Control': 'no-store'
+          }
+        })
+      }
+      if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
+        const { start, end } = ranges[0]
+        try {
+          const chunk = await source.readChunk(start, end - start + 1)
+          if (chunk.length === 0) {
+            return new Response(null, {
+              status: 416,
+              headers: {
+                'Content-Range': `bytes */${source.size}`,
+                'Cache-Control': 'no-store'
+              }
+            })
+          }
+          headers.set('Content-Range', `bytes ${start}-${start + chunk.length - 1}/${source.size}`)
+          headers.set('Content-Length', String(chunk.length))
+          return new Response(new Uint8Array(chunk), { status: 206, headers })
+        } catch {
+          return new Response('Not found', { status: 404 })
+        }
+      }
+    }
+  }
+  try {
+    const data = await source.readAll()
+    headers.set('Content-Length', String(data.length))
+    return new Response(new Uint8Array(data), { status: 200, headers })
+  } catch {
+    return new Response('Not found', { status: 404 })
+  }
+}
 
 /**
  * Serves in-memory binary media to renderer processes over `cherry-media://`.
@@ -91,18 +212,25 @@ export class MediaProtocolService extends BaseService {
     const url = new URL(request.url)
     const kind = url.hostname
     if (kind === 'tool-result') {
-      const { parseToolResultImageUrl, readToolResultImage } =
+      const { parseToolResultBlobUrl, parseToolResultImageUrl, readToolResultBlobSource, readToolResultImage } =
         await import('@main/ai/messages/toolResultImageResources')
-      const identity = parseToolResultImageUrl(url)
-      if (!identity) return new Response('Invalid tool result image', { status: 400 })
-      const image = await readToolResultImage(identity, identity.imageIndex)
-      if (!image) return new Response('Not found', { status: 404 })
-      return new Response(request.method === 'HEAD' ? null : new Uint8Array(image.data), {
-        headers: {
-          'Content-Type': image.mimeType,
-          'Content-Length': String(image.data.length),
-          'Cache-Control': 'no-store'
-        }
+      const imageIdentity = parseToolResultImageUrl(url)
+      if (imageIdentity) {
+        const image = await readToolResultImage(imageIdentity, imageIdentity.imageIndex)
+        if (!image) return new Response('Not found', { status: 404 })
+        return buildBinaryResponse(request, image.data, image.mimeType, {
+          enableRange: false,
+          sanitizeScriptMime: true
+        })
+      }
+      const blobIdentity = parseToolResultBlobUrl(url)
+      if (!blobIdentity) return new Response('Invalid tool result media', { status: 400 })
+      const source = await readToolResultBlobSource(blobIdentity, blobIdentity.blobIndex)
+      if (!source) return new Response('Not found', { status: 404 })
+      const enableRange = source.mimeType.startsWith('audio/') || source.mimeType.startsWith('video/')
+      return buildBlobSourceResponse(request, source, {
+        enableRange,
+        sanitizeScriptMime: true
       })
     }
 
@@ -121,36 +249,6 @@ export class MediaProtocolService extends BaseService {
       return new Response('Not found', { status: 404 })
     }
 
-    const headers = new Headers({
-      'Content-Type': entry.mimeType,
-      'Content-Length': String(entry.data.length),
-      'Cache-Control': 'no-store'
-    })
-    let data = entry.data
-    let status = 200
-    if (kind === 'audio') {
-      headers.set('Accept-Ranges', 'bytes')
-      const range = request.headers.get('Range')
-      if (range && request.method === 'GET') {
-        const ranges = parseRange(data.length, range, { combine: true })
-        if (ranges === -1) {
-          return new Response(null, {
-            status: 416,
-            headers: {
-              'Content-Range': `bytes */${data.length}`,
-              'Cache-Control': 'no-store'
-            }
-          })
-        }
-        if (Array.isArray(ranges) && ranges.type === 'bytes' && ranges.length === 1) {
-          const { start, end } = ranges[0]
-          headers.set('Content-Range', `bytes ${start}-${end}/${data.length}`)
-          data = data.subarray(start, end + 1)
-          headers.set('Content-Length', String(data.length))
-          status = 206
-        }
-      }
-    }
-    return new Response(request.method === 'HEAD' ? null : new Uint8Array(data), { status, headers })
+    return buildBinaryResponse(request, entry.data, entry.mimeType, { enableRange: kind === 'audio' })
   }
 }

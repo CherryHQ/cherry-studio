@@ -20,6 +20,14 @@ import { AgentToolsType, type ResolvedAgentToolPresentation } from '../shared/ag
 import { ArgsSectionTitle, formatArgValue } from '../shared/ArgsTable'
 import { ClickableFilePath } from '../shared/ClickableFilePath'
 import { ToolText, useIsStreaming } from '../shared/GenericTools'
+import {
+  type ExtractedMcpResultMedia,
+  extractMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia
+} from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import { AgentFileDiffView } from './AgentFileDiffView'
 import { genericCategoryIcon } from './agentToolIcons'
 import { LazyTerminalOutput } from './LazyTerminalOutput'
@@ -37,6 +45,7 @@ const PI_TOOL_CATEGORIES = new Map<string, GenericToolCall['category']>(
 type GenericToolProps = {
   tool: GenericToolCall
   output?: unknown
+  outputTruncated?: boolean
   toolCallId?: string
 }
 
@@ -407,7 +416,12 @@ function GenericToolHeader({
   )
 }
 
-export function presentGenericTool({ tool, output, toolCallId }: GenericToolProps): ResolvedAgentToolPresentation {
+export function presentGenericTool({
+  tool,
+  output,
+  outputTruncated,
+  toolCallId
+}: GenericToolProps): ResolvedAgentToolPresentation {
   const command = extractCommand(tool.args)
   const effectiveOutput = output ?? tool.output
   const labelText = getHeaderTitle(tool)
@@ -420,7 +434,14 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
   const blocks = tool.blocks ?? []
   const hasBlocks = blocks.length > 0
   const hasContentBlock = blocks.some((block) => block.type !== 'subagent_link')
-  const normalizedOutput = normalizeDisplayOutput(effectiveOutput)
+  const media = !hasContentBlock ? extractMcpResultMedia(effectiveOutput, { truncated: outputTruncated }) : undefined
+  const hasAnyMedia = media !== undefined && hasMcpResultMedia(media)
+  const promotedMedia = media ? filterPromotedMcpResultMedia(media) : undefined
+  const bodyMedia = media ? filterRemainingMcpResultMedia(media) : undefined
+  const showPromotedMedia = promotedMedia !== undefined && hasMcpResultMedia(promotedMedia)
+  const showBodyMedia = bodyMedia !== undefined && hasMcpResultMedia(bodyMedia)
+  const displayOutput = hasAnyMedia ? media.contentText || undefined : effectiveOutput
+  const normalizedOutput = normalizeDisplayOutput(displayOutput)
   const hasOutput = !hasContentBlock && !isEmptyDisplayValue(normalizedOutput)
   // Hide pure ack boilerplate when a single-arg status tool (e.g. update_focus) already fits verbatim in the header.
   const suppressRedundantStatusDetails =
@@ -429,16 +450,26 @@ export function presentGenericTool({ tool, output, toolCallId }: GenericToolProp
     isFullyPreviewedSingleArg(filteredArgsRecord, preview) &&
     !command &&
     !hasLocations &&
-    !hasBlocks
+    !hasBlocks &&
+    !showBodyMedia
   const hasDetails = Boolean(
-    !suppressRedundantStatusDetails && (command || hasLocations || hasArgs || hasBlocks || hasOutput)
+    !suppressRedundantStatusDetails && (command || hasLocations || hasArgs || hasBlocks || hasOutput || showBodyMedia)
   )
 
   return {
     key: `generic:${tool.name ?? labelText}`,
     header: <GenericToolHeader tool={tool} labelText={labelText} preview={preview} />,
+    ...(showPromotedMedia ? { inlineContent: <McpResultMediaPreview media={promotedMedia} /> } : {}),
     renderBody: hasDetails
-      ? () => <GenericToolDetails tool={tool} output={effectiveOutput} command={command} toolCallId={toolCallId} />
+      ? () => (
+          <GenericToolDetails
+            tool={tool}
+            output={displayOutput}
+            command={command}
+            toolCallId={toolCallId}
+            bodyMedia={showBodyMedia ? bodyMedia : undefined}
+          />
+        )
       : undefined
   }
 }
@@ -541,8 +572,9 @@ function GenericToolDetails({
   tool,
   output,
   command,
-  toolCallId
-}: GenericToolProps & { command?: { key: string; command: string } }) {
+  toolCallId,
+  bodyMedia
+}: GenericToolProps & { command?: { key: string; command: string }; bodyMedia?: ExtractedMcpResultMedia }) {
   const { t } = useTranslation()
   const messageListActions = useOptionalMessageListActions('tool')
 
@@ -595,6 +627,7 @@ function GenericToolDetails({
         </div>
       )}
       {showRawOutput && <GenericOutputView output={output} />}
+      {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-0" /> : null}
     </div>
   )
 }

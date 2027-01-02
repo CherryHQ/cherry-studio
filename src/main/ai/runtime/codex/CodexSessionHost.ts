@@ -12,6 +12,7 @@ import {
   type CodexSubagentStatus,
   type CodexThreadRestore
 } from '@cherrystudio/agent-runtime-codex'
+import { codexCli } from '@cherrystudio/agent-runtime-codex/cli'
 import { projectCodexToolCall } from '@cherrystudio/agent-runtime-codex/tools'
 import { selectedPermissionMode } from '@cherrystudio/agent-runtime/cli'
 import {
@@ -24,6 +25,7 @@ import {
 import { agentSessionMessageService } from '@data/services/AgentSessionMessageService'
 import { agentTaskRunService } from '@data/services/AgentTaskRunService'
 import { TASK_RUN_RESULT_JSON_SCHEMA } from '@main/ai/agents/taskRunResult'
+import { resolveGatewayCapabilityTier } from '@main/ai/mcp/gateway/metaTools'
 import { CHERRY_GATEWAY_SERVER_NAME } from '@main/ai/mcp/gateway/types'
 import type { AttachedLocalSkillDescriptor } from '@main/ai/mcp/servers/localAgentSkillsServer'
 import {
@@ -417,7 +419,7 @@ export class CodexSessionHost extends LocalConnection {
         isBrowserReadOnly: () => isHostBrowserControlReadOnly(selectedPermissionMode(this.localSessionInfo.mode)),
         attachedSkills: this.options.attachedSkills,
         includeSkillBridge: Boolean(this.options.useSkillBridge),
-        capabilityTier: 'on-demand'
+        capabilityTier: resolveGatewayCapabilityTier(codexCli)
       })
       const developerInstructions =
         typeof this.options.systemPrompt === 'string' ? this.options.systemPrompt : this.options.systemPrompt?.text

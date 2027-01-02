@@ -4588,6 +4588,37 @@ describe('local protocol processes', () => {
     }
   })
 
+  it('derives ACP Session MCP Gateway capabilityTier from agent-runtime preset mcpToolDiscovery declarations', async () => {
+    const captured: Array<{ presetId: string | undefined; capabilityTier: string | undefined }> = []
+    let activePresetId: string | undefined
+    const issueSessionMcpGateway = vi.fn(async (inputArg: IssueSessionMcpGatewayInput) => {
+      captured.push({ presetId: activePresetId, capabilityTier: inputArg.capabilityTier })
+      return undefined
+    })
+    const existingSpy = vi.spyOn(application, 'getExisting').mockImplementation(((name: string) => {
+      if (name === 'ApiGatewayService') return { issueSessionMcpGateway }
+      return undefined
+    }) as typeof application.getExisting)
+
+    try {
+      for (const presetId of ['opencode', 'qwen', 'copilot', undefined] as const) {
+        activePresetId = presetId
+        await rm(path.join(cwd, 'wire.jsonl'), { force: true })
+        const run = create('acp', 'normal', undefined, presetId)
+        await run.connection.start(cwd)
+        await run.closeAndDrain()
+      }
+      expect(captured).toEqual([
+        { presetId: 'opencode', capabilityTier: 'flat' },
+        { presetId: 'qwen', capabilityTier: 'native-ts' },
+        { presetId: 'copilot', capabilityTier: 'on-demand' },
+        { presetId: undefined, capabilityTier: 'on-demand' }
+      ])
+    } finally {
+      existingSpy.mockRestore()
+    }
+  })
+
   it('strictly matches only cherry_studio gateway wire tool prefixes and rejects bare or foreign names', () => {
     for (const title of [
       'mcp__cherry_studio__automation__js',

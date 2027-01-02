@@ -524,6 +524,61 @@ describe('Core tool presenters (AC3, AC8, AC9)', () => {
     expect(await screen.findByTestId('code-viewer')).toHaveTextContent('text(42)')
     expect(screen.getByText(/Script completed/)).toBeInTheDocument()
   })
+
+  it('promotes user-audience media outside collapsed codemode rows and renders remaining media cleanly inside the expanded body', async () => {
+    const user = userEvent.setup()
+    const { container } = render(
+      <AgentToolCallCard
+        toolCallId="codemode-media"
+        toolName="mcp__cherry_studio__codemode"
+        canonicalTool={{
+          kind: 'custom',
+          customType: 'cherry:meta',
+          payload: {
+            toolName: 'codemode',
+            input: { description: 'Create channel & export media', code: 'return 1' }
+          },
+          fallback: { kind: 'generic', name: 'codemode', title: 'codemode', category: 'other' }
+        }}
+        output={{
+          content: [
+            { type: 'text', text: 'WeChat QR ready to scan.' },
+            { type: 'image', data: 'UE5HREFUQQ==', mimeType: 'image/png', annotations: { audience: ['user'] } },
+            { type: 'audio', data: 'UklGRg==', mimeType: 'audio/wav', annotations: { audience: ['user'] } },
+            {
+              type: 'resource',
+              resource: { uri: 'file:///tmp/summary.pdf', mimeType: 'application/pdf', blob: 'JVBERi0xLjQ=' }
+            },
+            {
+              type: 'resource_link',
+              uri: 'https://example.com/docs',
+              name: 'Channel Setup Guide'
+            }
+          ]
+        }}
+        status="done"
+      />
+    )
+
+    // User-audience image & audio render standalone outside the collapsed code drawer; resources stay in the body.
+    expect(screen.queryByTestId('code-viewer')).not.toBeInTheDocument()
+    const img = screen.getByRole('img')
+    expect(img).toHaveAttribute('src', 'data:image/png;base64,UE5HREFUQQ==')
+    expect(screen.queryByRole('link', { name: 'Channel Setup Guide' })).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(container.querySelector('audio')).toBeTruthy())
+
+    // Expanding shows clean text output + remaining resource/links without duplicating promoted media or raw base64.
+    await user.click(screen.getByRole('button', { name: /Create channel & export media/i }))
+    expect(await screen.findByTestId('code-viewer')).toHaveTextContent('return 1')
+    expect(screen.getByText('WeChat QR ready to scan.')).toBeInTheDocument()
+    expect(await screen.findByRole('link', { name: 'Channel Setup Guide' })).toBeInTheDocument()
+    const downloadLink = screen.getByRole('link', { name: 'common.download' })
+    expect(downloadLink).toHaveAttribute('download', 'summary.pdf')
+    expect(downloadLink).toHaveAttribute('href', 'data:application/octet-stream;base64,JVBERi0xLjQ=')
+    await screen.findByText('summary.pdf')
+    expect(screen.getAllByRole('img')).toHaveLength(1)
+    expect(screen.queryByText(/UE5HREFUQQ==/)).not.toBeInTheDocument()
+  })
 })
 
 it('routes cherry session search and read through their dedicated presenters', async () => {

@@ -1368,6 +1368,19 @@ describe('Read image inline layout', () => {
           $deferredToolResult: { topicId: 'agent-session:s1', messageId: 'm', toolCallId: 'read-img-4' }
         }
       }
+    ],
+    [
+      'user-audience third-party MCP PNG',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-read-user',
+        toolName: 'mcp__other__read',
+        state: 'output-available',
+        input: { path: '/workspace/a.png' },
+        output: {
+          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['user'] } }]
+        }
+      }
     ]
   ])('keeps %s outside the collapsed process group in live and completed layouts', (_label, readPart) => {
     const parts = entries([
@@ -1441,14 +1454,38 @@ describe('Read image inline layout', () => {
       }
     ],
     [
-      'third-party MCP read',
+      'unannotated third-party MCP PNG (stays in process group for compact filmstrip)',
       {
         type: 'dynamic-tool',
-        toolCallId: 'mcp-read',
+        toolCallId: 'mcp-screenshot',
+        toolName: 'mcp__playwright__screenshot',
+        state: 'output-available',
+        input: {},
+        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }] }
+      }
+    ],
+    [
+      'assistant-audience third-party MCP PNG',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-assistant-shot',
+        toolName: 'mcp__playwright__screenshot',
+        state: 'output-available',
+        input: {},
+        output: {
+          content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png', annotations: { audience: ['assistant'] } }]
+        }
+      }
+    ],
+    [
+      'text-only third-party MCP tool',
+      {
+        type: 'dynamic-tool',
+        toolCallId: 'mcp-text-only',
         toolName: 'mcp__other__read',
         state: 'output-available',
-        input: { path: '/workspace/a.png' },
-        output: { content: [{ type: 'image', data: 'UE5H', mimeType: 'image/png' }] }
+        input: { path: '/workspace/a.txt' },
+        output: { content: [{ type: 'text', text: 'plain text' }] }
       }
     ]
   ])('keeps %s folded inside process history', (_label, readPart) => {

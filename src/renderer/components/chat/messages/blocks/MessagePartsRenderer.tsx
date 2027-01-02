@@ -141,6 +141,7 @@ import { ToolPartScopeProvider, useMessageParts, useMessagePartsScopeId } from '
 import MessageProcessGroup from './MessageProcessGroup'
 import { type CellRange, PartRange, PartRuns, reconcileResultCells } from './PartRange'
 import PlaceholderBlock, { type PlaceholderStatus } from './PlaceholderBlock'
+import { ProcessGroupMediaStrip } from './ProcessGroupMediaStrip'
 import RetryStatusBlock from './RetryStatusBlock'
 import { SubtasksSection } from './SubtasksSection'
 import ThinkingBlock, { ThinkingBlockContent } from './ThinkingBlock'
@@ -1562,6 +1563,10 @@ function ProcessHistory({
     },
     [childIds]
   )
+  const completedParts = useMemo(
+    () => (running || toolItems.length === 0 ? [] : entries.map((entry) => entry.part)),
+    [entries, running, toolItems.length]
+  )
   const render = () =>
     renderNestedHistory(entries, message, {
       ...options,
@@ -1596,7 +1601,9 @@ function ProcessHistory({
       syncReasoning={!running && reasoningOnly ? !thoughtAutoCollapse : undefined}
       waitingForInput={latest && running && options.waitingForInput}
       phase={running ? 'active' : 'completed'}
-      collapsedContent={running ? livePreview : null}
+      collapsedContent={
+        running ? livePreview : completedParts.length > 0 ? <ProcessGroupMediaStrip parts={completedParts} /> : null
+      }
       digest={digest}
       outcome={error ? 'error' : 'success'}
       showElapsed={latest && !message.isBeforeLatestRunInput}
@@ -2346,6 +2353,13 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
   const isBackgroundPart = useBackgroundShellPartMatcher()
   const completed = (!last || message.isBeforeLatestRunInput) && !section.hasUnsettledPart
   const reasoningOnly = section.hasReasoning && !section.hasTools
+  const completedParts = useMemo(() => {
+    if (!completed || !section.hasTools) return []
+    const { first, middle, last: end } = section.runs
+    return [first, ...collect(middle), ...(end ? [end] : [])]
+      .flatMap((run) => collect(run.entries))
+      .map((entry) => entry.part)
+  }, [completed, section.hasTools, section.runs])
   const render = () => (
     <PartRuns runs={section.runs} render={renderHistory} last={last && isStreamLive && !hasTail && !completed} />
   )
@@ -2371,7 +2385,15 @@ const AddressedProcessSection = React.memo(function AddressedProcessSection({
       phase={completed ? 'completed' : 'active'}
       syncReasoning={completed && reasoningOnly ? !options.thoughtAutoCollapse : undefined}
       waitingForInput={!completed && last && options.waitingForInput}
-      collapsedContent={completed ? null : !retry && section.lastRun ? renderHistory(section.lastRun) : null}
+      collapsedContent={
+        completed ? (
+          completedParts.length > 0 ? (
+            <ProcessGroupMediaStrip parts={completedParts} />
+          ) : null
+        ) : !retry && section.lastRun ? (
+          renderHistory(section.lastRun)
+        ) : null
+      }
       outcome={section.hasError ? 'error' : 'success'}
       defaultExpanded={
         (reasoningOnly && !options.thoughtAutoCollapse) ||

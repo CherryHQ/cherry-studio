@@ -10,6 +10,14 @@ import { isPlainRecord, nonEmptyString } from '@shared/utils/type'
 import { useOptionalMessageListActions } from '../../MessageListProvider'
 import type { ResolvedAgentToolPresentation } from '../shared/agentToolTypes'
 import { useIsStreaming } from '../shared/GenericTools'
+import {
+  type ExtractedMcpResultMedia,
+  extractMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia
+} from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
 import ToolHeader from '../ToolHeader'
 
 const CodeViewer = lazy(() => import('@renderer/components/CodeViewer'))
@@ -21,12 +29,22 @@ interface CodemodeExecOutput {
   isError?: boolean
 }
 
-function parseCodemodeOutput(output: unknown): CodemodeExecOutput {
+function parseCodemodeOutput(output: unknown, media: ExtractedMcpResultMedia): CodemodeExecOutput {
   if (typeof output === 'string') return { result: output }
-  if (!isPlainRecord(output)) return output === undefined || output === null ? {} : { result: output }
+  if (!isPlainRecord(output)) {
+    if (media.contentText !== undefined) {
+      return media.contentText ? { result: media.contentText } : {}
+    }
+    return output === undefined || output === null ? {} : { result: output }
+  }
 
   const hasExecFields = 'result' in output || 'logs' in output || 'error' in output || 'isError' in output
-  if (!hasExecFields) return { result: output }
+  if (!hasExecFields) {
+    if (media.contentText !== undefined) {
+      return media.contentText ? { result: media.contentText } : {}
+    }
+    return { result: output }
+  }
 
   const logs = Array.isArray(output.logs)
     ? output.logs.filter((entry): entry is string => typeof entry === 'string')
@@ -54,13 +72,15 @@ function CodemodeBody({
   logs,
   logCount,
   error,
-  result
+  result,
+  bodyMedia
 }: {
   code: string
   logs?: string
   logCount: number
   error?: string
   result?: string
+  bodyMedia?: ExtractedMcpResultMedia
 }) {
   const { t } = useTranslation()
   const actions = useOptionalMessageListActions('tool')
@@ -143,31 +163,42 @@ function CodemodeBody({
           </ScrollArea>
         </div>
       ) : null}
+
+      {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-0" /> : null}
     </div>
   )
 }
 
 export function CodemodeTool({
   input,
-  output
+  output,
+  hasError,
+  outputTruncated
 }: {
   input?: unknown
   output?: unknown
   hasError?: boolean
+  outputTruncated?: boolean
 }): ResolvedAgentToolPresentation {
   const args = isPlainRecord(input) ? input : undefined
   const code = typeof args?.code === 'string' ? args.code : ''
   const description = nonEmptyString(args?.description)
-  const parsed = parseCodemodeOutput(output)
+  const media = extractMcpResultMedia(output, { hasError, truncated: outputTruncated })
+  const promotedMedia = filterPromotedMcpResultMedia(media)
+  const bodyMedia = filterRemainingMcpResultMedia(media)
+  const parsed = parseCodemodeOutput(output, media)
   const logs = parsed.logs?.length ? parsed.logs.join('\n') : undefined
   const result = parsed.isError ? undefined : parsed.result !== undefined ? stringifyResponse(parsed.result) : undefined
-  const hasDetails = Boolean(code || logs || parsed.error || result !== undefined)
+  const showPromotedMedia = hasMcpResultMedia(promotedMedia)
+  const showBodyMedia = hasMcpResultMedia(bodyMedia)
+  const hasDetails = Boolean(code || logs || parsed.error || result !== undefined || showBodyMedia)
 
   return {
     key: 'codemode',
     header: (
       <ToolHeader toolName="codemode" args={input} params={description} variant="collapse-label" showStatus={false} />
     ),
+    ...(showPromotedMedia ? { inlineContent: <McpResultMediaPreview media={promotedMedia} /> } : {}),
     renderBody: hasDetails
       ? () => (
           <CodemodeBody
@@ -176,6 +207,7 @@ export function CodemodeTool({
             logCount={parsed.logs?.length ?? 0}
             error={parsed.error}
             result={result}
+            bodyMedia={showBodyMedia ? bodyMedia : undefined}
           />
         )
       : undefined,

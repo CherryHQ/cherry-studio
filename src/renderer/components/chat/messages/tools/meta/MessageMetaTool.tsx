@@ -12,7 +12,16 @@ import { ToolRowFrame } from '../frame/ToolRowFrame'
 import { getToolCallRawOutput, isToolCallError, type ToolCallView } from '../model/toolCallView'
 import { ArgKey, ArgsSection, ArgsSectionTitle, ArgsTable, ArgValue, formatArgValue } from '../shared/ArgsTable'
 import { toolPhaseToStatus, ToolStatusIndicator } from '../shared/GenericTools'
-import { useToolCallPreview } from '../useToolCallPreview'
+import {
+  type ExtractedMcpResultMedia,
+  extractMcpResultMedia,
+  filterPromotedMcpResultMedia,
+  filterRemainingMcpResultMedia,
+  hasMcpResultMedia,
+  shouldPreviewDeferredToolMedia
+} from '../shared/mcpResultMedia'
+import { McpResultMediaPreview } from '../shared/McpResultMediaPreview'
+import { extractProjectedToolMediaRef, useToolCallPreview } from '../useToolCallPreview'
 import { isMetaToolName, type MetaToolName } from './metaToolNames'
 
 export { isMetaToolName, META_TOOL_NAMES, type MetaToolName } from './metaToolNames'
@@ -22,7 +31,11 @@ interface Props {
 }
 
 const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
-  const { view: preview, deferredOutput } = useToolCallPreview(originalView)
+  const {
+    view: preview,
+    deferredOutput,
+    previewTruncated
+  } = useToolCallPreview(originalView, shouldPreviewDeferredToolMedia(originalView))
   const { id, execution } = preview
   const previewOutput = getToolCallRawOutput(preview)
   const compactPreview = use(CompactLivePreviewContext)
@@ -38,6 +51,14 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
   const isDone = execution.phase === 'done'
   const isError = execution.phase === 'error'
   const hasError = isToolCallError(preview)
+  const media = useMemo(
+    () => extractMcpResultMedia(previewOutput, { hasError, truncated: previewTruncated }),
+    [previewOutput, hasError, previewTruncated]
+  )
+  const promotedMedia = useMemo(() => filterPromotedMcpResultMedia(media), [media])
+  const bodyMedia = useMemo(() => filterRemainingMcpResultMedia(media), [media])
+  const showPromotedMedia = !compactPreview && hasMcpResultMedia(promotedMedia)
+  const showBodyMedia = hasMcpResultMedia(bodyMedia)
 
   const resolvedMetaToolName = resolveMetaToolName(originalView)
   const titleLabel = useTitleLabel(originalView, resolvedMetaToolName)
@@ -47,9 +68,10 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
     if (!copyText) return
     try {
       let response = getToolCallRawOutput(originalView)
-      if (deferredOutput) {
+      const fullRef = deferredOutput?.$deferredToolResult ?? extractProjectedToolMediaRef(response)
+      if (fullRef) {
         const result = await ipcApi.request('ai.tool.get_result', {
-          ...deferredOutput.$deferredToolResult,
+          ...fullRef,
           purpose: 'full'
         })
         if (result.status !== 'ready' || result.purpose !== 'full') throw new Error(result.status)
@@ -73,6 +95,7 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
         chevron="none"
         disclosureKey={`meta-tool:${id}`}
         defaultExpanded={!compactPreview && isInFlight}
+        preview={showPromotedMedia ? <McpResultMediaPreview media={promotedMedia} /> : undefined}
         contentTestId={`collapse-content-${id}`}
         className="message-tools-container border-none [--status-color-error:var(--muted-foreground)] [--status-color-invoking:var(--primary)] [--status-color-success:var(--primary)] [--status-color-warning:var(--warning)]"
         header={
@@ -96,7 +119,14 @@ const MessageMetaTool: FC<Props> = ({ view: originalView }) => {
             </CopyButton>
           )
         }
-        renderBody={() => <Body view={preview} rawOutput={previewOutput} toolName={resolvedMetaToolName} />}
+        renderBody={() => (
+          <Body
+            view={preview}
+            rawOutput={previewOutput}
+            toolName={resolvedMetaToolName}
+            bodyMedia={showBodyMedia ? bodyMedia : undefined}
+          />
+        )}
       />
     </Container>
   )
@@ -136,21 +166,22 @@ function useTitleLabel(view: ToolCallView, name: MetaToolName): string {
 
 // ── Body dispatcher ────────────────────────────────────────────────
 
-const Body: FC<{ view: ToolCallView; rawOutput: unknown; toolName: MetaToolName }> = ({
-  view,
-  rawOutput,
-  toolName
-}) => {
+const Body: FC<{
+  view: ToolCallView
+  rawOutput: unknown
+  toolName: MetaToolName
+  bodyMedia?: ExtractedMcpResultMedia
+}> = ({ view, rawOutput, toolName, bodyMedia }) => {
   switch (toolName) {
     case 'tool_search':
       return <ToolSearchBody view={view} rawOutput={rawOutput} />
     case 'tool_inspect':
       return <ToolInspectBody view={view} rawOutput={rawOutput} />
     case 'tool_invoke':
-      return <ToolInvokeBody view={view} rawOutput={rawOutput} />
+      return <ToolInvokeBody view={view} rawOutput={rawOutput} bodyMedia={bodyMedia} />
     case 'tool_exec':
     case 'codemode':
-      return <ToolExecBody view={view} rawOutput={rawOutput} />
+      return <ToolExecBody view={view} rawOutput={rawOutput} bodyMedia={bodyMedia} />
   }
 }
 
@@ -225,12 +256,18 @@ const ToolInspectBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view,
  * shows the call's input + output flat — not a second nested collapsible card,
  * which duplicated the name/status and buried the params an extra expand deep.
  */
-const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
+const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown; bodyMedia?: ExtractedMcpResultMedia }> = ({
+  view,
+  rawOutput,
+  bodyMedia
+}) => {
   const { t } = useTranslation()
   const args = isRecord(view.input) ? view.input : undefined
   const innerName = typeof args?.name === 'string' ? args.name : undefined
   const rawInnerParams = args?.arguments !== undefined ? args.arguments : args?.params
   const innerParams = isRecord(rawInnerParams) ? rawInnerParams : undefined
+  const media = extractMcpResultMedia(rawOutput, { hasError: isToolCallError(view) })
+  const displayOutput = hasMcpResultMedia(media) ? media.contentText || undefined : rawOutput
 
   if (!innerName) {
     return (
@@ -243,11 +280,12 @@ const ToolInvokeBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, 
   return (
     <BodyContainer>
       <ArgsBlock args={innerParams} />
-      {rawOutput !== undefined && rawOutput !== null && (
+      {displayOutput !== undefined && displayOutput !== null && (
         <ResponseBlock title={t('message.tools.sections.output')}>
-          <CodeBlock>{stringifyResponse(rawOutput)}</CodeBlock>
+          <CodeBlock>{stringifyResponse(displayOutput)}</CodeBlock>
         </ResponseBlock>
       )}
+      {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-0" /> : null}
     </BodyContainer>
   )
 }
@@ -261,12 +299,22 @@ interface ExecOutput {
   isError?: boolean
 }
 
-const ToolExecBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, rawOutput }) => {
+const ToolExecBody: FC<{ view: ToolCallView; rawOutput: unknown; bodyMedia?: ExtractedMcpResultMedia }> = ({
+  view,
+  rawOutput,
+  bodyMedia
+}) => {
   const { t } = useTranslation()
   const args = isRecord(view.input) ? view.input : undefined
   const code = typeof args?.code === 'string' ? args.code : ''
+  const media = extractMcpResultMedia(rawOutput, { hasError: isToolCallError(view) })
+  const normalizedOutput = hasMcpResultMedia(media) ? media.contentText || undefined : rawOutput
   const out: ExecOutput | undefined =
-    typeof rawOutput === 'string' ? { result: rawOutput } : isRecord(rawOutput) ? rawOutput : undefined
+    typeof normalizedOutput === 'string'
+      ? { result: normalizedOutput }
+      : isRecord(normalizedOutput)
+        ? normalizedOutput
+        : undefined
 
   const { highlightCode } = useCodeStyle()
   const [highlighted, setHighlighted] = useState<string>('')
@@ -313,6 +361,7 @@ const ToolExecBody: FC<{ view: ToolCallView; rawOutput: unknown }> = ({ view, ra
           <CodeBlock>{stringifyResponse(out.result)}</CodeBlock>
         </ResponseBlock>
       )}
+      {bodyMedia ? <McpResultMediaPreview media={bodyMedia} className="mt-0" /> : null}
     </BodyContainer>
   )
 }

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   findById: vi.fn(),
   readFile: vi.fn(),
+  readChunk: vi.fn(),
   getDeferredToolOutput: vi.fn(() => ({ found: false as const })),
   resolveMessageId: vi.fn<() => string | undefined>(() => undefined),
   getSessionToolOutput: vi.fn()
@@ -12,7 +13,7 @@ vi.mock('@application', () => ({
   application: {
     get: (name: string) => {
       if (name === 'AiStreamManager') return { getDeferredToolOutput: mocks.getDeferredToolOutput }
-      if (name === 'FileManager') return { read: mocks.readFile }
+      if (name === 'FileManager') return { read: mocks.readFile, readChunk: mocks.readChunk }
       return {}
     }
   }
@@ -30,10 +31,15 @@ vi.mock('@data/services/AgentSessionMessageService', () => ({
 }))
 
 import {
+  parseToolResultBlobUrl,
   parseToolResultImageUrl,
   projectToolResultImageResources,
+  projectToolResultMediaForRenderer,
+  readToolResultBlob,
+  readToolResultBlobSource,
   readToolResultImage
 } from '../toolResultImageResources'
+import { toolResultPreview } from '../toolResultRead'
 
 const ref = { topicId: 'topic:1', messageId: 'message/1', toolCallId: 'call 1' }
 
@@ -158,5 +164,110 @@ describe('tool result image resource projection', () => {
     ).resolves.toEqual({ data: payload, mimeType: 'image/jpeg' })
     expect(mocks.resolveMessageId).toHaveBeenCalledWith('s1', 'part-1', 'call-1')
     expect(mocks.getSessionToolOutput).toHaveBeenCalledWith('s1', 'msg-1', 'call-1', 'part-1')
+  })
+
+  it('projects oversized inline & persisted audio, video, and resource blobs into untruncated cherry-media links and reads full bytes', async () => {
+    const wavBytes = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(32 * 1024, 0x5a)])
+    const pdfBytes = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(32 * 1024, 0x25)])
+    const output = {
+      content: [
+        { type: 'text', text: 'Done' },
+        {
+          type: 'audio',
+          data: wavBytes.toString('base64'),
+          mimeType: 'audio/wav',
+          annotations: { audience: ['user'] }
+        },
+        {
+          type: 'resource',
+          resource: {
+            uri: 'file:///tmp/report.pdf',
+            mimeType: 'application/pdf',
+            blob: pdfBytes.toString('base64')
+          }
+        },
+        { type: 'audio_ref', fileEntryId: 'fe-audio', mimeType: 'audio/mpeg', bytes: 16 },
+        {
+          type: 'resource',
+          resource: {
+            uri: 'file:///tmp/archive.zip',
+            mimeType: 'application/zip',
+            blobRef: { fileEntryId: 'fe-zip', mimeType: 'application/zip', bytes: 8 }
+          }
+        }
+      ]
+    }
+
+    const projected = projectToolResultMediaForRenderer(output, ref)
+    const preview = toolResultPreview(projected)
+    expect(preview.truncated).toBe(false)
+    expect(preview.output).toEqual({
+      content: [
+        { type: 'text', text: 'Done' },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/blob/0',
+          name: 'audio',
+          mimeType: 'audio/wav',
+          annotations: { audience: ['user'] }
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/blob/1',
+          name: 'report.pdf',
+          mimeType: 'application/pdf'
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/blob/2',
+          name: 'audio',
+          mimeType: 'audio/mpeg'
+        },
+        {
+          type: 'resource_link',
+          uri: 'cherry-media://tool-result/topic%3A1/message%2F1/call%201/blob/3',
+          name: 'archive.zip',
+          mimeType: 'application/zip'
+        }
+      ]
+    })
+
+    expect(
+      parseToolResultBlobUrl(new URL('cherry-media://tool-result/topic%3A1/message%2F1/call%201/blob/1?part=p1'))
+    ).toEqual({ ...ref, partId: 'p1', blobIndex: 1 })
+    expect(parseToolResultBlobUrl(new URL('cherry-media://tool-result/topic/message/call/0'))).toBeUndefined()
+    expect(parseToolResultBlobUrl(new URL('cherry-media://tool-result/topic/message/call/blob/-1'))).toBeUndefined()
+
+    const agentRef = { topicId: 'agent-session:s1', messageId: 'msg-1', toolCallId: 'call-1' }
+    mocks.getSessionToolOutput.mockReturnValue({ found: true, output })
+    await expect(readToolResultBlob(agentRef, 0)).resolves.toEqual({ data: wavBytes, mimeType: 'audio/wav' })
+    await expect(readToolResultBlob(agentRef, 1)).resolves.toEqual({ data: pdfBytes, mimeType: 'application/pdf' })
+
+    mocks.findById.mockReturnValue({
+      id: 'fe-audio',
+      origin: 'internal',
+      cleanupPolicy: 'delete_when_unreferenced',
+      size: 4 * 1024 * 1024
+    })
+    mocks.readFile.mockClear()
+    mocks.readChunk.mockResolvedValueOnce({ content: new Uint8Array([7, 8]), mime: 'audio/mpeg' })
+    const fileSource = await readToolResultBlobSource(agentRef, 2)
+    expect(fileSource?.kind).toBe('file')
+    if (fileSource?.kind === 'file') {
+      expect(fileSource.size).toBe(4 * 1024 * 1024)
+      expect(mocks.readFile).not.toHaveBeenCalled()
+      await expect(fileSource.readChunk(10, 2)).resolves.toEqual(Buffer.from([7, 8]))
+      expect(mocks.readChunk).toHaveBeenCalledWith('fe-audio', 10, 2)
+      expect(mocks.readFile).not.toHaveBeenCalled()
+    }
+
+    mocks.readFile.mockResolvedValueOnce({ content: new Uint8Array([7, 8, 9]), mime: 'audio/mpeg' })
+    await expect(readToolResultBlob(agentRef, 2)).resolves.toEqual({
+      data: Buffer.from([7, 8, 9]),
+      mimeType: 'audio/mpeg'
+    })
+
+    mocks.findById.mockReturnValue({ id: 'fe-zip', origin: 'user', cleanupPolicy: 'keep', size: 8 })
+    await expect(readToolResultBlob(agentRef, 3)).resolves.toBeUndefined()
   })
 })

@@ -13,6 +13,7 @@ export const openCodeCli = {
   },
   launchBinding: { kind: 'config-content', variable: 'OPENCODE_CONFIG_CONTENT' },
   isolateProjectConfigEnv: { OPENCODE_DISABLE_PROJECT_CONFIG: '1' },
+  mcpToolDiscovery: { nativeCodemode: true },
   legacyCliId: 'opencode',
   id: 'opencode',
   permissionMode: { values: { build: 'default', plan: 'plan' } },
