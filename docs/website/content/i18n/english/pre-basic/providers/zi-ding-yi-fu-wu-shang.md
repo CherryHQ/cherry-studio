@@ -190,6 +190,17 @@ Requests are run by independent AI providers; see the [privacy policy](https://a
     *   **Endpoint settings → Anthropic:** `https://api.quicksilverpro.io/v1` (Cherry Studio appends `/messages` automatically; do not include `/messages`).
 3.  **Sync Models:** Click **Sync models** to auto-discover models from `/v1/models`, or add IDs manually such as `deepseek-v4.1-flash-1214`, `glm-5.4`, or `gpt-6.2-sol`. The list also includes image and speech models, so add text models for chat. See [all models and prices](https://quicksilverpro.io/pricing/).
 
+## Using Saetta AI as a Custom AI Service Provider
+
+[Saetta AI](https://saettaai.com/) serves one model, Saetta Arc, through an OpenAI-compatible API. It reads text and images and can call tools. API keys come with the paid plans, from US$15 a month, and are for your own work. Requests count toward the weekly usage of the plan.
+
+1.  **Get an API Key:** Choose a plan, open **API keys** on your [account page](https://saettaai.com/account?tab=keys), and create a key. The key is shown only once.
+2.  **Add Saetta AI in Cherry Studio:**
+    *   **Provider Name:** `Saetta AI`
+    *   **API Key:** Paste your Saetta AI API key.
+    *   **Endpoint settings → OpenAI:** `https://saettaai.com/api/v1`
+3.  **Sync Models:** Click **Sync models** to load the model from `/v1/models`, or add the ID `saetta-ai` manually. See the [API documentation](https://saettaai.com/ai-docs.html) for the limits and the levels of reasoning effort.
+
 ## Tips and Tricks
 
 *   **Read the Documentation Carefully:** Before adding a custom service provider, be sure to carefully read the official documentation of the AI service provider you are using to understand key information such as API keys, access addresses, and model names.
